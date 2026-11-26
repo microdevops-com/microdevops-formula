@@ -3,7 +3,8 @@
 
 {% set domain = pillar["asterisk"]["acme"]["domain"] %}
 {% set parts = domain.split('.') %}
-{% set acme_account = parts[-2] ~ '.' ~ parts[-1] %}
+{#- acme account = name of the acme pillar (/opt/acme/<account>), by default the last two domain labels #}
+{% set acme_account = salt['pillar.get']('asterisk:acme:account', parts[-2] ~ '.' ~ parts[-1]) %}
 {% set user = pillar["asterisk"]["user"] %}
 {% set group = pillar["asterisk"]["group"] %}
 {% set cert_file = salt['pillar.get']('asterisk:acme:cert-file', '/etc/asterisk/keys/asterisk.crt') %}
