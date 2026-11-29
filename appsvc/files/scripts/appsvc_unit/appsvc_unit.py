@@ -1,4 +1,6 @@
-#!/usr/bin/python3
+#!{{ grains['pythonexecutable'] }}
+# Rendered by Salt as a Jinja template (blocks/script.sls): no Jinja syntax
+# beyond the shebang - see tests/test_scripts.py.
 """appsvc-unit: activate one systemd .service unit (system or user scope).
 
 Run by the appsvc formula straight from salt:// (blocks/systemd_unit.sls,

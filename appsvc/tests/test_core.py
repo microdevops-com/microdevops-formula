@@ -17,8 +17,8 @@ from appsvc_lib.core import (
     merge,
     merge_args,
     merge_settings,
+    check_layer_keys,
     check_vars,
-    check_vars_resolved,
     parse_filter,
     parse_known_host,
     select_instances,
@@ -75,9 +75,6 @@ def test_expand_does_not_mutate_input():
 
 
 def test_expand_resolves_data_dirs_list_through_install_dir():
-    # fetch's archive-path svc.data_dirs lean on expand resolving a list of strings
-    # that reference {install_dir}, which itself references {name} - so it needs
-    # the multi-round self-reference folding, not just a single pass.
     settings = {
         "install_dir": "/opt/services/grafana/{name}",
         "svc": {"data_dirs": ["{install_dir}/data", "{install_dir}/plugins"]},
@@ -106,6 +103,7 @@ def test_check_vars_accepts_scalars():
     ({"d": {"a": 1}}, r"vars.d: must be a string or a number"),
     ({"bad name": "x"}, r"invalid name"),
     ({"1x": "x"}, r"invalid name"),
+    ({"dc\n": "x"}, r"invalid name"),
     ("x", r"vars must be a mapping"),
 ])
 def test_check_vars_rejects(variables, match):
@@ -113,11 +111,41 @@ def test_check_vars_rejects(variables, match):
         check_vars(variables, RESERVED)
 
 
-def test_check_vars_resolved_reports_cycles_only():
-    settings = expand({"vars": {"a": "{b}/x", "b": "{a}/y", "c": "{nosuch} ${HOME}"}})
-    with pytest.raises(ValueError, match=r"vars.a: \{a\} still unresolved .* cycle"):
-        check_vars_resolved(settings["vars"])
-    check_vars_resolved({"c": "{nosuch} ${HOME}", "n": 5})   # unknown names pass through
+def test_expand_rejects_multiplying_self_cycle_before_formatting(monkeypatch):
+    def unexpected_format(*args):
+        pytest.fail("attempted substitution before detecting the self-cycle")
+
+    monkeypatch.setattr("appsvc_lib.core._format", unexpected_format)
+    with pytest.raises(ValueError, match=r"placeholder cycle: x -> x$"):
+        expand({"vars": {"prefix": "/srv", "x": "{x}{x}"}})
+
+
+def test_expand_reports_only_the_cycle_in_a_chain():
+    variables = {"prefix": "{a}", "a": "{b}/x", "b": "{a}/y"}
+    with pytest.raises(ValueError, match=r"placeholder cycle: a -> b -> a$"):
+        expand({"vars": variables})
+
+
+def test_expand_detects_cycle_through_install_dir():
+    with pytest.raises(ValueError, match=r"placeholder cycle: install_dir -> base -> install_dir$"):
+        expand({"install_dir": "{base}/app", "vars": {"base": "{install_dir}"}})
+
+
+def test_expand_detects_cycle_when_late_placeholder_becomes_available():
+    first = expand({"vars": {"path": "{home}"}, "user": {"home": "{path}/app"}})
+    assert first["vars"]["path"] == "{home}"
+    with pytest.raises(ValueError, match=r"placeholder cycle: home -> home$"):
+        expand(first, {"home": first["user"]["home"]})
+
+
+def test_expand_resolves_long_chain_and_preserves_late_and_literal_placeholders():
+    variables = {"v%d" % i: "{v%d}" % (i + 1) for i in range(1500)}
+    variables.update(v1500="{home}/{port}", port=80, literal="${literal} {{literal}} {unknown}")
+    first = expand({"vars": variables, "command": "{v0} {literal}"})
+    assert first["command"] == "{home}/80 ${literal} {{literal}} {unknown}"
+    second = expand(first, {"home": "/srv"})
+    assert second["command"] == "/srv/80 ${literal} {{literal}} {unknown}"
+    assert second["vars"]["port"] == 80
 
 
 def test_vars_layers_merge_and_the_instance_wins():
@@ -651,6 +679,16 @@ def test_check_no_install_dir_used():
     with pytest.raises(ValueError, match=r"venv.manage, dirs.logs.name, commands.c.cmd.0 still use "):
         check_no_install_dir_used(bad, "a", [])
 
+
+def test_null_install_dir_checks_consumers_of_vars():
+    settings = {"vars": {"app_bin": "{install_dir}/bin"}, "cron": {"check": {"cmd": "/bin/true"}}}
+    check_no_install_dir_used(expand(settings), "crononly", [])
+
+    settings["cron"]["check"]["cmd"] = "{app_bin}/check"
+    with pytest.raises(ValueError, match=r"install_dir is null but cron\.check\.cmd still uses"):
+        check_no_install_dir_used(expand(settings), "crononly", [])
+
+
 def test_expansion_preserves_shell_and_literal_braces():
     command = 'echo "${name:-fallback}" "${name}"; echo {"value": "{name}"} {{ name }} {'
     expected = 'echo "${name:-fallback}" "${name}"; echo {"value": "demo"} {{ name }} {'
@@ -667,3 +705,31 @@ def test_settings_merge_args_across_layers_and_allow_clearing():
     for clear in (None, "", [], {}):
         settings = merge_settings(bundled, override, {"svc": {"args": clear}})
         assert join_args(settings["svc"]["args"]) == ""
+
+
+def test_check_layer_keys_passes_effective_keys():
+    check_layer_keys({"a": {"preset": "grafana", "cache_dir": "/c", "vars": {"name_x": 1}}, "b": None},
+                     {"grafana": {"install_dir": "/x"}})
+    check_layer_keys(None, None)
+
+
+def test_check_layer_keys_lists_every_ignored_key():
+    with pytest.raises(ValueError) as exc:
+        check_layer_keys({"grafana": {"preset": "grafana", "name": "g2", "resolve_cache_ttl": 0}},
+                         {"mine": {"preset": "vmagent", "name": "x"}})
+    lines = str(exc.value).splitlines()
+    assert lines[0] == "appsvc: pillar sets keys that would be ignored:"
+    assert [line.split(": ")[0] for line in lines[1:]] == [
+        "  - appsvc:instances:grafana", "  - appsvc:instances:grafana",
+        "  - appsvc:presets:mine", "  - appsvc:presets:mine"]
+    assert "grafana: name: the instance key is the name" in lines[1]
+    assert "grafana: resolve_cache_ttl: not configurable per instance" in lines[2]
+    assert "mine: name: the instance key is the name" in lines[3]
+    assert "mine: preset: presets don't chain" in lines[4]
+
+
+def test_first_placeholder():
+    from appsvc_lib.core import first_placeholder
+    assert first_placeholder("{home}/x/{tag}") == "{home}"
+    assert first_placeholder("${HOME} {{literal}}") is None
+    assert first_placeholder(None) is None and first_placeholder(3) is None

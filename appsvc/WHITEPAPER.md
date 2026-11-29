@@ -101,9 +101,11 @@ gather is cross-instance, so it gets its own.
    recursively; everything else (incl. **lists**) is replaced wholesale by the
    more-specific layer. Directory shorthands merge as mappings and structured
    `svc.args` merge by flag name (§10).
-3. **Resolve version/source** (`resolve_latest_version` → `lib/release.py`'s
-   `resolve_latest`, which does the HTTP via `requests.get`, cached on the render
-   host — §10) — through the named `svc.version_resolver` (`github` by default).
+3. **Resolve version/source.** In `lib/release.py`, `expand_release_phase` expands
+   the release inputs against the available vars, instance identity, and grains.
+   `resolve_latest` dispatches to `svc.version_resolver` (`github` by default)
+   and uses the render host's cache (§10). The asset path can reference the
+   resulting `{version}`, `{tag}`, or `{tag_vstrip}`.
    GitHub resolvers only resolve `version: latest`, freezing `svc.version`/
    `svc.tag` to the concrete release tag and requiring `svc.source` as the URL
    template. Grafana resolves both `latest` and concrete versions through its
@@ -131,10 +133,10 @@ of resources managed by the selected web blocks across the host.
 
 `lib/core.py` provides `deep_format(value, scope)`, which replaces simple
 `{key}` placeholders in nested values and preserves unknown placeholders,
-shell variables, and literal braces. `expand(mapping, scope)` repeats until
-nothing changes, adding the progressively expanded `install_dir` and every
-`vars` entry to the scope on each round. No other settings key is a
-placeholder.
+shell variables, and literal braces. `expand(mapping, scope)` adds the
+instance's `install_dir` and `vars` to the phase scope. It resolves each
+placeholder after its dependencies, then formats the settings. A cycle
+fails the render with the instance name and the chain of placeholder names.
 
 - **Phase 1** supplies grain identity (`osarch`, `kernel_lower`, `cpuarch`,
   `grain_id`), instance identity (`name`, `type`, `version`, `tag`, `tag_vstrip`),
@@ -311,9 +313,8 @@ fileserver access, since it uses a different file client.
 - **Operator placeholders are `vars`, and only `vars`.** `appsvc:vars` is the
   bottom settings layer, under the preset's and the instance's own `vars`
   (deep merge: the later layer silently wins). Values are strings or numbers
-  and may use placeholders, other vars and phase-2 names included; a cycle
-  fails the render after phase 2. Before 0.2 every top-level settings key was
-  folded into the scope by accident (an instance's `{dev}`, grafana's
+  and may reference other vars and phase-2 placeholders. Before 0.2 every top-level
+  settings key was folded into the scope by accident (an instance's `{dev}`, grafana's
   `{admin_password}`): a typo matched a stray key, and any placeholder could
   collide with a future block name. Unknown top-level keys are now a compat
   error. A var that takes a reserved/derived placeholder name (`name`,
@@ -339,9 +340,12 @@ fileserver access, since it uses a different file client.
   declaration order and default to `phase: post` (after service start), because
   API calls and CLIs often need a live service. Use `phase: pre` only for setup
   that must happen before first start and does not need the service's migrated
-  runtime state. `when_set` checks whether the named top-level setting is
-  truthy in resolved settings. Use `stdin` for secrets. Commands do not trigger systemd restarts through the
-  `changed`/`watch` contract; use explicit `unless`/`onlyif` for idempotency.
+  runtime state. `when_set` includes the command when the named entry in
+  the merged `vars` is truthy. Use `stdin` for secrets. Commands can use
+  `unless` or `onlyif` for idempotency. Commands never trigger a systemd
+  restart: they are not part of the `changed`/`watch` contract, which tracks
+  deployed resources such as source checkouts and config files. A
+  `phase: pre` migration does not restart the unit by itself.
 - **`store` removed; `version_resolver` added.** `store` conflated fetch
   strategy with "how does latest resolve?" Once apt/package support was dropped,
   fetch became archive-only and the only real variation left was resolver logic.

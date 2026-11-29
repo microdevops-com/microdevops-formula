@@ -20,7 +20,7 @@ resolve_cache_ttl: 3600
 venv:
   manage: false
   dir: "{install_dir}/venv"
-  python: python3            # python3.11, a deadsnakes build, ...
+  python: /usr/bin/python3   # the OS Python that pkgs' python3-venv belongs to; not PATH-resolved
   pkgs: [python3-venv]       # add python3-dev/build-essential for C extensions
   recreate_on_change: true   # rebuild with --clear when the requirement set changes
   upgrade_pip: false

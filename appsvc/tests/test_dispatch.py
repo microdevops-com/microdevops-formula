@@ -172,7 +172,9 @@ def test_systemd_and_post_commands_require_successful_preparation():
     unit_ref = fake_pyobjects.Ref("file", prefix + "_unit")
     assert unit_ref() in mark["onchanges_any"]
     assert {"file": "appsvc_app_config_env_local"} in mark["onchanges_any"]
-    assert "require" not in mark and mark["source"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py"
+    assert "require" not in mark
+    assert mark["source"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py"
+    assert mark["template"] == "jinja"
     assert mark["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_app_consumer.service"
     assert mark["stateful"] == [{"test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_app_consumer.service --dry-run"}]
     assert reconcile["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_app_consumer.service"
@@ -212,7 +214,7 @@ def test_delete_unit_is_one_state():
     assert delete["name"] == ("salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py delete appsvc_vm_old.service "
                               "--path /etc/systemd/system/appsvc_vm_old.service")
     assert delete["stateful"][0]["test_name"] == delete["name"] + " --dry-run" and "onlyif" not in delete
-    assert (delete["source"], delete["cwd"]) == ("salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py", "/var/tmp") and "require" not in delete
+    assert delete["cwd"] == "/var/tmp" and "require" not in delete
     assert fake_pyobjects.dangling() == []
 
 
@@ -235,7 +237,8 @@ def test_venv_and_archive_stamp_depend_on_finalized_install():
     fun, venv = states["cmd", "appsvc_vm_venv"]
     script = "salt://appsvc/files/scripts/appsvc_venv/appsvc_venv.py"
     assert fun == "script" and venv["source"] == script and venv["cwd"] == "/var/tmp"
-    assert venv["name"].startswith(script + " ensure --dir /opt/vm/venv --python python3 --stamp ")
+    assert venv["template"] == "jinja"
+    assert venv["name"].startswith(script + " ensure --dir /opt/vm/venv --python /usr/bin/python3 --stamp ")
     assert "--requirement /opt/vm/requirements.txt" in venv["name"]
     assert venv["stateful"] == [{"test_name": venv["name"] + " --dry-run"}]
     assert fake_pyobjects.dangling() == []

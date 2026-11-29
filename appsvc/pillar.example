@@ -13,12 +13,11 @@
 #        preset's args without restating storageDataPath/retentionPeriod/... too
 #        (string entries inside args lists are literal tokens; top-level raw
 #        string args replace wholesale)
-#   2. each instance resolves version/source (only if selected - see filter),
-#      then every {placeholder} string anywhere in `settings` is expanded in two
-#      passes - first against grain-derived identity + the instance's own
-#      static keys (name/type/version/tag/tag_vstrip/osarch/grain_id/...), then
-#      again once install_dir/exec/args/user_name/user_group are themselves
-#      known. scrape stanzas are expanded by this same pass, in producer scope.
+#   2. Vars and identity placeholders expand in release inputs before lookup.
+#      Only selected instances query the release resolver. Instance settings
+#      then expand against the release identity, grains, and vars, followed
+#      by a second phase for derived values such as exec, args, and user_name.
+#      Scrape stanzas use their producer's scope.
 #   3. if `scrape_collect` is set, the (now-expanded) jobs from matching
 #      instances' `scrape` stanzas are appended to the configured config path.
 #   4. building blocks run in order: user/ssh, install_dir, dirs, pyenv, nvm, tools,

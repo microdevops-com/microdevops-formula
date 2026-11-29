@@ -1,13 +1,12 @@
-#!/usr/bin/python3
+#!{{ grains['pythonexecutable'] }}
+# Rendered by Salt as a Jinja template (blocks/script.sls): no Jinja syntax
+# beyond the shebang - see tests/test_scripts.py.
 """appsvc-venv: keep one Python venv matching a declared requirement set.
 
-Run by the appsvc formula straight from salt:// (blocks/venv.sls, Salt
-`cmd.script` in `stateful` mode); nothing is installed on the host.
-
-    appsvc_venv.py ensure --dir DIR --python PY --stamp FILE
-                   --requirement PATH [--requirement PATH ...]
-                   [--pip-args "ARGS"] [--upgrade-pip] [--no-recreate-on-change]
-                   [--dry-run]
+    python3 appsvc_venv.py ensure --dir DIR --python PY --stamp FILE
+                                  --requirement PATH [--requirement PATH ...]
+                                  [--pip-args="ARGS"] [--upgrade-pip]
+                                  [--no-recreate-on-change] [--dry-run]
 
 The venv is current when DIR/bin/python reports the same version as PY and the
 stamp FILE holds the digest of the inputs: `PY -V`, the pip args, the
@@ -18,9 +17,9 @@ is retried on the next run. recreate_on_change (default) rebuilds with
 --no-recreate-on-change reuses a venv whose interpreter still matches and lets
 pip update it in place.
 
-The digest is byte-for-byte the one the formula's earlier shell guard computed
+The digest follows the per-file format from the earlier shell guard
 (`{ PY -V; printf '%s\\n' ARGS FLAG; sha256sum -- FILES; } | sha256sum`), so
-existing stamps stay valid.
+matching per-file stamps can be reused.
 
 Stdout is Salt stateful output, one JSON object and nothing else:
     {"changed": true|false, "comment": "..."}
@@ -68,7 +67,10 @@ def version(python):
 
 
 def _sha256sum_line(path):
-    """One line of GNU `sha256sum -- path`, escaping included."""
+    """One line of GNU `sha256sum -- path`, escaping included. Only backslash
+    and newline are escaped; GNU also escapes a carriage return, so a
+    requirements path containing CR would differ and rebuild the venv once -
+    not worth handling (wontdo)."""
     with open(path, "rb") as handle:
         digest = hashlib.sha256(handle.read()).hexdigest()
     if "\\" in path or "\n" in path:
@@ -95,11 +97,18 @@ def read_stamp(path):
 
 
 def ensure(args):
+    try:
+        pip_args = shlex.split(args.pip_args)
+    except ValueError as err:
+        raise Failure("invalid venv.pip_args: {}".format(err)) from err
+
     venv_python = os.path.join(args.dir, "bin", "python")
     pip = os.path.join(args.dir, "bin", "pip")
 
     wanted = version(args.python)
     if wanted is None:
+        if args.dry_run:
+            return True, "would build or rebuild once interpreter {} is runnable".format(args.python)
         raise Failure("interpreter {} not runnable".format(args.python))
     have = version(venv_python) if os.access(venv_python, os.X_OK) else None
     interpreter_ok = have == wanted
@@ -139,7 +148,7 @@ def ensure(args):
         run([args.python, "-m", "venv", "--clear", args.dir])
     if args.upgrade_pip:
         run([pip, "install", "--require-virtualenv", "-U", "pip"])
-    install = [pip, "install", "--require-virtualenv"] + shlex.split(args.pip_args)
+    install = [pip, "install", "--require-virtualenv"] + pip_args
     for path in args.requirement:
         install += ["-r", path]
     run(install)

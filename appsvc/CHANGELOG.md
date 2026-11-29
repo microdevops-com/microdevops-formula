@@ -27,10 +27,6 @@ recognises the old shape itself, which says more than a version number could.
   `restart_loop_resend` (15m); `restart_loop_healthy` (15m) of uptime clears it
   with `redis_check_restart_loop_ok`. State lives in `StateDirectory=appsvc/<name>`
   (`ops.state_file` overrides). Clean stops (SIGTERM) don't count.
-- The managed venv is maintained by the `appsvc_venv` script, run from
-  `salt://` like `appsvc-unit` (same state ID, `<prefix>_venv`, now
-  `cmd.script`). Its comment says why it rebuilt. It computes the same digest as the
-  per-file format above, so it adds no rebuild of its own.
 - New `systemd.units.<key>.scope: user` (additive; default `system`): a user unit
   of the instance's non-root `user.name`, driven with `systemctl --user
   --machine=<user>@` (needs systemd >= 248, `Install.WantedBy: default.target`,
@@ -43,8 +39,23 @@ recognises the old shape itself, which says more than a version number could.
   the watched inputs changed before a failed pre-command or restart.
 - The archive cache file name drops a URL's `?query`/`#fragment` (a signed
   URL's token no longer lands in the file name); the path is still
-  `<cache_dir>/<type>/<basename>`. Existing managed venv stamps are
-  rebuilt once using the new digest format.
+  `<cache_dir>/<type>/<basename>`.
+- The venv digest changed from the original format to ordered per-file
+  checksums. A venv stamped with the original format rebuilds once.
+- The `appsvc_venv` helper uses the per-file digest introduced by the shell
+  guard. A matching per-file stamp can be reused. The state ID remains
+  `<prefix>_venv` and now runs as `cmd.script`.
+- `venv.python` defaults to `/usr/bin/python3` (was `python3` from `PATH`), the
+  interpreter the default `pkgs: [python3-venv]` belongs to. A host whose
+  `PATH` put another `python3` first (a salt-ssh roster `set_path` with a static
+  build) rebuilds its venvs once with the OS Python; elsewhere nothing changes,
+  since the venv check compares interpreter versions, not paths. Set
+  `venv.python: python3` to keep the old lookup.
+- Keys that used to be silently ignored now fail the render: `name` or
+  `resolve_cache_ttl` on an instance or a pillar preset (the instance key is the
+  name; the release cache is formula-wide), and `preset` inside a pillar preset
+  (presets don't chain). So does a non-mapping `appsvc:vars`, or a var name with
+  a trailing newline.
 - If omitted, `user.group` follows `user.name`. Specify the old group explicitly
   when existing directory ownership must be preserved. To manage an existing
   account's primary group, use Salt's `user.gid` and `user.allow_gid_change`.

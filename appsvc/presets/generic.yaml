@@ -196,25 +196,23 @@ user:
 #
 # venv:
 #   manage: true
-#   dir: "{install_dir}/venv"     # default; self-resolves through install_dir
-#   python: python3               # python3.11, a deadsnakes build, ... - never
-#                                  # bare "python", stock Debian has none
-#   pkgs: [python3-venv]          # add python3-dev/build-essential for C exts
+#   dir: "{install_dir}/venv"     # absolute path after expansion
+#   python: /usr/bin/python3      # default: the OS Python (matches pkgs); python3.11, a pyenv build, ...
+#   pkgs: [python3-venv]          # use [] for a separately provisioned Python with venv and pip support
 #   recreate_on_change: true      # rebuild with --clear when requirements change;
 #                                  # false only forces a fresh venv on a
 #                                  # missing/wrong-version interpreter and
 #                                  # otherwise reuses it (pip install in place)
 #   upgrade_pip: false
-#   pip_args: ""                  # --no-cache-dir, --index-url, ...
+#   pip_args: ""                  # shell-style quoting with literal argument values
 #   requirements:                 # inline; written to {install_dir}/.appsvc-requirements.txt
 #     - "redis>=4.2"
 #     - "PyYAML>=5.0"
-#   requirements_files: []        # e.g. ["{install_dir}/requirements.txt"] shipped in an archive
+#   requirements_files: []        # absolute paths, e.g. ["{install_dir}/requirements.txt"]
 #
 # The command line then follows the same convention as every other preset -
-# declared once as svc.exec, referenced by ExecStart. Nested placeholders are
-# fine: expand() re-folds its own output each round, so {exec} resolves to
-# "{venv_dir}/bin/python {svc_target}" and then to concrete paths.
+# declared once as svc.exec, referenced by ExecStart. Phase 2 resolves the
+# {venv_dir} and {svc_target} paths used by {exec}.
 #
 # svc:
 #   exec: "{venv_dir}/bin/python {svc_target}"
@@ -228,13 +226,9 @@ user:
 # works, but skips svc.args and breaks the one-place-for-the-command-line
 # convention - prefer svc.exec.)
 #
-# Idempotency: a single Cmd.run `unless`-guarded by a sha256 digest of the
-# interpreter version + pip_args + every requirements file's content, computed
-# on the MINION at runtime (not render time, since a requirements.txt can
-# arrive inside an archive). Stamped inside {venv_dir} only after a successful
-# install, so a failed pip install leaves no stamp and retries next run. The
-# venv is root-owned, like fetched program files; writable state still goes
-# through svc.data_dirs.
+# The venv helper checks the interpreter version and the input stamp when
+# Salt runs the state. It writes the stamp in {venv_dir} after pip succeeds.
+# See readme.md for interpreter selection and dry-run behavior.
 
 # Config files. Each named entry renders one File.managed and contributes to the
 # systemd restart watch list. Use either `contents` or `source`. The entry key is
@@ -377,8 +371,7 @@ user:
 #     # Optional phase: pre runs after fetch/config and before systemd; post
 #     # runs after systemd is running. Default is post.
 #     phase: pre
-#     # Optional gate: skip the entry unless this var (vars.<name>) is set and
-#     # truthy. Useful for semantic inputs like admin_password.
+#     # Optional gate. The command is included when vars.<name> is truthy.
 #     when_set: setup_enabled
 #     # Optional Salt cmd.run passthroughs supported by the block.
 #     cwd: "{install_dir}"

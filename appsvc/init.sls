@@ -6,8 +6,8 @@ import yaml
 from salt.utils.data import traverse_dict_and_list
 
 from salt://appsvc/compat.py import check_compat
-from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, append_at_path, check_dir_isolation, check_install_dir_set, check_no_install_dir_used, check_vars, check_vars_resolved, collect_scrape_jobs, expand, join_args, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
-from salt://appsvc/lib/release.py import fetch_target, normalize_osarch, resolve_latest
+from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, append_at_path, check_dir_isolation, check_install_dir_set, check_layer_keys, check_no_install_dir_used, check_vars, collect_scrape_jobs, expand, join_args, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
+from salt://appsvc/lib/release.py import expand_release_phase, fetch_target, normalize_osarch
 from salt://appsvc/lib/runtimes.py import RUNTIME_PLACEHOLDERS, runtime_paths
 from salt://appsvc/lib/systemd.py import check_unit_names, systemd_plan
 from salt://appsvc/lib/web.py import check_web_ownership, web_plan
@@ -48,21 +48,6 @@ def load_preset(name):
     return _preset_cache[name]
 
 
-# --- "latest" version resolution ---------------------------------------------
-
-def resolve_latest_version(svc_settings):
-    """Delegate version/source resolution to lib/release.py's named resolver registry.
-    Passes the shared resolve-cache config (DEFAULTS, not per-instance: the cache
-    is keyed by API URL and shared across instances/minions on the render host)."""
-    context = {
-        "osarch": normalize_osarch(grains("osarch") or ""),
-        "cache_dir": DEFAULTS.get("cache_dir"),
-        "resolve_cache_ttl": DEFAULTS.get("resolve_cache_ttl", 0),
-        "github_token": cfg("github_token", None),
-    }
-    return resolve_latest(svc_settings, svc_settings.get("version_resolver", "github"), context)
-
-
 # --- main loop: merge+format every instance, then gather+dispatch the selected -
 #
 # Two passes, because cross-instance scrape collection needs every producer
@@ -78,10 +63,13 @@ instances = cfg("instances", {})
 # Old pillar shapes (formats a later appsvc version changed) fail first, all at
 # once, each pointing at its CHANGELOG.md entry - see compat.py.
 check_compat(instances, cfg("presets", {}), traverse_dict_and_list(__pillar__, "appsvc", {}))
+check_layer_keys(instances, cfg("presets", {}))
 
 # Operator-defined placeholders: appsvc:vars is the bottom settings layer, under
 # the preset's and the instance's own `vars` (the later layer silently wins).
-global_vars = cfg("vars", {})
+global_vars = cfg("vars", None)
+if global_vars is not None and not isinstance(global_vars, dict):
+    raise ValueError("appsvc:vars must be a mapping, got {!r}".format(global_vars))
 
 # Phase-1 placeholders (see the main loop).
 PHASE1_PLACEHOLDERS = ("name", "type", "version", "tag", "tag_vstrip", "osarch", "kernel_lower",
@@ -109,6 +97,13 @@ if not selected and instances:
     log.warning("appsvc:filter %r matched no instances; nothing to apply",
                 cfg("filter", ""))
 
+release_context = {
+    "osarch": normalize_osarch(grains("osarch") or ""),
+    "cache_dir": DEFAULTS.get("cache_dir"),
+    "resolve_cache_ttl": DEFAULTS.get("resolve_cache_ttl", 0),
+    "github_token": cfg("github_token", None),
+}
+
 # Pass 1: merge + two-phase expand every instance into a fully formatted dict.
 expanded = {}
 for instance_name, instance in instances.items():
@@ -127,37 +122,26 @@ for instance_name, instance in instances.items():
     # No default install_dir: the preset or the instance sets it (null = none).
     check_install_dir_set(settings, instance_name)
     settings = split_dir_perms(settings)
-    # install_dir: null - dropped from settings and kept as a literal
-    # {install_dir} in the phase-2 scope (None would render "None"), so any
-    # applied setting still using it is found after expand.
+    # Omit a null install_dir from both scopes so references stay literal
+    # for check_no_install_dir_used.
     no_install_dir = settings.get("install_dir") is None
     if no_install_dir:
         settings.pop("install_dir")
     settings.setdefault("type", preset_name or instance_name)
 
-    svc = settings.get("svc") or {}
-    # Resolve `latest` only for selected instances - it's the one network step.
-    # Unselected producers still format (so consumers can gather their scrape
-    # jobs), but their {version}/{tag} stay at the unresolved value.
-    if "source" in svc and instance_name in selected:
-        settings["svc"] = resolve_latest_version(svc)
-        svc = settings["svc"]
-
-    # Phase 1: resolve install_dir/source/exec against grain-derived identity
-    # plus the instance's own static keys (name/type/version/tag/...).
-    tag = svc.get("tag", svc.get("version", ""))
-    base_scope = dict(
+    identity = dict(
         name=instance_name,
-        type=settings.get("type"),
-        version=svc.get("version", ""),
-        tag=tag,
-        tag_vstrip=tag.lstrip("v"),
-        osarch=normalize_osarch(grains("osarch") or ""),
+        type=settings["type"],
+        osarch=release_context["osarch"],
         kernel_lower=(grains("kernel") or "").lower(),
         cpuarch=grains("cpuarch") or "",
         grain_id=grains("id") or "",
     )
-    settings = expand(settings, base_scope)
+    try:
+        settings, base_scope = expand_release_phase(
+            settings, identity, release_context if instance_name in selected else None)
+    except ValueError as exc:
+        raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
 
     # Phase 2: a second pass for keys only resolvable once phase 1 has
     # produced install_dir/exec/user - avoids fragile nested-placeholder
@@ -177,7 +161,6 @@ for instance_name, instance in instances.items():
                        pyenv_root=runtime["pyenv_root"],
                        tools_dir=runtime["tools_dir"],
                        env_sh=runtime["env_sh"],
-                       install_dir=settings.get("install_dir", INSTALL_DIR_PLACEHOLDER),
                        exec=svc.get("exec", ""),
                        args=join_args(svc.get("args", []), svc["args_prefix"] if svc.get("args_prefix") is not None else "-"),
                        user_name=user.get("name", "root"),
@@ -193,9 +176,8 @@ for instance_name, instance in instances.items():
                        # "{install_dir}/venv" self-resolves the same way
                        # install_dir/svc.source do - see WHITEPAPER.md §5).
                        venv_dir=(settings.get("venv") or {}).get("dir", ""))
-    settings = expand(settings, extra_scope)
     try:
-        check_vars_resolved(settings.get("vars"))
+        settings = expand(settings, extra_scope)
     except ValueError as exc:
         raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
 

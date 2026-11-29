@@ -132,34 +132,16 @@ whatever happens to already be installed there. Generic mechanism (extending-
 with-app-blocks.md litmus test #2), not app-specific: any PyPI-distributed
 daemon wants this, including one with no `svc` block at all.
 
-**What changed:** new top-level `venv:` key (not `svc.venv` - a
-PyPI-distributed daemon with `venv.requirements` and no `svc` block is a valid
-instance), `blocks/venv.sls` (`python_venv`), and `lib.py` command builders
-(`venv_requirement_paths`, `venv_digest_command`, `venv_guard_command`,
-`venv_build_command`). Dispatched after `fetch_source` (a `requirements.txt`
-can arrive inside a fetched archive) and before `commands(pre)`, its `Cmd.run`
-folded into the `changed`/`watch` contract. New phase-2 placeholder
-`{venv_dir}` (never `{venv}` - `expand` folds top-level settings keys into
-scope, so `{venv}` would render the config dict's repr).
+**What changed:** the top-level `venv` block made PyPI-distributed daemons with
+inline requirements and no `svc` block possible. Dispatch runs it after
+`fetch_source` so archive requirements are available, and before pre-commands.
+Its state contributes to the systemd restart watch list. The `{venv_dir}`
+placeholder is available in phase 2.
 
-Diverges from `exporter/macro.jinja`'s venv macro on purpose: idempotency is a
-sha256 digest of interpreter version + `pip_args` + every requirements file's
-*content*, computed on the **minion at runtime** (not render time, and not by
-parsing `pip freeze -r ... =~ WARNING`, which only catches missing packages,
-not version-constraint drift). The stamp lives *inside* `venv.dir` (a
-`--clear` recreate invalidates it automatically) and is written *last*, only
-on a successful `pip install`, so a failed install retries next run; the
-*inline* requirements file lives in `install_dir`, *outside* the venv, so a
-recreate can't eat it mid-run. `venv.recreate_on_change` (default true)
-rebuilds with `--clear` on any requirement-set change; false only forces a
-fresh venv on a missing/wrong-interpreter-version guard failure and otherwise
-reuses the venv, letting `pip install` update packages in place.
-`venv.python` (configurable, default `python3`) is always used explicitly -
-stock Debian has no bare `python`. The `unless` guard is deliberately ONE
-shell command chained with `&&`, not a list, sidestepping Salt's
-all-vs-any `unless` list semantics. The venv is root-owned, like fetched
-program files (§10's "a compromised service can't rewrite its own binary"
-rule); writable state still goes through `svc.data_dirs`.
+The original Bash guard was replaced by `appsvc_venv`. See the
+[venv reference](readme.md#python-for-managed-venvs) for interpreter selection
+and the [changelog](CHANGELOG.md#state-and-rendering-corrections) for stamp
+migration.
 
 First real consumer: `presets/redis_check.yaml` (asyncio Redis/Valkey
 PING-latency checker, `redis>=4.2`/`PyYAML>=5.0`) + a `redis_check` instance

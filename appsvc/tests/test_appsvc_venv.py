@@ -138,6 +138,23 @@ def test_pip_args_change_rebuilds(env):
     assert "pip install --require-virtualenv --no-cache-dir -r {}".format(env.req) in env.steps()
 
 
+@pytest.mark.parametrize("flags", [(), ("--dry-run",)])
+def test_malformed_pip_args_leave_existing_venv_intact(env, flags):
+    assert env.call().returncode == 0
+    stamp = env.stamp.read_bytes()
+    marker = env.venv / "keep"
+    marker.write_text("existing venv")
+    env.reset_log()
+
+    proc = env.call("--pip-args=--index-url 'unterminated", *flags)
+
+    assert proc.returncode == 1
+    assert result(proc) == (False, "failed: invalid venv.pip_args: No closing quotation")
+    assert env.steps() == []
+    assert env.stamp.read_bytes() == stamp
+    assert marker.read_text() == "existing venv"
+
+
 def test_no_recreate_on_change_reuses_a_matching_venv(env):
     env.call("--no-recreate-on-change")
     env.req.write_text("redis>=5\n")
@@ -192,9 +209,19 @@ def test_dry_run_touches_nothing(env):
     assert env.steps() == [] and env.stamp.exists()
 
 
-def test_bad_interpreter_and_relative_paths_fail(env):
-    proc = env.call("--python", str(env.base / "nope"))
-    assert proc.returncode == 1 and result(proc) == (False, "failed: interpreter {} not runnable".format(env.base / "nope"))
+def test_missing_interpreter_defers_dry_run_and_fails_apply(env):
+    python = str(env.base / "not-yet-installed")
+    preview = env.call("--python", python, "--dry-run")
+    assert preview.returncode == 0
+    assert result(preview) == (True, "would build or rebuild once interpreter {} is runnable".format(python))
+
+    apply = env.call("--python", python)
+    assert apply.returncode == 1
+    assert result(apply) == (False, "failed: interpreter {} not runnable".format(python))
+    assert env.steps() == [] and not env.venv.exists()
+
+
+def test_relative_paths_fail():
     proc = subprocess.run([sys.executable, SCRIPT, "ensure", "--dir", "venv", "--python", "python3",
                            "--stamp", "/x/s", "--requirement", "/x/r"], capture_output=True, text=True)
     assert proc.returncode == 1 and "--dir must be absolute" in result(proc)[1]

@@ -20,10 +20,9 @@ def python_venv(prefix, settings, fetch_refs=()):
 
     paths = venv_requirement_paths(venv, install_dir)
 
-    # The venv stays root-owned (Cmd.run defaults to root, same as fetch's
-    # archive extraction) - the service user gets read+execute only, not write.
-    # Consistent with fetch's "a compromised service can't rewrite its own
-    # binary" rule; writable state still goes through svc.data_dirs.
+    # The helper runs as Salt's execution account, usually root. Keep the
+    # venv under a directory the service account can read and traverse without
+    # write access. Use svc.data_dirs for service-writable data.
     require = list(fetch_refs)
     if venv.get("pkgs"):
         # Guarded: an operator whose base state already installs python3-venv
@@ -46,9 +45,7 @@ def python_venv(prefix, settings, fetch_refs=()):
     # rest of the venv, so a stale stamp can never survive a rebuild.
     stamp_path = venv["dir"].rstrip("/") + "/" + VENV_STAMP_NAME
 
-    # files/scripts/appsvc_venv: up to date (no change) or rebuilt, with the
-    # reason in the comment; a change is the restart trigger.
-    args = ["ensure", "--dir", venv["dir"], "--python", venv.get("python", "python3"),
+    args = ["ensure", "--dir", venv["dir"], "--python", venv.get("python", "/usr/bin/python3"),
             "--stamp", stamp_path]
     for path in paths:
         args += ["--requirement", path]

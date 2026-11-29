@@ -31,6 +31,13 @@ def _format(value, scope):
     return value
 
 
+def first_placeholder(value):
+    """The first `{name}` placeholder left in a string (e.g. "{home}"), else None.
+    Non-strings have none."""
+    match = _PLACEHOLDER.search(value) if isinstance(value, str) else None
+    return match[0] if match else None
+
+
 def deep_format(value, scope):
     """Render every {placeholder} string found anywhere inside `value`
     (recursing into dicts and lists) using `scope`. Returns a new structure;
@@ -43,29 +50,53 @@ VARS_KEY = "vars"
 # path built from {name}/{type}, used everywhere in phase 1). Every other
 # operator value goes through `vars`.
 EXPAND_FOLD = ("install_dir",)
-_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+_VAR_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")   # fullmatch; same grammar as _PLACEHOLDER
 
 
-def expand(mapping, scope=None, fold=EXPAND_FOLD, rounds=10):
-    """Like deep_format, but repeated until nothing changes, with the mapping's
-    own (progressively expanded) `fold` keys and `vars` entries joining the
-    scope on each round - so `{install_dir}` built from `{name}`, or a var built
-    from another var, resolve regardless of definition order. Arbitrary
-    top-level keys do NOT become placeholders. Returns a new dict; `mapping` is
-    left untouched."""
-    result = copy.deepcopy(dict(mapping))
-    base = dict(scope or {})
+def _order_placeholders(scope):
+    """Check for cycles before substitution and return definitions in dependency order."""
+    def references(name):
+        value = scope[name]
+        if isinstance(value, str):
+            for match in _PLACEHOLDER.finditer(value):
+                if match[1] in scope:
+                    yield match[1]
 
-    for _ in range(rounds):
-        current = dict(base)
-        current.update({key: result[key] for key in fold if key in result})
-        current.update(result.get(VARS_KEY) or {})
-        updated = {key: _format(item, current) for key, item in result.items()}
-        if updated == result:
-            break
-        result = updated
+    ordered = {}
+    for root in scope:
+        if root in ordered:
+            continue
+        stack = [(root, references(root))]
+        visiting = {root: 0}
+        while stack:
+            name, refs = stack[-1]
+            ref = next(refs, None)
+            if ref is None:
+                ordered[name] = scope[name]
+                stack.pop()
+                del visiting[name]
+            elif ref in visiting:
+                cycle = [key for key, _ in stack[visiting[ref]:]] + [ref]
+                raise ValueError("placeholder cycle: " + " -> ".join(cycle))
+            elif ref not in ordered:
+                visiting[ref] = len(stack)
+                stack.append((ref, references(ref)))
+    return ordered
 
-    return result
+
+def expansion_scope(mapping, scope=None, fold=EXPAND_FOLD):
+    """Resolve the available placeholders, including folded settings and operator vars."""
+    current = dict(scope or {})
+    current.update({key: mapping[key] for key in fold if key in mapping})
+    current.update(mapping.get(VARS_KEY) or {})
+    for name, value in _order_placeholders(current).items():
+        current[name] = _format(value, current)
+    return current
+
+
+def expand(mapping, scope=None, fold=EXPAND_FOLD):
+    """Expand settings, leaving unknown placeholders literal for later phases."""
+    return _format(dict(mapping), expansion_scope(mapping, scope, fold))
 
 
 def check_vars(variables, reserved):
@@ -80,7 +111,7 @@ def check_vars(variables, reserved):
     if not isinstance(variables, dict):
         raise ValueError("vars must be a mapping, got {!r}".format(variables))
     for name, value in variables.items():
-        if not isinstance(name, str) or not _VAR_NAME_RE.match(name):
+        if not isinstance(name, str) or not _VAR_NAME_RE.fullmatch(name):
             raise ValueError("vars.{}: invalid name - letters, digits, _ and -, not starting "
                              "with a digit".format(name))
         if name in reserved:
@@ -91,17 +122,32 @@ def check_vars(variables, reserved):
                              "true/false/yes/no)".format(name, value))
 
 
-def check_vars_resolved(variables):
-    """After the last expand pass: a var still referencing another var is a
-    cycle (or a chain deeper than expand's rounds). Unknown names are left
-    alone, as everywhere else."""
-    for name, value in (variables or {}).items():
-        if not isinstance(value, str):
-            continue
-        refs = sorted({m[1] for m in _PLACEHOLDER.finditer(value) if m[1] in variables})
-        if refs:
-            raise ValueError("vars.{}: {} still unresolved after expansion - a cycle between "
-                             "vars?".format(name, ", ".join("{" + r + "}" for r in refs)))
+# Settings keys that are valid in the merged settings but have no effect when
+# written on a raw pillar layer: the value would be silently discarded.
+_NAME_IGNORED = "the instance key is the name - rename the instance key instead"
+_TTL_IGNORED = ("not configurable per instance - the release-lookup cache is shared by "
+                "every instance (formula default, defaults.yaml)")
+INEFFECTIVE_KEYS = {
+    "appsvc:instances": {"name": _NAME_IGNORED, "resolve_cache_ttl": _TTL_IGNORED},
+    "appsvc:presets": {"name": _NAME_IGNORED, "resolve_cache_ttl": _TTL_IGNORED,
+                       "preset": "presets don't chain - set `preset:` on the instance and "
+                                 "copy what you need into this preset"},
+}
+
+
+def check_layer_keys(instances, presets):
+    """Raise ValueError listing every raw pillar layer key that would be ignored
+    (INEFFECTIVE_KEYS), all at once."""
+    found = []
+    for root, layers in (("appsvc:instances", instances), ("appsvc:presets", presets)):
+        for name, conf in (layers or {}).items():
+            if not isinstance(conf, dict):
+                continue
+            for key, why in INEFFECTIVE_KEYS[root].items():
+                if key in conf:
+                    found.append("  - {}:{}: {}: {}".format(root, name, key, why))
+    if found:
+        raise ValueError("appsvc: pillar sets keys that would be ignored:\n" + "\n".join(found))
 
 
 # ── merge ─────────────────────────────────────────────────────────────────────
@@ -427,11 +473,9 @@ def _placeholder_paths(value, path=""):
 
 
 def check_no_install_dir_used(settings, instance_name, units):
-    """With install_dir: null, fail where an applied setting still holds a
-    literal {install_dir}: the resolved systemd `units` (systemd_plan, so the
-    defaults' WorkingDirectory counts) and every other top-level key; a managed
-    venv needs install_dir outright. systemd/venv as written are skipped - their defaults.yaml
-    placeholders are inert until a unit / venv.manage uses them."""
+    """Reject references to a missing install_dir in expanded settings and planned
+    systemd units. A managed venv requires install_dir. Var definitions may
+    retain {install_dir} until an instance uses them in a setting."""
     found = []
     for unit in units:
         if not unit.get("delete"):
@@ -440,7 +484,7 @@ def check_no_install_dir_used(settings, instance_name, units):
     if (settings.get("venv") or {}).get("manage"):
         found.append("venv.manage")    # writes its requirements file into install_dir
     for key, value in settings.items():
-        if key not in ("systemd", "venv", "_dir_perms"):
+        if key not in (VARS_KEY, "systemd", "venv", "_dir_perms"):
             found += _placeholder_paths(value, key)
     if found:
         raise ValueError(

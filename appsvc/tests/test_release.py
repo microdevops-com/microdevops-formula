@@ -13,6 +13,7 @@ from appsvc_lib.release import (
     _get_json,
     archive_path,
     cached_get_json,
+    expand_release_phase,
     fetch_kind,
     fetch_target,
     latest_from_release,
@@ -151,6 +152,72 @@ def test_venv_requirement_paths_strips_trailing_slash_on_install_dir():
 
 
 # ── release ───────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("release,expected", [("v1.9.0", "v1.9.0"), ("latest", "v2.0.1")])
+def test_expand_release_phase_selects_using_vars_and_formats_with_final_tag(release, expected):
+    settings = {
+        "vars": {"release": release, "resolver": "github", "repo": "example/{name}",
+                 "asset": "{tag}/node-{tag_vstrip}-{osarch}.tar.gz"},
+        "svc": {"version": "{release}", "version_resolver": "{resolver}",
+                "source": "https://github.com/{repo}/releases/download/{asset}"},
+        "scrape": {"version": "{version}", "path": "{home}/metrics"},
+    }
+    with patch("appsvc_lib.release._get_json", return_value={"tag_name": expected}) as get:
+        result, scope = expand_release_phase(settings, {"name": "node", "osarch": "amd64"}, {})
+    if release == "latest":
+        get.assert_called_once_with("https://api.github.com/repos/example/node/releases/latest", headers=None)
+    else:
+        get.assert_not_called()
+    assert scope["tag"] == result["svc"]["version"] == expected
+    assert result["svc"]["source"] == (
+        "https://github.com/example/node/releases/download/{}/node-{}-amd64.tar.gz"
+        .format(expected, expected[1:]))
+    assert result["scrape"] == {"version": expected, "path": "{home}/metrics"}
+    assert settings["svc"]["version"] == "{release}"
+
+
+@pytest.mark.parametrize("version,tag", [("{tag_vstrip}", "{pin}"), ("1.2", "v{version}")])
+def test_expand_release_phase_preserves_explicit_tag(version, tag):
+    settings = {"svc": {"version": version, "tag": tag}, "vars": {"pin": "v1.2"}}
+    result, scope = expand_release_phase(settings, {})
+    assert scope == {"version": "1.2", "tag": "v1.2", "tag_vstrip": "1.2"}
+    assert result["svc"] == {"version": "1.2", "tag": "v1.2"}
+
+
+def test_expand_release_phase_skips_lookup_for_unselected_producer():
+    settings = {"vars": {"pin": "latest"}, "svc": {"version": "{pin}", "source": "{home}/app"},
+                "scrape": {"version": "{version}"}}
+    with patch("appsvc_lib.release._get_json") as get:
+        result, scope = expand_release_phase(settings, {})
+    get.assert_not_called()
+    assert result["scrape"]["version"] == scope["tag"] == "latest"
+
+
+@pytest.mark.parametrize("key,value,field", [
+    ("version", "{late}", "svc.version"),
+    ("version_resolver", "{late}", "svc.version_resolver"),
+    ("source", "https://github.com/owner/{late}/download/{tag}", "svc.source (GitHub repository)"),
+    ("source", "{late}", "svc.source (GitHub repository)"),
+])
+def test_expand_release_phase_reports_unavailable_resolver_inputs_before_lookup(key, value, field):
+    svc = {"version": "latest", "source": "https://github.com/owner/repo/{tag}", key: value}
+    with patch("appsvc_lib.release._get_json") as get, pytest.raises(ValueError) as exc:
+        expand_release_phase({"svc": svc, "vars": {"late": "{home}"}}, {}, {})
+    assert str(exc.value) == field + " depends on {home}, which is unavailable during release resolution"
+    get.assert_not_called()
+
+
+def test_expand_release_phase_uses_aliased_grafana_pin_for_package_lookup():
+    settings = {"svc": {"version": "{pin}", "version_resolver": "{backend}", "source": ""},
+                "vars": {"pin": "13.0.1", "backend": "grafana"}}
+    package = {"os": "linux", "arch": "amd64", "url": "https://example.com/build.tar.gz", "sha256": "abc"}
+    with patch("appsvc_lib.release._get_json", return_value={"items": [package]}) as get:
+        result, scope = expand_release_phase(settings, {}, {"osarch": "amd64"})
+    get.assert_called_once_with(GRAFANA_PACKAGES_URL.format(version="13.0.1"), headers=None)
+    assert result["svc"]["source"] == package["url"]
+    assert result["svc"]["source_hash"] == "sha256=abc"
+    assert scope["tag"] == "13.0.1"
+
 
 def test_repo_from_source_extracts_owner_repo_from_release_url():
     source = "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/{tag}/vmutils-linux-{osarch}-{tag}.tar.gz"

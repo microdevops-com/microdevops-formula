@@ -21,6 +21,8 @@ import time
 
 import requests
 
+from salt://appsvc/lib/core.py import deep_format, expand, expansion_scope, first_placeholder
+
 log = logging.getLogger(__name__)
 
 
@@ -290,9 +292,18 @@ def _get_json_via_context(url, context, headers=None):
     return _get_json(url, headers=headers)
 
 
+def _check_release_input(field, value):
+    placeholder = first_placeholder(value)
+    if placeholder:
+        raise ValueError("{} depends on {}, which is unavailable during release resolution".format(
+            field, placeholder))
+
+
 def repo_from_source(source):
     """Pull 'owner/repo' out of a github.com release/archive URL."""
-    return "/".join(source.split("/")[3:5])
+    parts = source.split("/", 5)
+    _check_release_input("svc.source (GitHub repository)", "/".join(parts[:5]))
+    return "/".join(parts[3:5])
 
 
 def repo_url(template, source):
@@ -443,3 +454,31 @@ def resolve_latest(svc_settings, resolver_name, context=None):
     resolved.update(patch)
     resolved["tag"] = resolved["version"]
     return resolved
+
+
+def expand_release_phase(settings, identity, context=None):
+    """Resolve selection inputs, then expand settings with the resulting release identity.
+    A filtered-out instance gets no resolver context and skips the lookup."""
+    svc = settings.get("svc") or {}
+    if svc:
+        early = expansion_scope(settings, identity)
+        svc = dict(svc)
+        for key in ("version", "version_resolver", "source", "tag"):
+            if key in svc:
+                svc[key] = deep_format(svc[key], early)
+        explicit_tag = svc.get("tag")
+        if "version" in svc and isinstance(explicit_tag, str) and not first_placeholder(explicit_tag):
+            tag_scope = {"tag": explicit_tag, "tag_vstrip": explicit_tag.lstrip("v")}
+            svc["version"] = deep_format(svc["version"], tag_scope)
+        _check_release_input("svc.version", svc.get("version"))
+        if context is not None and "source" in svc:
+            resolver = svc.get("version_resolver", "github")
+            _check_release_input("svc.version_resolver", resolver)
+            svc = resolve_latest(svc, resolver, context)
+        settings = dict(settings, svc=svc)
+
+    version = svc.get("version", "")
+    tag = deep_format(svc.get("tag", version), {"version": version})
+    _check_release_input("svc.tag", tag)
+    scope = dict(identity, version=version, tag=tag, tag_vstrip=tag.lstrip("v"))
+    return expand(settings, scope), scope
