@@ -63,6 +63,58 @@ recognises the old shape itself, which says more than a version number could.
   stamp. Existing installs extract once to create the stamp. A missing
   executable triggers extraction even when the stamp matches.
 
+<a id="0.2-vars"></a>
+### Breaking: operator placeholders are `vars` (`appsvc:globals` and top-level keys)
+
+Your own `{placeholder}` values now live under `vars`, at three levels that
+deep-merge: `appsvc:vars` (every instance; was `appsvc:globals`), a preset's
+`vars:` and an instance's `vars:`. The later layer silently wins. Values are
+strings or numbers and may use placeholders, including other vars and phase-2
+names such as `{install_dir}` or `{home}`.
+
+Before, every top-level settings key also worked as a placeholder, by
+accident: an instance's `dev: helium` made `{dev}` work. A typo then matched
+a stray key, and a placeholder could collide with a future block name. Only
+the formula's own placeholders, `install_dir` and `vars` count now; an unknown
+top-level key fails the render.
+
+```yaml
+# before
+appsvc:
+  globals:
+    dc: eu-west-1
+  instances:
+    mt-helium:
+      dev: helium
+      install_dir: "/var/www/{dev}/crm"
+    grafana:
+      preset: grafana
+      admin_password: "..."
+
+# after
+appsvc:
+  vars:
+    dc: eu-west-1
+  instances:
+    mt-helium:
+      vars:
+        dev: helium
+      install_dir: "/var/www/{dev}/crm"
+    grafana:
+      preset: grafana
+      vars:
+        admin_password: "..."      # commands' when_set now names a var
+```
+
+A var can't take a reserved placeholder name (`name`, `type`, `version`,
+`tag`, `install_dir`, `exec`, `args`, `user_name`, `user_group`, `home`,
+`unit`, `vhost`, `pool`, `file`, ... - see `RESERVED_PLACEHOLDERS` in
+`init.sls`): set the setting itself, e.g. top-level `install_dir:`. A cycle
+between vars fails the render.
+
+Detected by: `appsvc:globals`, or a top-level key of an instance or a pillar
+preset that is not a settings key.
+
 <a id="0.2-install-dir"></a>
 ### Breaking: `install_dir` has no default
 

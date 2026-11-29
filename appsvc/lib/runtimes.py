@@ -74,8 +74,8 @@ def runtime_paths(user_name, home, instance_name, nvm=None, pyenv=None, env_sh=N
 def _runtime_paths(user_name, home, instance_name, nvm=None, pyenv=None, env_sh=None, scope=None):
     """runtime_layout merged with the explicit `nvm.dir` / `pyenv.root` /
     `shell_env.path` / `shell_env.profile` (explicit wins). The settings key is
-    `shell_env`, not `env_sh`: `{env_sh}` is a placeholder, and expand folds
-    top-level settings keys into its scope, so a same-named key would shadow it. Returns the layout dict
+    `shell_env`, not `env_sh`, so the setting and the `{env_sh}` placeholder
+    (the resolved path) are not confused. Returns the layout dict
     (nvm_dir, pyenv_root, tools_dir, env_sh, profile). `scope` ({home, ...}) is
     used to expand placeholders in the explicit values - init.sls calls this
     before phase 2 has expanded them. `profile: false` disables the profile line

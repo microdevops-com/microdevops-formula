@@ -36,8 +36,10 @@ def test_select_commands_when_set_skips_missing_or_falsy_and_includes_truthy():
         ("reset", {"cmd": "reset", "when_set": "admin_password"}),
     ])
     assert select_commands(commands, "post", {}) == []
-    assert select_commands(commands, "post", {"admin_password": ""}) == []
-    assert select_commands(commands, "post", {"admin_password": "secret"}) == [("reset", commands["reset"])]
+    assert select_commands(commands, "post", {"vars": {"admin_password": ""}}) == []
+    assert select_commands(commands, "post", {"vars": {"admin_password": "secret"}}) == [("reset", commands["reset"])]
+    # a top-level key no longer counts: when_set names a var
+    assert select_commands(commands, "post", {"admin_password": "secret"}) == []
 
 
 def test_select_commands_skips_malformed_entries():

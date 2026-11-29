@@ -24,13 +24,15 @@
 #   {svc_target}    resolved fetch destination (kind: file's target, or the
 #                   would-be one) when svc.source is set, else ""
 #   {home}          user.home if set, else /root for root, else /home/<user.name>
-#   {venv_dir}      resolved venv.dir, e.g. "{install_dir}/venv" - NOT {venv},
-#                   which would render the whole venv config dict's repr
+#   {venv_dir}      resolved venv.dir, e.g. "{install_dir}/venv" ({venv} is a
+#                   settings key, not a placeholder)
 #   {nvm_dir} {pyenv_root} {tools_dir} {env_sh}
 #                   runtime paths: per-user under {home} for a non-root user.name,
 #                   global (/usr/local/..., /etc/profile.d/appsvc-<name>.sh) for
 #                   root; explicit nvm.dir / pyenv.root / shell_env.path win
-#   plus any key from appsvc:globals (top-level pillar), e.g. {foo} below
+#   plus any key under `vars` (appsvc:vars, the preset's, the instance's - the
+#   later layer wins), e.g. {admin_password} below. Other top-level settings
+#   keys are not placeholders.
 
 type: generic
 
@@ -375,8 +377,8 @@ user:
 #     # Optional phase: pre runs after fetch/config and before systemd; post
 #     # runs after systemd is running. Default is post.
 #     phase: pre
-#     # Optional gate: skip the entry unless this top-level settings key exists
-#     # and is truthy. Useful for semantic inputs like admin_password.
+#     # Optional gate: skip the entry unless this var (vars.<name>) is set and
+#     # truthy. Useful for semantic inputs like admin_password.
 #     when_set: setup_enabled
 #     # Optional Salt cmd.run passthroughs supported by the block.
 #     cwd: "{install_dir}"
@@ -558,9 +560,11 @@ nginx:
 #         pm = dynamic
 #         pm.max_children = 20
 
-# Top-level semantic values are allowed and become visible to placeholder
-# expansion because expand folds top-level settings keys into scope. Presets can
-# use this to expose friendly inputs over generic mechanisms.
+# Operator values for placeholders live under `vars` (strings or numbers; may
+# use placeholders, other vars included). Presets can use this to expose
+# friendly inputs over generic mechanisms. A var can't take a reserved
+# placeholder name (name, install_dir, user_name, ...).
 #
-# admin_password: "change-me"
-# setup_enabled: true
+# vars:
+#   admin_password: "change-me"
+#   setup_enabled: "yes"

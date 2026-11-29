@@ -49,9 +49,10 @@ For every entry under `appsvc:instances`:
 3. **Expand placeholders**, in two passes (`expand` in `lib/core.py`):
    - *Phase 1* against grain-derived identity (`osarch`, `kernel_lower`,
      `cpuarch`, `grain_id` = the minion id) plus the instance's own static keys
-     (`name`, `type`, `version`, `tag`, `tag_vstrip`) and any operator-defined
-     `appsvc:globals` (`{key}` values shared by all instances; a key
-     clashing with a reserved one fails loud) - enough to resolve `install_dir`,
+     (`name`, `type`, `version`, `tag`, `tag_vstrip`) and the operator's `vars`
+     (`appsvc:vars` for all instances, then the preset's and the instance's
+     own `vars:`, the later layer winning; values may use placeholders, other
+     vars included; a reserved name fails loud) - enough to resolve `install_dir`,
      `svc.source`, `svc.exec`, etc.
    - *Phase 2* adds `install_dir`, `exec`, `args` (top-level raw string, or args
      list joined from `{args_prefix}key=value` mappings and literal string

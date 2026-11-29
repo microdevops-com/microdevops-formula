@@ -131,12 +131,14 @@ of resources managed by the selected web blocks across the host.
 
 `lib/core.py` provides `deep_format(value, scope)`, which replaces simple
 `{key}` placeholders in nested values and preserves unknown placeholders,
-shell variables, and literal braces. `expand(mapping, scope, rounds=3)`
-adds the mapping's progressively expanded values to the scope on each round.
+shell variables, and literal braces. `expand(mapping, scope)` repeats until
+nothing changes, adding the progressively expanded `install_dir` and every
+`vars` entry to the scope on each round. No other settings key is a
+placeholder.
 
 - **Phase 1** supplies grain identity (`osarch`, `kernel_lower`, `cpuarch`,
   `grain_id`), instance identity (`name`, `type`, `version`, `tag`, `tag_vstrip`),
-  and `appsvc:globals`. This resolves paths and release URLs templated from
+  and the instance's `vars`. This resolves paths and release URLs templated from
   that identity.
 - **Phase 2** adds `install_dir`, `exec`, `args`, `user_name`, `user_group`,
   `home`, `svc_target`, `venv_dir`, `nvm_dir`, `pyenv_root`, `tools_dir`,
@@ -198,7 +200,7 @@ block would use the same `changed` contract.
 appsvc also runs Python daemons via `venv` (`blocks/venv.sls`), driven by a
 top-level `venv:` key (not `svc.venv` — a PyPI-distributed daemon with no
 `svc` block at all is a valid instance). `{venv_dir}` is a phase-2 placeholder
-(never `{venv}`, which would render the config dict's repr) resolving
+(`venv` itself is a settings key, not a placeholder) resolving
 `venv.dir` (default `{install_dir}/venv`). The work is done on the minion by
 `files/scripts/appsvc_venv` (run from `salt://` by `cmd.script`, like the
 unit script): it compares the installed interpreter version and the stamp
@@ -306,13 +308,17 @@ fileserver access, since it uses a different file client.
   unconditionally). `dispatch` lives in `dispatch.sls` so
   `tests/test_dispatch.py` can run it on fake state factories and assert no
   dangling requisite for every selection.
-- **`appsvc:globals` are scope, not settings.** Operator-defined placeholders
-  (`{foo}`) shared by every instance live in the **expand scope**, never in the
-  `defaults→preset→instance` merge — they are template variables, not per-instance
-  config. Inserted values can contain placeholders resolved by later rounds.
-  A global that collides with a reserved/derived placeholder (`name`, `type`,
-  `grain_id`, …) **fails the render** via `merge_globals` rather than silently
-  shadowing it (a collision is almost always a typo). Reserved names always win
+- **Operator placeholders are `vars`, and only `vars`.** `appsvc:vars` is the
+  bottom settings layer, under the preset's and the instance's own `vars`
+  (deep merge: the later layer silently wins). Values are strings or numbers
+  and may use placeholders, other vars and phase-2 names included; a cycle
+  fails the render after phase 2. Before 0.2 every top-level settings key was
+  folded into the scope by accident (an instance's `{dev}`, grafana's
+  `{admin_password}`): a typo matched a stray key, and any placeholder could
+  collide with a future block name. Unknown top-level keys are now a compat
+  error. A var that takes a reserved/derived placeholder name (`name`,
+  `install_dir`, `user_name`, `file`, …) **fails the render** (`check_vars`):
+  each of those has one meaning, the formula's own value. Reserved names win
   by being un-overridable, not by precedence. `{grain_id}` is the minion id
   (`grains:id`) — named for the machinery, not "hostname", since the two can
   diverge.

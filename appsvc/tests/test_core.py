@@ -17,7 +17,8 @@ from appsvc_lib.core import (
     merge,
     merge_args,
     merge_settings,
-    merge_globals,
+    check_vars,
+    check_vars_resolved,
     parse_filter,
     parse_known_host,
     select_instances,
@@ -51,17 +52,20 @@ def test_deep_format_leaves_unknown_placeholders_intact():
     assert result == {"path": "/opt/app/{unknown}"}
 
 
-def test_expand_resolves_self_references_regardless_of_order():
+def test_expand_folds_install_dir_and_vars_not_other_top_level_keys():
     mapping = {
-        "exec": "{install_dir}/{name} {args}",
-        "args": "--config={install_dir}/config.yml",
         "install_dir": "/opt/services/{name}",
-        "name": "vlserver",
+        "vars": {"conf": "{prefix}/config.yml", "prefix": "{install_dir}/etc"},
+        "exec": "{install_dir}/bin --config={conf}",
+        "args": "-x",
+        "user": {"shell": "{args} {exec} {user}"},
     }
-    result = expand(mapping, scope={"type": "logs"})
-    assert result["install_dir"] == "/opt/services/vlserver"
-    assert result["args"] == "--config=/opt/services/vlserver/config.yml"
-    assert result["exec"] == "/opt/services/vlserver/vlserver --config=/opt/services/vlserver/config.yml"
+    result = expand(mapping, scope={"name": "vl"})
+    assert result["install_dir"] == "/opt/services/vl"
+    assert result["vars"] == {"conf": "/opt/services/vl/etc/config.yml", "prefix": "/opt/services/vl/etc"}
+    assert result["exec"] == "/opt/services/vl/bin --config=/opt/services/vl/etc/config.yml"
+    # exec/args/user are settings, not placeholders: left literal
+    assert result["user"]["shell"] == "{args} {exec} {user}"
 
 
 def test_expand_does_not_mutate_input():
@@ -75,57 +79,51 @@ def test_expand_resolves_data_dirs_list_through_install_dir():
     # that reference {install_dir}, which itself references {name} - so it needs
     # the multi-round self-reference folding, not just a single pass.
     settings = {
-        "name": "g1",
         "install_dir": "/opt/services/grafana/{name}",
         "svc": {"data_dirs": ["{install_dir}/data", "{install_dir}/plugins"]},
     }
-    result = expand(settings)
+    result = expand(settings, {"name": "g1"})
     assert result["svc"]["data_dirs"] == [
         "/opt/services/grafana/g1/data",
         "/opt/services/grafana/g1/plugins",
     ]
 
 
-def test_merge_globals_overlays_operator_placeholders():
-    scope = merge_globals(
-        {"foo": "bar", "dc": "eu-west"},
-        name="vl_main", grain_id="host.example",
-    )
-    assert scope == {
-        "name": "vl_main",
-        "grain_id": "host.example",
-        "foo": "bar",
-        "dc": "eu-west",
-    }
+RESERVED = ("name", "install_dir", "file")
 
 
-def test_merge_globals_tolerates_empty_or_none_globals():
-    assert merge_globals({}, name="vl_main") == {"name": "vl_main"}
-    assert merge_globals(None, name="vl_main") == {"name": "vl_main"}
+def test_check_vars_accepts_scalars():
+    check_vars({"dev": "helium", "port": 8080, "ratio": 0.5, "path": "{install_dir}/x"}, RESERVED)
+    check_vars(None, RESERVED)
+    check_vars({}, RESERVED)
 
 
-def test_merge_globals_does_not_mutate_inputs():
-    global_vars = {"foo": "bar"}
-    merge_globals(global_vars, name="vl_main")
-    assert global_vars == {"foo": "bar"}
+@pytest.mark.parametrize("variables, match", [
+    ({"install_dir": "/x"}, r"vars.install_dir: \{install_dir\} is a reserved placeholder"),
+    ({"file": "x"}, r"vars.file: .*reserved"),
+    ({"flag": True}, r"vars.flag: must be a string or a number"),
+    ({"l": [1]}, r"vars.l: must be a string or a number"),
+    ({"d": {"a": 1}}, r"vars.d: must be a string or a number"),
+    ({"bad name": "x"}, r"invalid name"),
+    ({"1x": "x"}, r"invalid name"),
+    ("x", r"vars must be a mapping"),
+])
+def test_check_vars_rejects(variables, match):
+    with pytest.raises(ValueError, match=match):
+        check_vars(variables, RESERVED)
 
 
-def test_merge_globals_fails_loud_on_reserved_collision():
-    with pytest.raises(ValueError) as exc:
-        merge_globals({"type": "oops", "name": "nope"},
-                      name="vl_main", type="vlserver")
-    # message names the clashing keys so the typo is obvious
-    assert "name" in str(exc.value)
-    assert "type" in str(exc.value)
+def test_check_vars_resolved_reports_cycles_only():
+    settings = expand({"vars": {"a": "{b}/x", "b": "{a}/y", "c": "{nosuch} ${HOME}"}})
+    with pytest.raises(ValueError, match=r"vars.a: \{a\} still unresolved .* cycle"):
+        check_vars_resolved(settings["vars"])
+    check_vars_resolved({"c": "{nosuch} ${HOME}", "n": 5})   # unknown names pass through
 
 
-def test_merge_globals_fails_loud_on_phase2_placeholder_collision():
-    # a global colliding with a phase-2 name (install_dir/exec/...) would be
-    # silently overwritten in the second expand pass, so it must fail loud too.
-    with pytest.raises(ValueError) as exc:
-        merge_globals({"install_dir": "/oops"}, name="vl_main",
-                      extra_reserved=("install_dir", "exec", "args"))
-    assert "install_dir" in str(exc.value)
+def test_vars_layers_merge_and_the_instance_wins():
+    merged = merge_settings({"vars": {"dc": "eu", "dev": "base"}}, {"vars": {"dev": "preset"}},
+                            {"vars": {"dev": "helium"}})
+    assert merged["vars"] == {"dc": "eu", "dev": "helium"}
 
 
 # ── merge ─────────────────────────────────────────────────────────────────────

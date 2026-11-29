@@ -26,7 +26,7 @@ def select_commands(commands, phase, settings):
     """Pick command entries for `phase`, preserving declaration order.
 
     Skips malformed entries, entries for another phase (default: post), and
-    entries gated by `when_set` when the named settings key is absent/falsy.
+    entries gated by `when_set` when the named var (`vars.<name>`) is absent/falsy.
     """
     selected = []
     for name, item in (commands or {}).items():
@@ -35,7 +35,7 @@ def select_commands(commands, phase, settings):
         if item.get("phase", "post") != phase:
             continue
         when = item.get("when_set")
-        if when is not None and not settings.get(when):
+        if when is not None and not (settings.get("vars") or {}).get(when):
             continue
         selected.append((name, item))
     return selected

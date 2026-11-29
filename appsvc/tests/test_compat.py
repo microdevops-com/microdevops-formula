@@ -7,7 +7,7 @@ import yaml
 
 from appsvc_lib.core import deep_format, merge
 from appsvc_lib.systemd import check_unit_names, systemd_plan
-from compat import CHECKS, check_compat, find_problems
+from compat import CHECKS, ROOT_CHECKS, SETTINGS_KEYS, check_compat, find_problems
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 
@@ -41,6 +41,33 @@ def test_old_shape_detected(conf, anchor, found):
     assert path == "appsvc:instances:inst" and got == found and check.anchor == anchor
 
 
+def test_top_level_placeholder_keys_and_globals_detected():
+    [(path, got, check)] = find_problems({"mt": {"preset": "mt", "dev": "helium", "db_password": "x",
+                                                 "vars": {"ok": 1}}}, None)
+    assert (path, got, check.anchor) == ("appsvc:instances:mt", ["db_password", "dev"], "0.2-vars")
+    [(path, got, check)] = find_problems(None, None, root={"globals": {"dc": "eu"}, "vars": {}})
+    assert (path, got, check.anchor) == ("appsvc", ["globals"], "0.2-vars")
+    assert find_problems(None, None, root={"vars": {"dc": "eu"}, "instances": {}}) == []
+    with pytest.raises(ValueError, match=r"appsvc: globals: rename appsvc:globals to appsvc:vars"):
+        check_compat({}, {}, {"globals": {}})
+
+
+# The code reads these top-level settings keys (settings.get("x") / settings["x"]);
+# each must be a known key, or compat would reject a pillar that uses it.
+def test_settings_keys_cover_every_key_the_code_reads():
+    read = set()
+    for path in glob.glob(os.path.join(ROOT, "init.sls")) + glob.glob(os.path.join(ROOT, "dispatch.sls")) \
+            + glob.glob(os.path.join(ROOT, "blocks", "*.sls")) + glob.glob(os.path.join(ROOT, "lib", "*.py")):
+        with open(path) as f:
+            read |= set(re.findall(r'\bsettings(?:\.get\(|\[)"([a-z_]+)"', f.read()))
+    read.discard("_dir_perms")          # internal, set by split_dir_perms
+    assert read <= set(SETTINGS_KEYS), sorted(read - set(SETTINGS_KEYS))
+    shipped = set(_yaml("defaults.yaml"))
+    for preset in _bundled_presets().values():
+        shipped |= set(preset)
+    assert shipped <= set(SETTINGS_KEYS), sorted(shipped - set(SETTINGS_KEYS))
+
+
 def test_new_shapes_pass():
     assert find_problems({"a": {"systemd": {"manage": False, "units": {"main": {"Service": {}}}}},
                           "b": {"nginx": {"vhosts": {"w": {"upstream": "u"}}}},
@@ -61,7 +88,7 @@ def test_pillar_presets_are_checked_and_all_problems_reported_at_once():
 
 def test_every_check_has_a_changelog_entry():
     changelog = _changelog()
-    for check in CHECKS:
+    for check in CHECKS + ROOT_CHECKS:
         assert '<a id="{}"></a>'.format(check.anchor) in changelog, check.anchor
         assert re.search(r"^## {}$".format(re.escape(check.since)), changelog, re.M), check.since
         assert check.anchor.startswith(check.since + "-")
@@ -72,7 +99,7 @@ def test_every_check_has_a_changelog_entry():
 def test_bundled_presets_and_pillar_example_use_current_shapes():
     example = _yaml("pillar.example")["appsvc"]
     assert find_problems(_bundled_presets(), None) == []
-    assert find_problems(example.get("instances"), example.get("presets")) == []
+    assert find_problems(example.get("instances"), example.get("presets"), root=example) == []
 
 
 def test_bundled_preset_units_keep_pre_0_2_names():

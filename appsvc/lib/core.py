@@ -38,16 +38,28 @@ def deep_format(value, scope):
     return _format(value, scope)
 
 
-def expand(mapping, scope=None, rounds=3):
-    """Like deep_format, but the mapping's own (progressively expanded) values
-    are folded into the scope on each round, so keys can reference each other
-    regardless of definition order (e.g. `exec` referencing `install_dir`
-    referencing `name`). Returns a new dict; `mapping` is left untouched."""
+VARS_KEY = "vars"
+# Top-level settings keys that join the scope on their own: install_dir (a
+# path built from {name}/{type}, used everywhere in phase 1). Every other
+# operator value goes through `vars`.
+EXPAND_FOLD = ("install_dir",)
+_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+
+
+def expand(mapping, scope=None, fold=EXPAND_FOLD, rounds=10):
+    """Like deep_format, but repeated until nothing changes, with the mapping's
+    own (progressively expanded) `fold` keys and `vars` entries joining the
+    scope on each round - so `{install_dir}` built from `{name}`, or a var built
+    from another var, resolve regardless of definition order. Arbitrary
+    top-level keys do NOT become placeholders. Returns a new dict; `mapping` is
+    left untouched."""
     result = copy.deepcopy(dict(mapping))
     base = dict(scope or {})
 
     for _ in range(rounds):
-        current = {**base, **result}
+        current = dict(base)
+        current.update({key: result[key] for key in fold if key in result})
+        current.update(result.get(VARS_KEY) or {})
         updated = {key: _format(item, current) for key, item in result.items()}
         if updated == result:
             break
@@ -56,23 +68,40 @@ def expand(mapping, scope=None, rounds=3):
     return result
 
 
-def merge_globals(global_vars, *, extra_reserved=(), **reserved):
-    """Overlay operator-supplied `appsvc:globals` onto the reserved expand scope.
+def check_vars(variables, reserved):
+    """Validate the merged `vars` (appsvc:vars, then the preset's, then the
+    instance's - the later layer silently wins). Names must be placeholder
+    identifiers and must not be one of the formula's `reserved` placeholders:
+    `{install_dir}` & co. have one meaning, the instance's own value. Values
+    must be scalars (strings or numbers): a var is pasted into a string.
+    Raises ValueError naming the var."""
+    if variables is None:
+        return
+    if not isinstance(variables, dict):
+        raise ValueError("vars must be a mapping, got {!r}".format(variables))
+    for name, value in variables.items():
+        if not isinstance(name, str) or not _VAR_NAME_RE.match(name):
+            raise ValueError("vars.{}: invalid name - letters, digits, _ and -, not starting "
+                             "with a digit".format(name))
+        if name in reserved:
+            raise ValueError("vars.{0}: {{{0}}} is a reserved placeholder - set the setting "
+                             "itself (e.g. top-level {0}:), not a var".format(name))
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            raise ValueError("vars.{}: must be a string or a number, got {!r} (quote "
+                             "true/false/yes/no)".format(name, value))
 
-    The reserved/derived placeholders are passed directly as keyword arguments
-    (`name=..., grain_id=..., ...`); `global_vars` are the operator's literal
-    `{key}` values shared by every instance. Raises ValueError if a global key
-    shadows a reserved placeholder - that is almost always a typo that would
-    otherwise silently break the identity placeholders. `extra_reserved` names
-    additional reserved placeholders injected *after* this call (the phase-2
-    scope keys), so colliding with them fails loud here instead of being silently
-    overwritten in the second expand pass. Returns a new dict; inputs untouched."""
-    clash = set(global_vars or {}) & (set(reserved) | set(extra_reserved))
-    if clash:
-        raise ValueError(
-            "appsvc:globals keys shadow reserved placeholders: {}".format(
-                ", ".join(sorted(clash))))
-    return dict(reserved, **(global_vars or {}))
+
+def check_vars_resolved(variables):
+    """After the last expand pass: a var still referencing another var is a
+    cycle (or a chain deeper than expand's rounds). Unknown names are left
+    alone, as everywhere else."""
+    for name, value in (variables or {}).items():
+        if not isinstance(value, str):
+            continue
+        refs = sorted({m[1] for m in _PLACEHOLDER.finditer(value) if m[1] in variables})
+        if refs:
+            raise ValueError("vars.{}: {} still unresolved after expansion - a cycle between "
+                             "vars?".format(name, ", ".join("{" + r + "}" for r in refs)))
 
 
 # ── merge ─────────────────────────────────────────────────────────────────────
@@ -260,7 +289,7 @@ def user_home(user):
 # The typical use is per-site isolation: 750 <user>:www-data on the site's top
 # directory lets nginx (www-data) traverse it and keeps every other site user
 # out. Normalised by split_dir_perms right after merge - before expand, which
-# folds top-level keys into the placeholder scope (a dict install_dir would
+# folds install_dir into the placeholder scope (a dict install_dir would
 # render {install_dir} as its repr).
 
 INSTALL_DIR_KEYS = ("name", "user", "group", "mode")

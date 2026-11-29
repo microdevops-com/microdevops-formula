@@ -6,7 +6,7 @@ import yaml
 from salt.utils.data import traverse_dict_and_list
 
 from salt://appsvc/compat.py import check_compat
-from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, append_at_path, check_dir_isolation, check_install_dir_set, check_no_install_dir_used, collect_scrape_jobs, expand, join_args, merge_globals, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
+from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, append_at_path, check_dir_isolation, check_install_dir_set, check_no_install_dir_used, check_vars, check_vars_resolved, collect_scrape_jobs, expand, join_args, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
 from salt://appsvc/lib/release.py import fetch_target, normalize_osarch, resolve_latest
 from salt://appsvc/lib/runtimes.py import RUNTIME_PLACEHOLDERS, runtime_paths
 from salt://appsvc/lib/systemd.py import check_unit_names, systemd_plan
@@ -77,21 +77,24 @@ instances = cfg("instances", {})
 
 # Old pillar shapes (formats a later appsvc version changed) fail first, all at
 # once, each pointing at its CHANGELOG.md entry - see compat.py.
-check_compat(instances, cfg("presets", {}))
+check_compat(instances, cfg("presets", {}), traverse_dict_and_list(__pillar__, "appsvc", {}))
 
-# Operator-defined placeholders shared by every instance, usable as {key} in
-# settings alongside {name} and {type}. A key that clashes with a reserved
-# placeholder is an error (lib/core.py:merge_globals raises), not an override.
-global_vars = cfg("globals", {})
+# Operator-defined placeholders: appsvc:vars is the bottom settings layer, under
+# the preset's and the instance's own `vars` (the later layer silently wins).
+global_vars = cfg("vars", {})
 
-# Placeholder names injected into the phase-2 scope (see below). Reserved here so
-# a global can't pass the phase-1 collision check and then be silently
-# overwritten in the second expand pass.
+# Phase-1 placeholders (see the main loop).
+PHASE1_PLACEHOLDERS = ("name", "type", "version", "tag", "tag_vstrip", "osarch", "kernel_lower",
+                       "cpuarch", "grain_id")
+# Placeholder names injected into the phase-2 scope (see below).
 PHASE2_PLACEHOLDERS = ("install_dir", "exec", "args", "user_name", "user_group", "svc_target", "venv_dir", "home",
                       # filled per systemd unit by lib/systemd.py:systemd_plan
                       "unit", "unit_name",
                       # filled per vhost / pool by lib/web.py
                       "vhost", "vhost_name", "pool", "pool_name", "php_version") + RUNTIME_PLACEHOLDERS
+# A var can't take any of these names - each has one meaning, the formula's own
+# value. "file"/"binary"/"confname" are filled late by fetch / config.
+RESERVED_PLACEHOLDERS = PHASE1_PLACEHOLDERS + PHASE2_PLACEHOLDERS + ("file", "binary", "confname")
 
 # Optional `appsvc:filter` (operator-typed, usually on the CLI) scopes this apply
 # to a subset - e.g. pillar='{appsvc: {filter: "name: vm* *gra*; block: cron"}}'.
@@ -115,8 +118,12 @@ for instance_name, instance in instances.items():
     # install_dir / user.home may be a path or {name, group, mode}: lifted to
     # mappings so the layers merge key by key, then back to path strings
     # before expand (see lib/core.py:lift_dir_specs / split_dir_perms).
-    settings = merge_settings(DEFAULTS, preset, instance)
+    settings = merge_settings(DEFAULTS, {"vars": global_vars} if global_vars else {}, preset, instance)
     settings["name"] = instance_name
+    try:
+        check_vars(settings.get("vars"), RESERVED_PLACEHOLDERS)
+    except ValueError as exc:
+        raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
     # No default install_dir: the preset or the instance sets it (null = none).
     check_install_dir_set(settings, instance_name)
     settings = split_dir_perms(settings)
@@ -139,8 +146,7 @@ for instance_name, instance in instances.items():
     # Phase 1: resolve install_dir/source/exec against grain-derived identity
     # plus the instance's own static keys (name/type/version/tag/...).
     tag = svc.get("tag", svc.get("version", ""))
-    base_scope = merge_globals(global_vars,
-        extra_reserved=PHASE2_PLACEHOLDERS,
+    base_scope = dict(
         name=instance_name,
         type=settings.get("type"),
         version=svc.get("version", ""),
@@ -183,14 +189,15 @@ for instance_name, instance in instances.items():
                        # {svc_target} is what makes a plaintext-script instance
                        # near zero-config: ExecStart: "{venv_dir}/bin/python {svc_target}".
                        svc_target=fetch_target(svc, settings.get("install_dir", INSTALL_DIR_PLACEHOLDER)) if svc.get("source") else "",
-                       # {venv_dir}, never {venv}: expand folds top-level settings
-                       # keys into scope, so {venv} would render the config dict's
-                       # repr - same reason svc exposes {exec} rather than {svc}.
                        # Already resolved by phase 1 (venv.dir's default
                        # "{install_dir}/venv" self-resolves the same way
                        # install_dir/svc.source do - see WHITEPAPER.md §5).
                        venv_dir=(settings.get("venv") or {}).get("dir", ""))
     settings = expand(settings, extra_scope)
+    try:
+        check_vars_resolved(settings.get("vars"))
+    except ValueError as exc:
+        raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
 
     if no_install_dir:
         check_no_install_dir_used(settings, instance_name,

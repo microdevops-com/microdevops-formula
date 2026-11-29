@@ -54,8 +54,7 @@
 #   {home}          user.home if set, else /root for root, else /home/<user.name>
 #                   (2nd pass only)
 #   {venv_dir}      resolved venv.dir, e.g. "{install_dir}/venv" (2nd pass
-#                   only) - NOT {venv}, which would render the whole venv
-#                   config dict's repr
+#                   only) - {venv} is a settings key, not a placeholder
 #   {nvm_dir}       nvm checkout: {home}/.nvm for a non-root user.name, /usr/local/nvm
 #                   for root; an explicit nvm.dir wins (2nd pass only)
 #   {pyenv_root}    {home}/.pyenv, or /usr/local/pyenv for root; pyenv.root wins
@@ -63,7 +62,9 @@
 #   {env_sh}        {home}/.appsvc/<name>.sh, or /etc/profile.d/appsvc-<name>.sh
 #                   for root; shell_env.path wins. Always defined, even without
 #                   nvm/pyenv/tools: e.g. cmd ". {env_sh} && composer install"
-#   {<global>}      any key under appsvc:globals (see below)
+#   {<var>}         any key under `vars`: appsvc:vars (all instances), a preset's
+#                   vars, the instance's vars - the later layer wins. Other
+#                   top-level settings keys are NOT placeholders (compat error).
 
 
 appsvc:
@@ -90,14 +91,16 @@ appsvc:
   #   state.apply appsvc pillar='{appsvc: {filter: "name: mt-argon; block: cron"}}'
   # filter: "name: vm*"
 
-  # Operator-defined placeholders shared by every instance, usable as {key} in
-  # any settings string just like {name}/{type}/... Values are literal (no
-  # recursive expansion). A key that collides with a reserved placeholder
-  # (name/type/grain_id/...) fails the render loudly rather than silently
-  # shadowing it.
-  # globals:
+  # Operator-defined placeholders, usable as {key} in any settings string just
+  # like {name}/{type}/... appsvc:vars is shared by every instance; a preset
+  # and an instance can set their own `vars:` (same shape), and the later layer
+  # silently wins. Values are strings or numbers and may use placeholders,
+  # including other vars and phase-2 ones ({install_dir}, {home}). A var can't
+  # take a reserved name (name/type/install_dir/user_name/...): set the setting
+  # itself. A cycle between vars fails the render.
+  # vars:
   #   dc: eu-west-1
-  #   remote_write: "https://vm.eu-west-1.example.com/api/v1/write"
+  #   remote_write: "https://vm.{dc}.example.com/api/v1/write"
 
   # Per-preset overrides, deep-merged over the bundled salt://appsvc/presets/
   # files - only specify what differs. Omit a preset entirely to use it as-is.
@@ -237,9 +240,10 @@ appsvc:
     grafana:
       preset: grafana
       install_dir: "/opt/services/{type}/{name}"
-      # Set Grafana's admin password (secured/encrypted pillar - it reaches the
-      # grafana CLI via stdin, not argv). Omit to leave Grafana's default.
-      admin_password: "change-me"
+      vars:
+        # Set Grafana's admin password (secured/encrypted pillar - it reaches the
+        # grafana CLI via stdin, not argv). Omit to leave Grafana's default.
+        admin_password: "change-me"
       user:
         manage: true
         name: grafana
