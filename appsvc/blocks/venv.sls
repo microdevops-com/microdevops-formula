@@ -1,7 +1,10 @@
 #!pyobjects
 # vim: set ft=python:
 
-from salt://appsvc/lib/release.py import venv_requirement_paths, venv_build_command, venv_guard_command, VENV_STAMP_NAME
+import shlex
+
+from salt://appsvc/lib/release.py import venv_requirement_paths, VENV_STAMP_NAME
+from salt://appsvc/blocks/script.sls import run_script
 
 def python_venv(prefix, settings, fetch_refs=()):
     """Ensure the venv exists and matches the declared requirement set.
@@ -43,10 +46,21 @@ def python_venv(prefix, settings, fetch_refs=()):
     # rest of the venv, so a stale stamp can never survive a rebuild.
     stamp_path = venv["dir"].rstrip("/") + "/" + VENV_STAMP_NAME
 
-    Cmd.run(sid + "_venv",
-            name=venv_build_command(venv, paths, stamp_path),
-            unless=venv_guard_command(venv, paths, stamp_path),
-            shell="/bin/bash",
-            require=require)
+    # files/scripts/appsvc_venv: up to date (no change) or rebuilt, with the
+    # reason in the comment; a change is the restart trigger.
+    args = ["ensure", "--dir", venv["dir"], "--python", venv.get("python", "python3"),
+            "--stamp", stamp_path]
+    for path in paths:
+        args += ["--requirement", path]
+    if venv.get("pip_args"):
+        # One token with "=": a value starting with "--" would otherwise be
+        # read by argparse as an option of its own.
+        args.append("--pip-args=" + venv["pip_args"])
+    if venv.get("upgrade_pip", False):
+        args.append("--upgrade-pip")
+    if not venv.get("recreate_on_change", True):
+        args.append("--no-recreate-on-change")
+    run_script(sid + "_venv", "appsvc_venv/appsvc_venv.py", " ".join(shlex.quote(a) for a in args),
+               require=require)
 
     return [Cmd(sid + "_venv")]

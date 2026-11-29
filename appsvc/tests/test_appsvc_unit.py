@@ -330,3 +330,10 @@ def test_status_is_read_only(env):
     assert "ActiveState=active" in proc.stdout and "systemd_version=252" in proc.stdout
     assert "linger=no" in proc.stdout and "restart_marker=none" in proc.stdout
     assert env.mutating() == []
+
+
+def test_trailing_dry_run_flag_as_salt_test_name_passes_it(env):
+    # blocks/script.sls appends --dry-run after the command's own arguments.
+    env.state(load="not-found", ufs="")
+    proc = env.call("reconcile", UNIT, "--dry-run")
+    assert proc.returncode == 0 and result(proc)[1].startswith("would ") and env.mutating() == []

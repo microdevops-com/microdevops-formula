@@ -174,10 +174,10 @@ def test_systemd_and_post_commands_require_successful_preparation():
     assert {"file": "appsvc_app_config_env_local"} in mark["onchanges_any"]
     assert "require" not in mark and mark["source"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py"
     assert mark["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_app_consumer.service"
-    assert mark["stateful"] == [{"test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --dry-run mark appsvc_app_consumer.service"}]
+    assert mark["stateful"] == [{"test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_app_consumer.service --dry-run"}]
     assert reconcile["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_app_consumer.service"
     assert reconcile["stateful"] == [{"test_name":
-        "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --dry-run reconcile appsvc_app_consumer.service"}]
+        "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_app_consumer.service --dry-run"}]
     assert reconcile["require"][:2] == [unit_ref, fake_pyobjects.Ref("cmd", prefix + "_mark")]
     assert fake_pyobjects.Ref("cmd", "appsvc_app_cmd_composer_install") in reconcile["require"]
     assert fake_pyobjects.Ref("user", "appsvc_app_user") in reconcile["require"]
@@ -198,9 +198,9 @@ def test_user_scope_unit_flags_and_ownership():
     _, mark = states["cmd", "appsvc_vm_systemd_main_mark"]
     _, reconcile = states["cmd", "appsvc_vm_systemd_main_reconcile"]
     assert mark["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm mark appsvc_vm.service"
-    assert mark["stateful"][0]["test_name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm --dry-run mark appsvc_vm.service"
+    assert mark["stateful"][0]["test_name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm mark appsvc_vm.service --dry-run"
     assert reconcile["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm reconcile appsvc_vm.service"
-    assert "--user vm --dry-run reconcile" in reconcile["stateful"][0]["test_name"]
+    assert reconcile["stateful"][0]["test_name"] == reconcile["name"] + " --dry-run"
     assert fake_pyobjects.dangling() == []
 
 
@@ -211,7 +211,7 @@ def test_delete_unit_is_one_state():
     _, delete = states["cmd", "appsvc_vm_systemd_old_delete"]
     assert delete["name"] == ("salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py delete appsvc_vm_old.service "
                               "--path /etc/systemd/system/appsvc_vm_old.service")
-    assert "--dry-run delete" in delete["stateful"][0]["test_name"] and "onlyif" not in delete
+    assert delete["stateful"][0]["test_name"] == delete["name"] + " --dry-run" and "onlyif" not in delete
     assert (delete["source"], delete["cwd"]) == ("salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py", "/var/tmp") and "require" not in delete
     assert fake_pyobjects.dangling() == []
 
@@ -232,6 +232,12 @@ def test_venv_and_archive_stamp_depend_on_finalized_install():
     assert states["file", "appsvc_vm_version_stamp"][1]["require"] == [executable]
     assert states["file", "appsvc_vm_version_stamp"][1]["onchanges"] == [extract]
     assert states["cmd", "appsvc_vm_venv"][1]["require"][:4] == [extract, move, executable, stamp]
+    fun, venv = states["cmd", "appsvc_vm_venv"]
+    script = "salt://appsvc/files/scripts/appsvc_venv/appsvc_venv.py"
+    assert fun == "script" and venv["source"] == script and venv["cwd"] == "/var/tmp"
+    assert venv["name"].startswith(script + " ensure --dir /opt/vm/venv --python python3 --stamp ")
+    assert "--requirement /opt/vm/requirements.txt" in venv["name"]
+    assert venv["stateful"] == [{"test_name": venv["name"] + " --dry-run"}]
     assert fake_pyobjects.dangling() == []
 
 

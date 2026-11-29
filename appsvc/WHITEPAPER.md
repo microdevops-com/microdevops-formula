@@ -199,11 +199,13 @@ appsvc also runs Python daemons via `venv` (`blocks/venv.sls`), driven by a
 top-level `venv:` key (not `svc.venv` — a PyPI-distributed daemon with no
 `svc` block at all is a valid instance). `{venv_dir}` is a phase-2 placeholder
 (never `{venv}`, which would render the config dict's repr) resolving
-`venv.dir` (default `{install_dir}/venv`). The venv guard compares the installed interpreter version and the stamp
-against the current digest, computed on the minion from the configured
-interpreter version, pip options, and each requirements file. An unreadable
-input fails the build. The builder invalidates the previous stamp before
-changing the venv and writes a new one after pip succeeds. The inline
+`venv.dir` (default `{install_dir}/venv`). The work is done on the minion by
+`files/scripts/appsvc_venv` (run from `salt://` by `cmd.script`, like the
+unit script): it compares the installed interpreter version and the stamp
+against the current digest of the configured interpreter version, pip options,
+and each requirements file. An unreadable input fails the build. It
+invalidates the previous stamp before changing the venv and writes a new one
+after pip succeeds. The inline
 requirements file lives in `install_dir` so it survives a `--clear` rebuild.
 
 

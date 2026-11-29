@@ -27,6 +27,10 @@ recognises the old shape itself, which says more than a version number could.
   `restart_loop_resend` (15m); `restart_loop_healthy` (15m) of uptime clears it
   with `redis_check_restart_loop_ok`. State lives in `StateDirectory=appsvc/<name>`
   (`ops.state_file` overrides). Clean stops (SIGTERM) don't count.
+- The managed venv is maintained by the `appsvc_venv` script, run from
+  `salt://` like `appsvc-unit` (same state ID, `<prefix>_venv`, now
+  `cmd.script`). Its comment says why it rebuilt. It computes the same digest as the
+  per-file format above, so it adds no rebuild of its own.
 - New `systemd.units.<key>.scope: user` (additive; default `system`): a user unit
   of the instance's non-root `user.name`, driven with `systemctl --user
   --machine=<user>@` (needs systemd >= 248, `Install.WantedBy: default.target`,

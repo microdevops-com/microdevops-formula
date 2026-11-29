@@ -126,20 +126,12 @@ def fetch_target(svc, install_dir):
 
 
 # ── venv ──────────────────────────────────────────────────────────────────────
-# Managed Python virtualenv for a Python-based daemon (used by blocks/venv.sls).
-# Diverges from exporter/macro.jinja's venv macro on purpose:
-#   - the digest covering "does the venv match the declared requirement set?"
-#     is computed on the MINION at runtime (interpreter version + pip_args +
-#     the actual content of every requirements file, sha256'd) - not by parsing
-#     `pip freeze`. exporter's `pip freeze -r ... =~ WARNING` guard only detects
-#     *missing* packages, not version-constraint drift; the digest catches both,
-#     and it's the only way to cover a requirements.txt that arrives inside a
-#     fetched archive, whose content render time cannot know.
-#   - the interpreter-version comparison catches a distro python3 upgrade
-#     (3.11 -> 3.12) silently breaking every venv on the host. exporter doesn't.
-#   - venv.python (configurable, default python3) is always used explicitly -
-#     stock Debian has no bare `python`.
-#   - --require-virtualenv is kept from exporter.
+# Managed Python virtualenv for a Python-based daemon: blocks/venv.sls hands
+# the work to files/scripts/appsvc_venv (run from salt://), which decides
+# "current or rebuild" on the MINION at runtime - interpreter version, pip
+# args and the sha256 of every requirements file, so a requirements.txt that
+# arrives inside a fetched archive is covered too. Only the paths are planned
+# here.
 
 VENV_INLINE_REQUIREMENTS_NAME = ".appsvc-requirements.txt"
 VENV_STAMP_NAME = ".appsvc-requirements.sha256"
@@ -160,58 +152,6 @@ def venv_requirement_paths(venv_conf, install_dir):
             "venv.manage is true but venv.requirements and venv.requirements_files "
             "are both empty - nothing to install")
     return paths
-
-
-def venv_digest_command(paths, python, pip_args, upgrade_pip=False):
-    """Fingerprint each requirement file in order and propagate input errors."""
-    return (
-        "(set -o pipefail; {{ {python} -V 2>&1 && printf '%s\\n' {args} {upgrade} "
-        "&& sha256sum -- {paths}; }} | sha256sum | cut -d' ' -f1)"
-    ).format(python=shlex.quote(python), args=shlex.quote(pip_args),
-             upgrade=int(bool(upgrade_pip)), paths=" ".join(map(shlex.quote, paths)))
-
-
-def _venv_interpreter_check(venv_dir, python):
-    installed = shlex.quote(venv_dir + "/bin/python")
-    return ('[ -x {installed} ] && installed_version=$({installed} -V 2>&1) '
-            '&& configured_version=$({python} -V 2>&1) '
-            '&& [ "$installed_version" = "$configured_version" ]'
-            ).format(installed=installed, python=shlex.quote(python))
-
-
-def _venv_digest(venv_conf, paths):
-    return venv_digest_command(paths, venv_conf.get("python", "python3"),
-                               venv_conf.get("pip_args", ""), venv_conf.get("upgrade_pip", False))
-
-
-def venv_guard_command(venv_conf, paths, stamp_path):
-    """Check the interpreter and the stamp against readable, current inputs."""
-    return ('{check} && digest=$( {digest}) && stamp=$(cat -- {stamp} 2>/dev/null) '
-            '&& [ "$stamp" = "$digest" ]'
-            ).format(check=_venv_interpreter_check(venv_conf["dir"], venv_conf.get("python", "python3")),
-                     digest=_venv_digest(venv_conf, paths), stamp=shlex.quote(stamp_path))
-
-
-def venv_build_command(venv_conf, paths, stamp_path):
-    """Invalidate the previous stamp before changing the venv."""
-    venv_dir = venv_conf["dir"]
-    python = venv_conf.get("python", "python3")
-    pip_args = venv_conf.get("pip_args", "")
-    stamp = shlex.quote(stamp_path)
-    pip = shlex.quote(venv_dir + "/bin/pip")
-    create = "{} -m venv --clear {}".format(shlex.quote(python), shlex.quote(venv_dir))
-    if not venv_conf.get("recreate_on_change", True):
-        create = "{} || {}".format(_venv_interpreter_check(venv_dir, python), create)
-
-    lines = ["set -eu", 'digest=$( {})'.format(_venv_digest(venv_conf, paths)),
-             "rm -f -- " + stamp, create]
-    if venv_conf.get("upgrade_pip", False):
-        lines.append(pip + " install --require-virtualenv -U pip")
-    requirement_flags = " ".join("-r {}".format(shlex.quote(path)) for path in paths)
-    lines.append("{} install --require-virtualenv{} {}".format(
-        pip, " " + pip_args if pip_args else "", requirement_flags))
-    lines.append("printf '%s\\n' \"$digest\" > " + stamp)
-    return "\n".join(lines)
 
 
 # ── release ───────────────────────────────────────────────────────────────────
