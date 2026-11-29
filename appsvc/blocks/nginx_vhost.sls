@@ -1,6 +1,6 @@
 #!pyobjects
 # vim: set ft=python:
-from salt://appsvc/lib/web.py import normalize_nginx_vhosts, nginx_template_context
+from salt://appsvc/lib/web.py import nginx_template_context
 
 # Built explicitly, not taken from pyobjects' injected globals: pyobjects only
 # injects factories for state modules that load on the *rendering* host, and
@@ -27,44 +27,36 @@ Webutil = StateFactory("webutil")
 #           - {username: admin, password: "..."}
 
 
-def nginx_vhost(prefix, settings, php_sockets=None):
-    """Render the instance's nginx vhosts, issue ACME DNS certs where requested,
-    enable them and reload nginx once on change. A no-op unless `nginx.manage`
-    is true. `php_sockets` ({pool_key: socket}, from php_fpm) is exposed to
-    custom templates as `php_fpm_sockets`."""
-
-    nginx = settings.get("nginx", {})
-
-    if not nginx.get("manage", False):
+def nginx_vhost(prefix, vhosts, php_sockets):
+    """Render and enable vhosts, then reload nginx after their states change."""
+    if not vhosts:
         return
-
     sid = "_".join(prefix + ["nginx"])
-    vhosts = normalize_nginx_vhosts(nginx, prefix[-1], php_sockets)
-
+    auth_dir = sid + "_htpasswd_dir"
     if any(v["auth_basic"] for v in vhosts):
-        File.directory(sid + "_htpasswd_dir", name="/etc/nginx/htpasswd")
+        File.directory(auth_dir, name="/etc/nginx/htpasswd")
 
-    acme_requires = []
     changed = []
     for vhost in vhosts:
         vid = "{}_{}".format(sid, vhost["key"])
         vhost_path = "/etc/nginx/sites-available/{}.conf".format(vhost["name"])
         enabled_path = "/etc/nginx/sites-enabled/{}.conf".format(vhost["name"])
 
+        vhost_requires = []
         for auth in vhost["auth_basic"]:
-            Webutil.user_exists(vid + "_basic_auth_" + auth["username"],
+            auth_id = vid + "_basic_auth_" + auth["username"]
+            Webutil.user_exists(auth_id,
                                 name=auth["username"], password=auth["password"],
                                 htpasswd_file=vhost["htpasswd_file"],
-                                force=True)
+                                force=True, require=[File(auth_dir)])
+            vhost_requires.append(Webutil(auth_id))
 
-        vhost_requires = []
         if vhost["acme_account"]:
             Cmd.run(vid + "_acme",
                     name="/opt/acme/home/{}/verify_and_issue.sh {} {}".format(
                         vhost["acme_account"], vhost["name"], " ".join(vhost["names"])),
                     shell="/bin/bash",
                     success_retcodes=[2])
-            acme_requires.append(Cmd(vid + "_acme"))
             # The vhost names the cert files: never enable it before they
             # exist, or a failed issuance leaves a site that breaks the next
             # `nginx -t` for every vhost on the host.
@@ -91,5 +83,4 @@ def nginx_vhost(prefix, settings, php_sockets=None):
 
     Cmd.run(sid + "_reload",
             name="nginx -t && nginx -s reload",
-            require=acme_requires,
             onchanges=changed)

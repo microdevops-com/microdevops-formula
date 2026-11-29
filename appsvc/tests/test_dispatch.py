@@ -1,11 +1,12 @@
 import fnmatch
 import os
+import subprocess
 
 import pytest
 import yaml
 
 import fake_pyobjects
-from appsvc_lib.core import BLOCKS, deep_format, lift_dir_specs, merge, split_dir_perms
+from appsvc_lib.core import BLOCKS, expand, lift_dir_specs, merge, split_dir_perms
 from appsvc_sls.dispatch import dispatch
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
@@ -64,12 +65,20 @@ def _settings(name, instance):
     settings = merge(*(lift_dir_specs(layer) for layer in (_yaml("defaults.yaml"), preset, instance)))
     settings["name"] = name  # as init.sls does
     settings = split_dir_perms(settings)
-    return deep_format(settings, dict(SCOPE, name=name))
+    # expand, as init.sls does: top-level keys ({install_dir}) join the scope.
+    return expand(settings, dict(SCOPE, name=name))
 
 
 def _emit(blocks):
     fake_pyobjects.reset()
     for name, instance in (("app", APP), ("vm", VM)):
+        dispatch(["appsvc", name], _settings(name, instance), blocks)
+    return dict(fake_pyobjects.STATES)
+
+
+def _emit_instances(blocks, instances):
+    fake_pyobjects.reset()
+    for name, instance in instances:
         dispatch(["appsvc", name], _settings(name, instance), blocks)
     return dict(fake_pyobjects.STATES)
 
@@ -131,8 +140,8 @@ def test_nginx_alone_still_gets_php_sockets():
 
 
 def test_systemd_alone_restarts_only_on_unit_file():
-    _, kwargs = _emit({"systemd"})[("cmd", "appsvc_app_systemd_consumer_restart")]
-    assert kwargs["onchanges"] == [fake_pyobjects.Ref("file", "appsvc_app_systemd_consumer_unit")]
+    _, kwargs = _emit({"systemd"})[("cmd", "appsvc_app_systemd_consumer_mark")]
+    assert kwargs["onchanges_any"] == [{"file": "appsvc_app_systemd_consumer_unit"}]
 
 
 def test_home_and_install_dir_permissions():
@@ -147,3 +156,103 @@ def test_home_and_install_dir_permissions():
     _, vm = states[("file", "appsvc_vm_install_dir")]
     assert (vm["user"], vm["group"]) == ("vm", "vm") and "mode" not in vm
     assert ("file", "appsvc_vm_user_home") not in states
+
+
+def test_systemd_and_post_commands_require_successful_preparation():
+    states = _emit(None)
+    prefix = "appsvc_app_systemd_consumer"
+    _, unit = states["file", prefix + "_unit"]
+    _, mark = states["cmd", prefix + "_mark"]
+    _, reconcile = states["cmd", prefix + "_reconcile"]
+    _, post = states["cmd", "appsvc_app_cmd_warmup"]
+    for gone in ("_restart_pending", "_enabled", "_restart", "_running"):
+        assert not [k for k in states if k[1] == prefix + gone]
+
+    assert (unit["user"], unit["group"]) == ("root", "root")
+    unit_ref = fake_pyobjects.Ref("file", prefix + "_unit")
+    assert unit_ref() in mark["onchanges_any"]
+    assert {"file": "appsvc_app_config_env_local"} in mark["onchanges_any"]
+    assert "require" not in mark and mark["source"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py"
+    assert mark["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_app_consumer.service"
+    assert mark["stateful"] == [{"test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --dry-run mark appsvc_app_consumer.service"}]
+    assert reconcile["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_app_consumer.service"
+    assert reconcile["stateful"] == [{"test_name":
+        "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --dry-run reconcile appsvc_app_consumer.service"}]
+    assert reconcile["require"][:2] == [unit_ref, fake_pyobjects.Ref("cmd", prefix + "_mark")]
+    assert fake_pyobjects.Ref("cmd", "appsvc_app_cmd_composer_install") in reconcile["require"]
+    assert fake_pyobjects.Ref("user", "appsvc_app_user") in reconcile["require"]
+    # activation waits for every watched input too, not only for the marker
+    assert fake_pyobjects.Ref("file", "appsvc_app_config_env_local") in reconcile["require"]
+    assert post["require"] == [fake_pyobjects.Ref("cmd", prefix + "_reconcile")]
+
+
+def test_user_scope_unit_flags_and_ownership():
+    instance = {"install_dir": "/opt/vm", "user": {"manage": True, "name": "vm", "group": "vmg"},
+                "systemd": {"units": {"main": {"name": "appsvc_vm", "scope": "user",
+                                               "Service": {"ExecStart": "/opt/vm/bin"},
+                                               "Install": {"WantedBy": "default.target"}}}}}
+    states = _emit_instances(None, [("vm", instance)])
+    _, unit = states["file", "appsvc_vm_systemd_main_unit"]
+    assert unit["name"] == "/home/vm/.config/systemd/user/appsvc_vm.service"
+    assert (unit["user"], unit["group"], unit["makedirs"]) == ("vm", "vmg", True)
+    _, mark = states["cmd", "appsvc_vm_systemd_main_mark"]
+    _, reconcile = states["cmd", "appsvc_vm_systemd_main_reconcile"]
+    assert mark["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm mark appsvc_vm.service"
+    assert mark["stateful"][0]["test_name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm --dry-run mark appsvc_vm.service"
+    assert reconcile["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm reconcile appsvc_vm.service"
+    assert "--user vm --dry-run reconcile" in reconcile["stateful"][0]["test_name"]
+    assert fake_pyobjects.dangling() == []
+
+
+def test_delete_unit_is_one_state():
+    instance = {"preset": "vmagent", "install_dir": "/opt/vm", "user": {"manage": True, "name": "vm", "group": "vm"},
+                "systemd": {"units": {"old": {"delete": True}}}}
+    states = _emit_instances({"systemd"}, [("vm", instance)])
+    _, delete = states["cmd", "appsvc_vm_systemd_old_delete"]
+    assert delete["name"] == ("salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py delete appsvc_vm_old.service "
+                              "--path /etc/systemd/system/appsvc_vm_old.service")
+    assert "--dry-run delete" in delete["stateful"][0]["test_name"] and "onlyif" not in delete
+    assert (delete["source"], delete["cwd"]) == ("salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py", "/var/tmp") and "require" not in delete
+    assert fake_pyobjects.dangling() == []
+
+
+def test_venv_and_archive_stamp_depend_on_finalized_install():
+    from appsvc_lib.core import merge
+
+    fake_pyobjects.reset()
+    settings = _settings("vm", merge(VM, {"svc": {"version_stamp": True}, "venv": {
+        "manage": True, "requirements_files": ["/opt/vm/requirements.txt"],
+    }}))
+    dispatch(["appsvc", "vm"], settings, {"svc", "venv", "systemd"})
+    states = fake_pyobjects.STATES
+    extract = fake_pyobjects.Ref("cmd", "appsvc_vm_extract")
+    move = fake_pyobjects.Ref("file", "appsvc_vm_move")
+    executable = fake_pyobjects.Ref("file", "appsvc_vm_executable")
+    stamp = fake_pyobjects.Ref("file", "appsvc_vm_version_stamp")
+    assert states["file", "appsvc_vm_version_stamp"][1]["require"] == [executable]
+    assert states["file", "appsvc_vm_version_stamp"][1]["onchanges"] == [extract]
+    assert states["cmd", "appsvc_vm_venv"][1]["require"][:4] == [extract, move, executable, stamp]
+    assert fake_pyobjects.dangling() == []
+
+
+def test_exporter_ping_uses_release_stamp_and_recovers_missing_binary(tmp_path):
+    fake_pyobjects.reset()
+    settings = _settings("exporter_ping", {"preset": "exporter_ping", "install_dir": str(tmp_path)})
+    settings["svc"].update(exec=str(tmp_path / "ping_exporter"), tag="v1.3.2")
+    dispatch(["appsvc", "exporter_ping"], settings, {"svc"})
+
+    states = fake_pyobjects.STATES
+    _, extract = states["cmd", "appsvc_exporter_ping_extract"]
+    _, stamp = states["file", "appsvc_exporter_ping_version_stamp"]
+    guard = extract["unless"][0]
+
+    (tmp_path / ".appsvc_version").write_text(stamp["contents"] + "\n")
+    assert subprocess.run(["bash", "-c", guard]).returncode != 0
+
+    binary = tmp_path / "ping_exporter"
+    binary.write_text("#!/bin/sh\necho 'Version: 1.3.1'\n")
+    binary.chmod(0o755)
+    assert subprocess.run(["bash", "-c", guard]).returncode == 0
+
+    (tmp_path / ".appsvc_version").write_text("older-release\n")
+    assert subprocess.run(["bash", "-c", guard]).returncode != 0

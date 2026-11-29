@@ -1,3 +1,5 @@
+import subprocess
+import sys
 import json
 from unittest.mock import MagicMock, patch
 
@@ -39,9 +41,12 @@ def test_normalize_osarch_maps_known_aliases_and_passes_through_others():
 
 def test_archive_path_joins_cache_dir_kind_and_url_basename():
     source = "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.101.0/victoria-metrics-linux-amd64-v1.101.0.tar.gz"
-    assert archive_path("/var/cache/salt/appsvc/", "vmserver", source) == (
-        "/var/cache/salt/appsvc/vmserver/victoria-metrics-linux-amd64-v1.101.0.tar.gz"
-    )
+    path = archive_path("/var/cache/salt/appsvc/", "vmserver", source)
+    assert path == "/var/cache/salt/appsvc/vmserver/victoria-metrics-linux-amd64-v1.101.0.tar.gz"
+    # query/fragment stripped: a signed URL caches under the plain name
+    assert archive_path("/var/cache/salt/appsvc/", "vmserver", source + "?auth=token#x") == path
+    with pytest.raises(ValueError, match="filename"):
+        archive_path("/var/cache/salt/appsvc", "vmserver", "https://example.com/")
 
 
 def test_tar_extract_command_includes_optional_args_and_unpack():
@@ -152,15 +157,15 @@ def test_venv_requirement_paths_strips_trailing_slash_on_install_dir():
 
 def test_venv_digest_command_contains_all_paths_in_order():
     command = venv_digest_command(["/opt/app/a.txt", "/opt/app/b.txt"], "python3", "")
-    assert "cat /opt/app/a.txt /opt/app/b.txt" in command
+    assert "sha256sum -- /opt/app/a.txt /opt/app/b.txt" in command
     assert command.index("a.txt") < command.index("b.txt")
-    assert command.strip().endswith("sha256sum | cut -d' ' -f1")
+    assert command.strip().endswith("sha256sum | cut -d' ' -f1)")
 
 
 def test_venv_digest_command_includes_python_version_and_pip_args():
     command = venv_digest_command(["/opt/app/a.txt"], "python3.11", "--no-cache-dir")
     assert "python3.11 -V" in command
-    assert "'--no-cache-dir'" in command
+    assert "--no-cache-dir" in command
 
 
 def test_venv_guard_command_is_a_single_shell_command():
@@ -170,7 +175,7 @@ def test_venv_guard_command_is_a_single_shell_command():
     guard = venv_guard_command(venv_conf, ["/opt/app/reqs.txt"], "/opt/app/venv/" + VENV_STAMP_NAME)
     assert isinstance(guard, str)
     assert "\n" not in guard
-    assert guard.count("&&") == 2
+    assert "&& digest=" in guard
 
 
 def test_venv_guard_command_checks_venv_interpreter_and_stamp():
@@ -179,7 +184,7 @@ def test_venv_guard_command_checks_venv_interpreter_and_stamp():
     assert "[ -x /opt/app/venv/bin/python ]" in guard
     assert "/opt/app/venv/bin/python -V" in guard
     assert "python3.11 -V" in guard
-    assert "cat /opt/app/venv/stamp" in guard
+    assert "cat -- /opt/app/venv/stamp" in guard
 
 
 def test_venv_build_command_recreate_on_change_true_always_clears():
@@ -187,16 +192,15 @@ def test_venv_build_command_recreate_on_change_true_always_clears():
     build = venv_build_command(venv_conf, ["/opt/app/reqs.txt"], "/opt/app/venv/stamp")
     lines = build.splitlines()
     assert lines[0] == "set -eu"
-    assert lines[1] == "python3 -m venv --clear /opt/app/venv"
+    assert lines[3] == "python3 -m venv --clear /opt/app/venv"
 
 
 def test_venv_build_command_recreate_on_change_false_guards_the_create_line():
     venv_conf = {"dir": "/opt/app/venv", "python": "python3", "recreate_on_change": False}
     build = venv_build_command(venv_conf, ["/opt/app/reqs.txt"], "/opt/app/venv/stamp")
-    create_line = build.splitlines()[1]
-    assert "--clear" not in create_line
+    create_line = build.splitlines()[3]
     assert "[ -x /opt/app/venv/bin/python ]" in create_line
-    assert create_line.endswith("|| python3 -m venv /opt/app/venv")
+    assert create_line.endswith("|| python3 -m venv --clear /opt/app/venv")
 
 
 def test_venv_build_command_upgrade_pip_adds_a_line():
@@ -221,7 +225,7 @@ def test_venv_build_command_pip_args_reach_the_install_line_and_the_digest():
     venv_conf = {"dir": "/opt/app/venv", "python": "python3", "pip_args": "--no-cache-dir"}
     build = venv_build_command(venv_conf, ["/opt/app/reqs.txt"], "/opt/app/venv/stamp")
     assert "pip install --require-virtualenv --no-cache-dir -r /opt/app/reqs.txt" in build
-    assert "'--no-cache-dir'" in build  # the digest line
+    assert "--no-cache-dir" in build  # the digest line
 
 
 def test_venv_build_command_stamps_last_and_only_after_a_successful_install():
@@ -519,3 +523,40 @@ def test_cached_get_json_raises_when_no_cache_and_fetch_fails(tmp_path):
     with patch("appsvc_lib.release._get_json", side_effect=RuntimeError("down")):
         with pytest.raises(RuntimeError):
             cached_get_json("https://x/api", str(tmp_path), ttl=3600)
+
+def test_venv_digest_distinguishes_file_boundaries_and_fails_for_missing_file(tmp_path):
+    first, second = tmp_path / "first file", tmp_path / "second file"
+    command = venv_digest_command([str(first), str(second)], sys.executable, "--option='quoted'")
+    first.write_text("ab")
+    second.write_text("c")
+    initial = subprocess.check_output(["bash", "-c", command])
+    first.write_text("a")
+    second.write_text("bc")
+    assert subprocess.check_output(["bash", "-c", command]) != initial
+    second.unlink()
+    result = subprocess.run(["bash", "-c", command], capture_output=True)
+    assert result.returncode != 0
+
+
+def test_venv_guard_matches_a_successful_build_and_invalidates_failed_update(tmp_path):
+    venv = tmp_path / "venv dir"
+    bin_dir = venv / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "python").symlink_to(sys.executable)
+    pip = bin_dir / "pip"
+    pip.write_text("#!/bin/sh\nexit 0\n")
+    pip.chmod(0o755)
+    requirements = tmp_path / "requirements file"
+    requirements.write_text("")
+    stamp = venv / "stamp"
+    conf = {"dir": str(venv), "python": sys.executable, "recreate_on_change": False}
+    build = venv_build_command(conf, [str(requirements)], str(stamp))
+    guard = venv_guard_command(conf, [str(requirements)], str(stamp))
+    subprocess.run(["bash", "-c", build], check=True)
+    subprocess.run(["bash", "-c", guard], check=True)
+
+    requirements.write_text("some-package")
+    assert subprocess.run(["bash", "-c", guard]).returncode != 0
+    pip.write_text("#!/bin/sh\nexit 1\n")
+    assert subprocess.run(["bash", "-c", build]).returncode != 0
+    assert not stamp.exists()

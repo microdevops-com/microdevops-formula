@@ -20,6 +20,7 @@ def run_commands(prefix, settings, phase, require=None, refs=None, skipped=()):
     names the blocks left out: an `onchanges` that only watches skipped blocks
     cannot fire, so the command is not emitted at all.
     """
+    emitted = []
     sid = "_".join(prefix + ["cmd"])
     for name, item in select_commands(settings.get("commands"), phase, settings):
         cmd_id = "{}_{}".format(sid, name)
@@ -39,3 +40,5 @@ def run_commands(prefix, settings, phase, require=None, refs=None, skipped=()):
         elif "output_loglevel" in item:
             kwargs["output_loglevel"] = item["output_loglevel"]
         Cmd.run(cmd_id, **kwargs)
+        emitted.append(Cmd(cmd_id))
+    return emitted

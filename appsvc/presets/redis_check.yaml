@@ -1,15 +1,6 @@
-# redis_check - asyncio Redis/Valkey PING-latency checker daemon. Reports slow
-# responses, timeouts, and connection/auth failures through notify_devilry
-# (-> alerta). First real consumer of the venv block (see WHITEPAPER.md §6,
-# TODO.md item 17): a single plaintext script (kind: file, no tarball) run
-# under a managed venv rather than the system python3's already-installed
-# packages.
-#
-# svc.source is intentionally empty here: unlike the GitHub/Grafana-resolved
-# presets, there is no release to resolve - the operator hosts the script
-# wherever they like. Instances set svc.source (see pillar.example). Prefer
-# salt://... (git-versioned, fileserver-hashed, no egress) over a raw URL,
-# which is unverified (skip_verify) unless svc.source_hash is set too.
+# Redis/Valkey PING checker. The bundled script runs in a managed venv and
+# reports through notify_devilry. An instance can override svc.source;
+# set svc.source_hash when using a remote source that needs verification.
 
 type: redis_check
 install_dir: "/opt/services/{type}/{name}"
@@ -18,10 +9,6 @@ svc:
   source: "salt://appsvc/files/scripts/redis_check/redis_check.py"
   target: "{install_dir}/redis_check.py"
   mode: "755"
-  # Same convention as every other preset: declare the command line once here
-  # and let systemd.Service.ExecStart reference it as "{exec} {args}". The
-  # nested placeholders resolve fine - expand() re-folds its own output each
-  # round, so {exec} -> "{venv_dir}/bin/python {svc_target}" -> concrete paths.
   exec: "{venv_dir}/bin/python {svc_target}"
   # redis_check.py uses long options (--config, --print, --check-config), so
   # structured args render as "--key=value" rather than the default "-key=value".
@@ -59,18 +46,18 @@ systemd:
           - network-online.target
           - redis-server.service
         Wants: network-online.target
+        # Restart forever: redis_check.py detects its own crash loop (state in
+        # StateDirectory) and alerts, instead of systemd silently giving up.
+        StartLimitIntervalSec: 0
       Service:
         Type: simple
         ExecStart: "{exec} {args}"
         Environment:
           - PYTHONUNBUFFERED=1
-          # This preset runs as root (defaults.yaml's user.manage: false), matching
-          # how the daemon is deployed by hand today - it shells out to
-          # notify_devilry. Byte-compiling is off to keep __pycache__ out of the
-          # install dir, and because it would fail outright for an operator who
-          # layers user.manage: true on top: a non-root service user cannot write
-          # into the root-owned install dir.
+          # Keep Python's bytecode cache out of the deployment directory.
           - PYTHONDONTWRITEBYTECODE=1
         Restart: on-failure
         RestartSec: 10
+        # -> $STATE_DIRECTORY, where the restart-loop state lives.
+        StateDirectory: "appsvc/{name}"
         WorkingDirectory: "{install_dir}"

@@ -16,21 +16,14 @@ import re
 
 # ── substitute ───────────────────────────────────────────────────────────────
 # Recursive {placeholder} expansion for nested dict/list/str structures.
-# Replaces application/utils.py's format_dict_itself/format_dict_target and
-# victoriametrics/_setup.sls's __VM_NAME__ tojson/replace/load_json hack.
 
 
-class _SafeScope(dict):
-    # str.format_map() raises KeyError on a missing name; leave the placeholder
-    # untouched instead so partially-known scopes don't blow up and multi-round
-    # expansion can fill gaps in later rounds.
-    def __missing__(self, key):
-        return "{" + key + "}"
+_PLACEHOLDER = re.compile(r"(?<![${])\{([A-Za-z_][A-Za-z0-9_-]*)\}(?!})")
 
 
 def _format(value, scope):
     if isinstance(value, str):
-        return value.format_map(scope)
+        return _PLACEHOLDER.sub(lambda match: str(scope.get(match[1], match[0])), value)
     if isinstance(value, dict):
         return {key: _format(item, scope) for key, item in value.items()}
     if isinstance(value, list):
@@ -42,7 +35,7 @@ def deep_format(value, scope):
     """Render every {placeholder} string found anywhere inside `value`
     (recursing into dicts and lists) using `scope`. Returns a new structure;
     `value` is left untouched. Unknown placeholders are left as-is."""
-    return _format(value, scope if isinstance(scope, _SafeScope) else _SafeScope(scope))
+    return _format(value, scope)
 
 
 def expand(mapping, scope=None, rounds=3):
@@ -54,7 +47,7 @@ def expand(mapping, scope=None, rounds=3):
     base = dict(scope or {})
 
     for _ in range(rounds):
-        current = _SafeScope({**base, **result})
+        current = {**base, **result}
         updated = {key: _format(item, current) for key, item in result.items()}
         if updated == result:
             break
@@ -390,7 +383,8 @@ def check_install_dir_set(settings, instance_name):
 
 def _placeholder_paths(value, path=""):
     if isinstance(value, str):
-        return [path] if INSTALL_DIR_PLACEHOLDER in value else []
+        return [path] if any(match[0] == INSTALL_DIR_PLACEHOLDER
+                             for match in _PLACEHOLDER.finditer(value)) else []
     if isinstance(value, dict):
         items = value.items()
     elif isinstance(value, (list, tuple)):
@@ -486,6 +480,27 @@ def _check_unknown_keys(what, key, item, allowed):
 # Structured `svc.args`: merged by flag name across layers, joined into {args}.
 
 
+def merge_settings(*layers):
+    """Merge pillar layers, including directory shorthands and structured svc.args."""
+    settings = merge(*(lift_dir_specs(layer) for layer in layers))
+    svc = settings.get("svc")
+    if not isinstance(svc, dict) or "args" not in svc:
+        return settings
+
+    args = None
+    for layer in layers:
+        if not layer or "svc" not in layer:
+            continue
+        item = layer["svc"]
+        if not isinstance(item, dict):
+            args = None
+        elif "args" in item:
+            incoming = item["args"]
+            args = merge_args(args, incoming) if args and incoming else copy.deepcopy(incoming)
+    svc["args"] = args
+    return settings
+
+
 def merge_args(*layers):
     """Merge structured `args` layers by flag name.
 
@@ -546,6 +561,8 @@ def join_args(args, prefix="-"):
             return "{}{}".format(prefix, key)
         return "{}{}={}".format(prefix, key, value)
 
+    if args is None:
+        return ""
     if isinstance(args, str):
         return args
     if isinstance(args, dict):

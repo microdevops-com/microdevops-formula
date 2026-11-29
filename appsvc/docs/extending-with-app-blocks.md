@@ -6,8 +6,8 @@ plugins, maybe API-driven setup — the instinct is "write a Grafana module."
 Usually that's the wrong first move. This note records *how* to extend appsvc
 for app-specific management without breaking what the design bought you.
 
-Read `WHITEPAPER.md` first (esp. §3 logic/directives split, §6 the
-`changed`/`watch` contract). For live gaps referenced here, see `TODO.md`.
+Read [WHITEPAPER.md](../WHITEPAPER.md) first (esp. §3 logic/directives split, §6 the
+`changed`/`watch` contract). For live gaps referenced here, see [TODO.md](../TODO.md).
 
 ## The governing principle
 
@@ -33,16 +33,15 @@ the need into primitives, then route each primitive by the litmus test below.
    **thin app block** (`blocks/<app>.sls`) that composes generic blocks and puts
    pure logic in `lib/`.
 
-The failure mode to avoid: a fat app module that re-implements fetch/systemd/
-config or bakes in behavior other tools also need. That's exactly
-`application/`'s hardcoded `vmagent()` one-off — the thing appsvc exists to kill.
+Reuse the existing fetch, systemd, and config blocks when adding
+app-specific functionality.
 
 ## Worked decomposition: "extended Grafana management"
 
 | Need | What it really is | Route |
 |---|---|---|
-| Provision datasources | YAML files in `/etc/grafana/provisioning/datasources/` | generic `config_dir` (N files) → preset data |
-| Provision dashboards | provider YAML + dashboard JSON files | generic `config_dir` → preset data |
+| Provision datasources | YAML files in `/etc/grafana/provisioning/datasources/` | `config` entries for known files, or a proposed `config_dir` for a variable set |
+| Provision dashboards | provider YAML + dashboard JSON files | `config` entries for known files, or a proposed `config_dir` for a variable set |
 | Edit `grafana.ini` | render an INI file | `config_file` with `format: ini` |
 | Install plugins | `grafana-cli plugins install …` | generic `commands` block |
 | API provisioning | idempotent upsert via Grafana HTTP API, after start | thin `blocks/grafana.sls` + pure `lib/` helpers |
@@ -56,12 +55,10 @@ Alertmanager will want the same `config_dir` / `commands` / INI capabilities).
 1. **Fill the generic gaps first** (these are missing vocabulary, not app work):
    - `config_dir` — render N files into a directory, return the `changed`
      contract. Covers any tool with a provisioning/conf.d directory.
-   - `commands` / `exec` — done in appsvc: run ordered pre/post commands with
-     `when_set`, `unless`/`onlyif`, and `stdin`. Covers `grafana-cli`, cache
-     warms, one-shot migrations.
    - TOML output for `config_file` only if a real consumer needs it; INI/JSON/YAML are already covered.
-   After these, ~80% of "extended Grafana management" is **preset/pillar data
-   over generic blocks, zero Grafana code**.
+   The existing `commands` block handles pre/post commands such as
+   `grafana-cli` and cache warmups. Appsvc also supplies sources, runtimes,
+   cron, PHP pools, nginx vhosts, and logrotate for other app deployments.
 2. **Add a thin app block only for the residue.** If you want a friendly pillar
    API (`grafana: { datasources: [...], dashboards: [...] }`) or HTTP-API
    provisioning, add `blocks/grafana.sls`:

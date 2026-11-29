@@ -3,19 +3,7 @@
 
 from salt://appsvc/lib/release.py import venv_requirement_paths, venv_build_command, venv_guard_command, VENV_STAMP_NAME
 
-# Generic mechanism for running a Python daemon under appsvc: create/maintain a
-# venv matching a declared requirement set. Driven by the top-level `venv:`
-# key (not svc.venv) - a PyPI-distributed daemon (venv.requirements: [...], no
-# svc block at all) is a valid instance. See PATCH.md phase 2 and
-# docs/extending-with-app-blocks.md litmus test #2 (generic gap -> generic
-# block, not app-specific code).
-#
-# Runs after fetch in dispatch (init.sls): venv.requirements_files may point at
-# a requirements.txt that arrives inside the fetched archive, whose content
-# render time can't know.
-
-
-def python_venv(prefix, settings):
+def python_venv(prefix, settings, fetch_refs=()):
     """Ensure the venv exists and matches the declared requirement set.
     No-op unless venv.manage. Returns [Cmd(sid + "_venv")] - the restart
     trigger dispatch folds into the changed/watch contract."""
@@ -33,7 +21,7 @@ def python_venv(prefix, settings):
     # archive extraction) - the service user gets read+execute only, not write.
     # Consistent with fetch's "a compromised service can't rewrite its own
     # binary" rule; writable state still goes through svc.data_dirs.
-    require = []
+    require = list(fetch_refs)
     if venv.get("pkgs"):
         # Guarded: an operator whose base state already installs python3-venv
         # can set pkgs: [], and Salt's pkg.installed rejects an empty pkgs list.

@@ -11,12 +11,60 @@ recognises the old shape itself, which says more than a version number could.
 
 ## 0.2
 
+### State and rendering corrections
+
+- Units are activated by the `appsvc-unit` script, run from `salt://` by
+  `cmd.script` (nothing installed on the host). Per unit the states are now `<prefix>_systemd_<key>_unit`,
+  `_mark` and `_reconcile` (`_delete` for `delete: true`). The old
+  `_restart_pending`, `_enabled`, `_restart` and `_running` state IDs are gone:
+  change any `require: cmd: appsvc_<x>_systemd_main_running` from outside to
+  `..._systemd_main_reconcile`. A restart intent now survives a failed sibling
+  state, a changed `WantedBy=` is applied, and `test=True` shows what would run.
+- `redis_check` restarts forever (`StartLimitIntervalSec=0`) and detects its own
+  crash loop instead: more than `reporting.restart_loop_max` (5) unclean restarts
+  within `restart_loop_window` (15m) send a `redis_check_restart_loop` alert
+  (`alert.restart_loop_severity`, default `critical`), repeated at most every
+  `restart_loop_resend` (15m); `restart_loop_healthy` (15m) of uptime clears it
+  with `redis_check_restart_loop_ok`. State lives in `StateDirectory=appsvc/<name>`
+  (`ops.state_file` overrides). Clean stops (SIGTERM) don't count.
+- New `systemd.units.<key>.scope: user` (additive; default `system`): a user unit
+  of the instance's non-root `user.name`, driven with `systemctl --user
+  --machine=<user>@` (needs systemd >= 248, `Install.WantedBy: default.target`,
+  no `Service.User/Group`; linger is enabled automatically).
+
+- Pyobjects reads the render context's pillar directly for compatibility with
+  Salt 3008 pillar masking.
+- Systemd enablement is reconciled on every apply. Activation requires
+  successful deployment and pre-commands. A pending restart is retried if
+  the watched inputs changed before a failed pre-command or restart.
+- The archive cache file name drops a URL's `?query`/`#fragment` (a signed
+  URL's token no longer lands in the file name); the path is still
+  `<cache_dir>/<type>/<basename>`. Existing managed venv stamps are
+  rebuilt once using the new digest format.
+- If omitted, `user.group` follows `user.name`. Specify the old group explicitly
+  when existing directory ownership must be preserved. To manage an existing
+  account's primary group, use Salt's `user.gid` and `user.allow_gid_change`.
+- Explicit empty `svc.args` clears inherited flags. Structured args also merge
+  between the bundled preset and its pillar override.
+- Placeholder expansion preserves literal braces and shell variables. Review
+  strings which used doubled braces solely to escape the old Python formatter.
+- `config.<key>.name` must be an absolute path after expansion (render error
+  otherwise), like `dirs`, `sources.target` and `tools` already were: build it
+  from `{install_dir}`, `{home}`, ... rather than relying on a working
+  directory. Containment checks (a config file or dir inside a checkout)
+  normalize `..`, `.` and repeated slashes on both sides.
+- Cron removal by identifier now includes special schedules. Selected web
+  blocks reject duplicate resource ownership.
+- The `exporter_ping` preset tracks the installed release tag with a version
+  stamp. Existing installs extract once to create the stamp. A missing
+  executable triggers extraction even when the stamp matches.
+
 <a id="0.2-install-dir"></a>
 ### Breaking: `install_dir` has no default
 
 `defaults.yaml` no longer sets `install_dir: "/opt/services/{type}/{name}"`. A
 forgotten `install_dir` (most web apps live in `/var/www/{name}/app`) used to
-land there silently. Every bundled preset now sets it explicitly, so
+land there silently. Every deployable bundled preset now sets it explicitly, so
 preset-based instances render as before. An instance without a preset must set
 it, and the render fails if neither the preset nor the instance does.
 
@@ -54,8 +102,7 @@ An instance now owns a keyed map of units instead of exactly one.
   under every unit. `{unit_name}` is the resolved name, usable inside the
   unit's sections.
 - **Bundled presets** define one unit, `main`, with `name: "appsvc_{name}"`, so
-  their units keep the old name and the same file contents. Nothing restarts
-  on upgrade.
+  this shape migration keeps their unit names and file contents.
 - Every kept unit restarts when the instance's code, binary, config or
   runtimes change (the `changed` contract), as the single unit did.
 - `delete: true` stops, disables and removes a unit once. A unit that is only
@@ -99,6 +146,7 @@ appsvc:
             Service:
               LimitNOFILE: 65536
     worker:
+      install_dir: /opt/worker
       systemd:
         units:
           main:
@@ -113,7 +161,7 @@ appsvc:
 Detected by: `systemd.Unit`, `systemd.Service`, `systemd.Install` or
 `systemd.unit` in an instance or a pillar preset.
 
-Also in 0.2 (additive):
+Also in 0.2:
 
 - `appsvc:filter` takes a `block:` clause (`"name: mt-argon; block: cron"`)
   that applies only those blocks. Without `name`/`preset` it covers every

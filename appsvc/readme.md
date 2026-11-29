@@ -1,18 +1,14 @@
 # appsvc
 
-Run N independent instances of a service or application on the same host -
-each with its own install dir, user, config, and (optionally) nginx vhost.
-Today: statically-built binaries (VictoriaMetrics, VictoriaLogs, Grafana,
-Loki, Prometheus, exporters, ...) and Python daemons in a managed venv under
-systemd. In progress: multi-runtime web apps (php-fpm pools, node/python
-runtimes, git sources, docker) - see TODO.md item 18.
+Run multiple services and applications on one host from a shared formula.
+appsvc can fetch released binaries and scripts, manage Python daemons under
+systemd, and deploy web applications using Git checkouts, language runtimes,
+PHP-FPM pools, nginx vhosts, cron, and log rotation. See [TODO.md](TODO.md)
+for planned work, including Docker management.
 
-Formerly `binsvc`.
-
-This is a fresh, opinionated state, not a refactor of the existing
-`exporter`/`victoriametrics`/`app` formulas - those remain in production use
-untouched. It is deliberately portable: it does not include or depend on
-other formulas in this repository.
+Formerly `binsvc`. appsvc does not include other formulas. The web blocks
+expect nginx and PHP-FPM to be installed, DNS certificate issuance uses the
+separately configured ACME formula, and the Redis checker uses notify_devilry.
 
 ## Usage
 
@@ -32,13 +28,13 @@ For every entry under `appsvc:instances`:
 
 1. **Merge**: `defaults.yaml` -> `presets/<preset>.yaml` (deep-merged with any
    `appsvc:presets:<preset>` pillar override) -> the instance's own pillar.
-   Later layers win; dicts merge recursively, everything else (including
-   lists) is replaced wholesale - **except `svc.args`**, which is re-merged
-   by flag name (`merge_args` in `lib/core.py`) right after. Mapping entries render
-   as `{args_prefix}key=value`; string entries inside an args list render
-   literally, so value-less flags like `--livereload` can be mixed in. A
-   top-level raw string `svc.args` is still a complete args line and replaces
-   the previous layer wholesale.
+   Later layers win, mappings merge recursively, and lists replace wholesale
+   except for structured `svc.args`, which merge by flag name at each layer.
+   Set `svc.args` to an empty list, mapping, string, or null to clear inherited
+   flags. Raw argument strings and layers with repeated flags replace the
+   preceding args. A mapping entry renders as `{args_prefix}key=value`, or as
+   `{args_prefix}key` for a null value. Strings in an args list are literal
+   tokens. The default prefix is `-`. Set `args_prefix: ""` for no prefix.
 2. **Resolve version/source**: `svc.version_resolver` selects resolver logic
    for the app. The default `github` resolver turns `version: latest` into a
    concrete GitHub release tag using `/releases/latest` (NOT `/tags` - the
@@ -54,7 +50,7 @@ For every entry under `appsvc:instances`:
    - *Phase 1* against grain-derived identity (`osarch`, `kernel_lower`,
      `cpuarch`, `grain_id` = the minion id) plus the instance's own static keys
      (`name`, `type`, `version`, `tag`, `tag_vstrip`) and any operator-defined
-     `appsvc:globals` (literal `{key}` values shared by all instances; a key
+     `appsvc:globals` (`{key}` values shared by all instances; a key
      clashing with a reserved one fails loud) - enough to resolve `install_dir`,
      `svc.source`, `svc.exec`, etc.
    - *Phase 2* adds `install_dir`, `exec`, `args` (top-level raw string, or args
@@ -64,6 +60,19 @@ For every entry under `appsvc:instances`:
      `/home/<user.name>`), `svc_target`, `venv_dir`, and the runtime paths `nvm_dir`, `pyenv_root`, `tools_dir`, `env_sh` (per-user under `{home}` for a non-root `user.name`, global under `/usr/local` + `/etc/profile.d` for root; an explicit `nvm.dir` / `pyenv.root` / `shell_env.path` wins) - keys only knowable once phase 1 has run - so e.g.
      `systemd.units.main.Service.ExecStart: "{exec} {args}"` just works, without resorting
      to fragile nested-placeholder syntax like `{svc[exec]}`.
+   **What gets expanded.** Only a bare `{name}`: one identifier (letters, digits,
+   `_`, `-`) in single braces, whose name is in the scope. Everything else is
+   left byte for byte, with no escaping needed and none available:
+   - an unknown name: `{nosuch}` stays `{nosuch}`, so a typo shows up verbatim
+     in the rendered file rather than failing the render;
+   - a shell variable: `${VAR}`, `${VAR:-x}`;
+   - doubled braces: `{{name}}`, `{{ jinja }}`, `{name}}`, `{{name}`. Before 0.2,
+     `{{`/`}}` were Python format escapes and came out single. Now they stay
+     double, so drop any doubling that was only there to escape;
+   - Python format syntax: `{x[key]}`, `{x.attr}`, `{x:>10}`, `{x!r}`. Use a
+     phase-2 placeholder (`{exec}`, not `{svc[exec]}`) or Salt's Jinja in the
+     pillar;
+   - other braces: JSON, `awk '{print $1}'`, nginx blocks, a lone `{` or `}`.
 4. **Dispatch** the building blocks that apply, in a fixed order:
    `user_ssh` -> `install_dir` -> `dirs` -> `pyenv` -> `nvm` -> `tools` -> `env_sh` ->
    `sources` -> `config_file` -> `fetch` -> `venv` -> `php_fpm` -> `commands(pre)` -> `systemd_unit` ->
@@ -92,17 +101,17 @@ For every entry under `appsvc:instances`:
    `filter: "block: cron nginx"`. Values are exact block names: `user` (user + ssh), `install_dir`, `dirs`, `pyenv`, `nvm`, `tools`, `shell_env`, `sources`, `config`, `svc` (the fetch), `venv`, `php_fpm`, `commands`, `systemd`, `cron`, `nginx`, `logrotate`
    (anything else fails loud). A skipped block contributes no requisites, so the
    rest still renders: `changed` holds only what this run applies (`block:
-   systemd` restarts a unit only if its file changed), nginx gets the php-fpm
+   systemd` restarts on a unit-file change or retries a pending restart), nginx gets the php-fpm
    sockets computed from pillar, a config entry inside a skipped source drops its
    `require` (the checkout is assumed to exist), and a command whose `onchanges`
    only watches skipped sources is not run at all - it has nothing to react to.
    `tests/test_dispatch.py` renders every single-block selection against fake
    states and checks that no requisite points at a missing state.
-   `sources`, `fetch`, `config_file`, and `venv` each return the list of pyobjects
-   requisite references that mean "the binary/config/requirement set
-   changed"; `dispatch` threads that list into `systemd_unit`'s `watch`, so
-   the service restarts exactly when it needs to - without any block
-   hardcoding another block's state IDs.
+   Systemd activation requires successful preparation, including emitted pre
+   commands. Fetch, config, source, runtime and venv changes also trigger
+   restarts. Post commands require successful activation of the managed units.
+   Selected web blocks check vhost names, pool files, pool socket paths, and
+   rotation paths for collisions with other pillar instances.
 
 Resolution runs in two passes over `appsvc:instances`: **pass 1** merges and
 expands (steps 1-3) *every* instance into a fully formatted map; **pass 2**
@@ -145,8 +154,7 @@ install_dir: /var/www/helium/app     # under the locked home: nothing more neede
 The user owns it (ssh, sftp and `StrictModes` work: the group gets no write);
 nginx (www-data) traverses it via the group; every other user is stopped at
 the door, whatever the modes inside. An `install_dir` outside such a home
-(the default `/opt/services/{type}/{name}` has a shared `755` parent) needs its
-own lock: `install_dir: {name: ..., group: www-data, mode: "750"}`. When
+needs its own lock: `install_dir: {name: ..., group: www-data, mode: "750"}`. When
 `install_dir` is the home itself, it takes the home's permissions.
 
 The layers (defaults -> preset -> instance) merge these key by key, a plain
@@ -171,15 +179,15 @@ What still breaks it, so check:
   through (group www-data, or `o+x`). A `750 <user>:<user>` directory on that
   path gives 403s.
 
-No default changes: without a mapping, modes stay unmanaged as before.
+Without a mapping, appsvc leaves the directory mode unmanaged.
 
 ## Building blocks (`blocks/*.sls`)
 
 | block | settings key | does |
 |---|---|---|
 | `install_dir` | `install_dir` | create/own `install_dir` ahead of `config_file`/`fetch` - no-op with `install_dir: null`. Required: no default since 0.2 (bundled presets set it; the render fails if neither preset nor instance does); runs even without a `svc` block (e.g. a venv-only instance still needs somewhere to live). A path string, or `{name, user, group, mode}` (mode of the directory itself, never recursive; unset = unmanaged) - see [Directory isolation](#directory-isolation) |
-| `fetch` | `svc` | fetch `svc.source` per its detected **kind**: `archive` (download, cache, optionally `tar`-extract and/or `move` it into `install_dir`, ensure it's executable) or `file` (a single script/bare binary compared as-is via `File.managed` - no cache hop, no extract). Kind is `svc.kind` if set, else inferred: `svc.tar` present or a recognized archive suffix (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz`, `.txz`, `.tar.zst`, `.tar`) -> `archive`; an unsupported archive suffix (`.zip`, `.7z`, `.rar`, `.gz`, `.bz2`, `.xz`) raises rather than silently mis-fetching; otherwise -> `file`. Either kind: make any `svc.data_dirs` service-user-owned for writable state (program files stay root-owned). Archive re-extract is guarded by an optional `svc.version_check` `unless` command, or by `svc.version_stamp` (writes `.appsvc_version` into `install_dir` after a successful extract) as a generic fallback guard — **no default**, so with neither set the archive re-extracts (and the service restarts) every run. The `file` kind needs no guard at all: `File.managed` reports `changed` only when the fetched content actually differs |
-| `venv` | `venv` | create/maintain a Python venv (`venv.dir`, default `{install_dir}/venv`) matching `venv.requirements`/`venv.requirements_files` - no-op unless `venv.manage`; runs after `fetch` so a requirements file shipped inside a fetched archive is already on disk. A single `Cmd.run` `unless`-guarded by a sha256 digest (interpreter version + `pip_args` + requirements file contents) computed on the minion at runtime, stamped inside `venv.dir` only on a successful install so a failed run retries. `venv.recreate_on_change` (default true) rebuilds with `--clear` whenever the requirement set changes; false only forces a fresh venv on a missing/wrong-version interpreter and otherwise reuses it. Root-owned like fetched program files; writable state still goes through `svc.data_dirs` |
+| `fetch` | `svc` | fetch `svc.source` per its detected **kind**: `archive` (download, cache, optionally `tar`-extract and/or `move` it into `install_dir`, ensure it's executable) or `file` (a single script/bare binary compared as-is via `File.managed` - no cache hop, no extract). Kind is `svc.kind` if set, else inferred: `svc.tar` present or a recognized archive suffix (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz`, `.txz`, `.tar.zst`, `.tar`) -> `archive`; an unsupported archive suffix (`.zip`, `.7z`, `.rar`, `.gz`, `.bz2`, `.xz`) raises rather than silently mis-fetching; otherwise -> `file`. Either kind: make any `svc.data_dirs` service-user-owned for writable state (program files stay root-owned). Archive re-extract is guarded by an optional `svc.version_check` `unless` command, or by `svc.version_stamp` (writes `.appsvc_version` into `install_dir` after extraction, any move, and executable setup succeed) as a generic fallback guard — **no default**, so with neither set the archive re-extracts (and the service restarts) every run. The `file` kind needs no guard at all: `File.managed` reports `changed` only when the fetched content actually differs |
+| `venv` | `venv` | create/maintain a Python venv (`venv.dir`, default `{install_dir}/venv`) matching `venv.requirements`/`venv.requirements_files` when `venv.manage` is true. It requires a successful fetch when that block is selected, so archived requirements are available. A single `Cmd.run` `unless`-guarded by a sha256 digest (interpreter version, pip options and each requirements file) computed on the minion at runtime, stamped inside `venv.dir` only on a successful install so a failed run retries. `venv.recreate_on_change` (default true) rebuilds with `--clear` whenever the requirement set changes; false only forces a fresh venv on a missing/wrong-version interpreter and otherwise reuses it. Root-owned like fetched program files; writable state still goes through `svc.data_dirs` |
 | `user_ssh` | `user`, `ssh` | system user/group + `.ssh` (keys, authorized_keys, config, known_hosts) - no-op unless `user.manage`. `user.home` may be `{name, group, mode}` (name optional = default home): a `File.directory` on the home itself, after the user |
 | `config_file` | `config` | render named config file(s) from `contents` using optional `format: yaml\|ini\|json` (default yaml), or `source`+`template` |
 | `dirs` | `dirs` | create writable/working directories from a keyed map (string shorthand = path; `user`/`group` default to the instance user, `mode` default `"755"`, `makedirs` default true, `recurse: true` -> ownership only). Does not replace `svc.data_dirs` |
@@ -189,16 +197,62 @@ No default changes: without a mapping, modes stay unmanaged as before.
 | `env_sh` | `shell_env` (optional overrides) | one generated file putting active nvm / pyenv / tools on PATH (`{env_sh}`: `{home}/.appsvc/<instance>.sh`, or `/etc/profile.d/appsvc-<instance>.sh` for root). For a non-root user a source line is **prepended** to `{home}/.bashrc` (`shell_env.profile` overrides, `false` disables) - prepended because Ubuntu's `.bashrc` returns early for non-interactive shells, which is how CI deploys over ssh run. Written only when nvm/pyenv/tools is active; not in `changed` |
 | `sources` | `sources` | git checkouts from a keyed map: `git.latest` by default, `git.cloned` (clone if missing, never update) with `once: true`. `target` must be absolute after expansion (use `{home}`, not `~`). `force_reset` is **not** defaulted: a dirty tree fails loud instead of being discarded. Returns per-key refs; a change restarts the service (`changed` contract) and gates `commands.onchanges` |
 | `commands` | `commands` | run ordered one-shot commands; `phase: pre\|post` controls before/after service start (default post), `when_set` gates on an optional input, `stdin` supports secrets, `onchanges: [sources:<key>]` (or `[sources]`) runs the command only when that source changed (see the trap in `presets/generic.yaml`) |
-| `cron` | `cron` | crontab entries from a keyed map (`schedule` = five fields or one `@special`, `cmd`, `user` default the instance user, `comment`, `disabled`, `absent`), tagged with identifier `appsvc_<instance>_<key>`. Removing an entry from pillar does NOT remove it from the crontab - set `absent: true` |
-| `php_fpm` | `php_fpm` | php-fpm **pools only** (never installs PHP) from the keyed map `php_fpm.pools`: one `/etc/php/<ver>/fpm/pool.d/<name>.conf` per pool (`version` is required and must be a quoted string; `name`, `user`/`group`, `listen`, `listen_*`, `log.error` (`php_admin_value[error_log]`), `log.slow` (php-fpm `slowlog`, with `log.slow_timeout` default 10 seconds - or a `"5s"`/`"1m"` string - and `log.slow_trace_depth` default 0; both used only with `log.slow`), raw `config` lines). `php_fpm.defaults` is merged under every pool (the pool wins), with `{pool}` (key), `{pool_name}` (resolved name, default `<instance>_<key>`) and `{php_version}` filled in; `defaults.yaml` carries the slowlog tuning there. Plus one `php-fpm<ver> -t && systemctl reload php<ver>-fpm` per version, only on a pool-file change (`reload: false` opts out). Removing a pool from pillar does NOT delete its file. Returns `{pool_key: socket}` for `nginx_vhost`; does not restart the service. No-op without pools |
-| `systemd_unit` | `systemd` | one `/etc/systemd/system/<name>.service` per key of the keyed map `systemd.units`, each merged over `systemd.defaults` (`{Unit,Service,Install}` + `name`, default `"appsvc_{name}_{unit}"`; bundled presets pin `name: "appsvc_{name}"` on their `main` unit). Every kept unit is enabled & (re)started and restarts on `watch` changes; `delete: true` stops, disables and removes a unit once, while a unit dropped from pillar is left alone. `{unit}` (key) and `{unit_name}` (resolved name) work inside a unit. Unit names must be unique across all instances, `.service` only, no `@`, no distro names (`nginx`, `php*-fpm`, ...). No units, or `systemd.manage: false`, renders nothing |
-| `logrotate` | `logrotate` (optional tunables) | one `/etc/logrotate.d/appsvc-<instance>` composed from the logs the pillar already declares: every php pool `log.error`/`log.slow` (one stanza per PHP version, `postrotate` php-fpm's `reopenlogs` helper) and every vhost `log.access`/`log.error` (`postrotate nginx -s reopen`). Paths matching `logrotate.skip` (default `/var/log/nginx/*.log`, which the distro's nginx config already rotates) are left out, because logrotate aborts on a log listed by two configs; a path declared twice in one instance fails the render. Validated with `logrotate -d` before install; removed when no log remains. Defaults: daily, rotate 31, compress + delaycompress, `create 640 <user> <group>`. `logrotate.manage: false` disables |
+| `cron` | `cron` | crontab entries from a keyed map (`schedule` = five fields or one `@special`, `cmd`, `user` default the instance user, `comment`, `disabled`, `absent`), tagged with identifier `appsvc_<instance>_<key>`. Removing an entry from pillar does NOT remove it from the crontab. Set `absent: true` to remove by identifier, including special schedules. Supply `schedule` to narrow the removal |
+| `php_fpm` | `php_fpm` | php-fpm **pools only** (never installs PHP) from the keyed map `php_fpm.pools`: one `/etc/php/<ver>/fpm/pool.d/<name>.conf` per pool (`version` is required and must be a quoted string; `name`, `user`/`group`, `listen`, `listen_*`, `log.error` (`php_admin_value[error_log]`), `log.slow` (php-fpm `slowlog`, with `log.slow_timeout` default 10 seconds - or a `"5s"`/`"1m"` string - and `log.slow_trace_depth` default 0; both used only with `log.slow`), raw `config` lines). `php_fpm.defaults` is merged under every pool (the pool wins), with `{pool}` (key), `{pool_name}` (resolved name, default `<instance>_<key>`) and `{php_version}` filled in; `defaults.yaml` carries the slowlog tuning there. Plus one `php-fpm<ver> -t && systemctl reload php<ver>-fpm` per version, only on a pool-file change (`reload: false` opts out). Removing a pool from pillar does NOT delete its file. The pool plan supplies `{pool_key: socket}` to nginx templates. No-op without pools |
+| `systemd_unit` | `systemd` | one `/etc/systemd/system/<name>.service` per key of the keyed map `systemd.units`, each merged over `systemd.defaults` (`{Unit,Service,Install}` + `name`, default `"appsvc_{name}_{unit}"`; bundled presets pin `name: "appsvc_{name}"` on their `main` unit). Every kept unit is enabled & (re)started by `appsvc-unit` (see below) and restarts on `watch` changes; `delete: true` stops, disables and removes a unit once, while a unit dropped from pillar is left alone. `{unit}` (key) and `{unit_name}` (resolved name) work inside a unit. Unit names must be unique across all instances, `.service` only, no `@`, no distro names (`nginx`, `php*-fpm`, ...). `scope: user` makes it a user unit (see below). No units, or `systemd.manage: false`, renders nothing |
+| `logrotate` | `logrotate` (optional tunables) | one `/etc/logrotate.d/appsvc-<instance>` composed from the logs the pillar already declares: every php pool `log.error`/`log.slow` (one stanza per PHP version, `postrotate` php-fpm's `reopenlogs` helper) and every vhost `log.access`/`log.error` (`postrotate nginx -s reopen`). Paths matching `logrotate.skip` (default `/var/log/nginx/*.log`, which the distro's nginx config already rotates) are left out, because logrotate aborts on a log listed by two configs; a path declared twice in managed appsvc rotation files fails the render. Validated with `logrotate -d` before install; removed when no log remains. Defaults: daily, rotate 31, compress + delaycompress, `create 640 <user> <group>`. `logrotate.manage: false` disables |
 | `nginx_vhost` | `nginx` | one vhost per key of `nginx.vhosts` (keyed map): built-in reverse proxy (`upstream`) or a custom jinja `template` (+ `vars`, and `php_fpm_sockets` in its context), optional per-vhost TLS and basic auth; `nginx.defaults` is merged under every vhost (the vhost wins), with `{vhost}` (key) and `{vhost_name}` (resolved name) filled in; logs under `log.access`/`log.error` (default `nginx.defaults.log` in `defaults.yaml`: `/var/log/nginx/{vhost_name}.{access,error}.log`; a template still sees them as `access_log`/`error_log`); ACME issuance per vhost, one `nginx -t && nginx -s reload` per instance - no-op unless `nginx.manage` |
+
+#### How units are activated: `appsvc-unit`
+
+One stdlib-only Python script, `files/scripts/appsvc_unit/appsvc_unit.py`, run straight
+from `salt://` by `cmd.script` (nothing is installed on the host; the temp copy is written
+to and executed from `/var/tmp`, so a `noexec` `/tmp` doesn't matter). Per unit, three states:
+
+| State ID (`<prefix>_systemd_<key>_...`) | What it does |
+| --- | --- |
+| `_unit` | the unit file (`File.managed`) |
+| `_mark` | `appsvc-unit mark`: records "restart pending" in `/run/appsvc/...` when the unit file or any watched input changed (`onchanges_any`) |
+| `_reconcile` | `appsvc-unit reconcile`: daemon-reload if needed, enable (or `reenable` when a restart is pending, so a changed `WantedBy=` gets its symlink), then `restart` (marker present, removed on success; a failed restart keeps it, so the next run retries) or `start` when inactive. Requires every preparation state |
+
+`delete: true` is one state, `_delete` (`appsvc-unit delete`: disable --now, remove the
+file and marker, daemon-reload; nothing when the file is already gone). A masked unit
+fails the run: unmask it by hand. `static`/`indirect` units are not enabled.
+
+Salt's `stateful` mode parses the script's stdout, one JSON object (`{"changed": true|false, "comment": "..."}`);
+step logs go to stderr. Under `test=True`, `_mark` shows *would mark restart pending* and
+`_reconcile` shows what it would do on the current state (`--dry-run`: read-only queries only).
+Its `status` subcommand (LoadState, ActiveState, UnitFileState, NeedDaemonReload, marker,
+linger and systemd version) is for debugging from a formula checkout:
+`python3 appsvc_unit.py [--user USER] status UNIT.service`.
+
+#### User units (`scope: user`)
+
+`systemd.units.<key>.scope: user` (also allowed in `systemd.defaults`; default `system`)
+puts the unit in `<user.home>/.config/systemd/user/` owned by the instance user and drives
+it with `systemctl --user --machine=<user>@` as root. Requirements, each checked at render
+or run time:
+
+- systemd >= 248 on the host (`--machine=<user>@` arrived there); older hosts fail with
+  exit code 2 naming the version (Debian 11 and Ubuntu 20.04 are EOL: upgrade the OS);
+- a non-root `user.name`;
+- no `Service.User` / `Service.Group` (meaningless in a user manager);
+- `Install.WantedBy: default.target`: `multi-user.target` is rejected, with no automatic
+  translation, so an instance relying on `defaults.yaml`'s value must override it;
+- linger is enabled automatically (`loginctl enable-linger`) on `reconcile`, never by `delete`.
+
+Unit names are unique per `(scope, user, name)`; distro-name checks are skipped for user units.
 
 `svc`/`systemd`/`nginx`/`php_fpm`/`config`/`commands`/`user`/`ssh`/`dirs`/`sources`/`cron`/`nvm`/`pyenv`/`tools`/`shell_env` are all
 optional; an instance that doesn't set a block's key simply skips it. An instance
 with no daemon (a pure app checkout) just has no `systemd.units`. A unit
 without `Service.ExecStart` (and not `delete: true`) fails the render.
+
+The default `user.group` is the value of `user.name`. New managed accounts
+use that group as their primary group, unless `user.gid` is set. Existing
+accounts retain their primary group when `user.gid` is omitted. For a custom
+systemd unit running as the instance account, set `Service.User: "{user_name}"`
+and, if needed, `Service.Group: "{user_group}"`.
 
 **Format changes** are listed in [CHANGELOG.md](CHANGELOG.md). Before anything
 else, `compat.py` checks the raw pillar (every instance and pillar preset) for
@@ -233,14 +287,14 @@ functions over plain dicts, one module per area:
 | `lib/app.py` | commands (phases, onchanges), sources, dirs, cron, config rendering |
 | `lib/runtimes.py` | runtime layout, nvm, pyenv, tools, env_sh |
 | `lib/web.py` | php-fpm pools, nginx vhosts, logrotate |
-| `lib/systemd.py` | `systemd.units` planning, unit-name checks, unit rendering |
+| `lib/systemd.py` | `systemd.units` planning (incl. `scope`), unit-name checks, unit rendering |
 
 Every module depends only on `core.py` (never the other way round, never on
 each other). `compat.py` (old pillar shapes, see CHANGELOG.md) imports nothing
 from `lib/`.
 
-Unit-tested with plain pytest, one `tests/test_<module>.py` per module (run via
-`python -m pytest tests/`), no minion required.
+Unit-tested with pytest with PyYAML and requests (run `python -m pytest tests/`).
+Install redis-py to also run the standalone Redis checker tests.
 
 `init.sls` and the blocks load them with one-line
 `from salt://appsvc/lib/<module>.py import ...` statements — the same
@@ -258,7 +312,7 @@ that block's globals during the block import itself.
 ## Presets (`presets/*.yaml`)
 
 Bundled, ready-to-use type configs (`vlserver`, `vlagent`, `vmserver`,
-`vmagent`, `vmauth`, `exporter_node`, `exporter_mysqld`, `exporter_redis`,
+`vmagent`, `vmauth`, `exporter_node`, `exporter_mysqld`, `exporter_ping`, `exporter_redis`,
 `grafana`, `redis_check`) loaded lazily and cached per Salt run, deep-merged with optional
 `appsvc:presets:<name>` pillar overrides - so instances only need to specify
 what differs from the bundled defaults (typically just `install_dir`, `user`,

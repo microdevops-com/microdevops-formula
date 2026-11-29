@@ -7,7 +7,8 @@ from appsvc_lib.web import (
     nginx_template_context,
     normalize_nginx_vhosts,
     normalize_php_pools,
-    php_fpm_sockets,
+    check_web_ownership,
+    web_plan,
     php_reload_command,
     php_reopen_command,
     render_logrotate,
@@ -31,7 +32,7 @@ def _vh(**kw):
 
 
 def _norm(vhosts, instance="app", sockets=None):
-    return normalize_nginx_vhosts({"manage": True, "vhosts": vhosts}, instance, sockets)
+    return normalize_nginx_vhosts({"manage": True, "vhosts": vhosts}, instance)
 
 
 def test_nginx_vhosts_derive_acme_tls_paths_and_defaults():
@@ -350,9 +351,24 @@ def test_logrotate_relative_path_raises():
         logrotate_plan({}, [_pool("a", "8.3", "log/a.log")], [], "u", "u")
 
 
-def test_php_fpm_sockets_match_the_pools_listen():
-    settings = {"user": {"name": "web", "group": "webgrp"},
-                "php_fpm": {"pools": {"a": {"version": "8.3"}, "b": {"version": "8.1", "listen": "/run/x.sock"}}}}
-    assert php_fpm_sockets(settings, "app") == {
-        "a": [p["listen"] for p in _pools({"a": {"version": "8.3"}}, "app")][0], "b": "/run/x.sock"}
-    assert php_fpm_sockets({}, "app") == {}
+def test_unrelated_filter_does_not_plan_php():
+    settings = {"php_fpm": {"pools": {"web": {"version": 8.3}}}}
+    assert web_plan(settings, "app", {"cron"})["pools"] == []
+
+
+@pytest.mark.parametrize(("blocks", "settings", "match"), [
+    ({"nginx"}, {"nginx": {"manage": True, "vhosts": {
+        "web": {"name": "shared", "names": ["example.com"], "upstream": "localhost:80"},
+    }}}, "nginx vhost"),
+    ({"php_fpm"}, {"php_fpm": {"pools": {"web": {"version": "8.3", "name": "shared"}}}}, "PHP pool file"),
+    ({"php_fpm"}, {"php_fpm": {"pools": {
+        "web": {"version": "8.3", "listen": "/run/php/shared.sock"},
+    }}}, "PHP pool socket"),
+    ({"logrotate"}, {"php_fpm": {"pools": {
+        "web": {"version": "8.3", "log": {"error": "/var/log/apps/shared.log"}},
+    }}}, "logrotate path"),
+])
+def test_web_ownership_checks_across_instances(blocks, settings, match):
+    plans = {name: web_plan(settings, name, blocks) for name in ("first", "second")}
+    with pytest.raises(ValueError, match=match):
+        check_web_ownership(plans, blocks)

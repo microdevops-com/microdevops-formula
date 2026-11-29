@@ -3,7 +3,9 @@
 Stable tracker for known issues and follow-ups. Survives context compaction
 and new sessions. Update the status box when something is done; don't delete
 items — strike them or mark `[x]` with a one-line resolution note so the
-history of *why* a decision was made stays visible.
+history of *why* a decision was made stays visible. Completed items may name
+paths from the revision they describe. See [readme.md](readme.md) for current
+paths and behavior.
 
 Status legend: `[ ]` open · `[~]` in progress · `[x]` done · `[-]` won't do (with reason)
 
@@ -358,7 +360,7 @@ shape.
 ### [x] 23. Block filter (`appsvc:filter block:`)
 **Resolved:** `block: cron nginx` applies only those blocks of the selected
 instances (all instances without name/preset). Requisites are cut at the
-block boundary (see WHITEPAPER §5); `dispatch` moved from `init.sls` to
+block boundary (see WHITEPAPER §6); `dispatch` moved from `init.sls` to
 `dispatch.sls`, and `tests/test_dispatch.py` runs it on fake pyobjects
 factories (`tests/fake_pyobjects.py`) to assert no dangling requisite for every
 single-block selection. Not done: skipping `latest` resolution when `svc` is
@@ -370,7 +372,7 @@ web,systemd}.py` (pure move, no behavior change), each depending only on
 `core.py`, with one `tests/test_<module>.py` each. Modules import `core.py` with
 pyobjects' `from salt://appsvc/lib/core.py import ...`; `tests/conftest.py`
 serves `lib/` to pytest as the package `appsvc_lib`, rewriting only those lines.
-Older items below that say `lib.py` / `tests/test_lib.py` predate the split.
+Earlier items that refer to `lib.py` or `tests/test_lib.py` predate the split.
 
 ### [ ] 20. Gaps left by app-management step 2
 - [x] **logrotate** for app logs - done: `blocks/logrotate.sls` composes one
@@ -382,9 +384,7 @@ Older items below that say `lib.py` / `tests/test_lib.py` predate the split.
   `onchanges` of the pool file only; deploys own reloading after a release.
 
 ### [x] 19. Remove the binsvc -> appsvc compatibility shims
-**Resolved:** removed - every client pillar was renamed to `appsvc:` and every
-host applied once, so nothing reads the old `binsvc:` pillar root or needs the old unit
-cleanup any more. The shims were: `init.sls` falling back to the legacy `binsvc:`
+**Resolved:** the rename removed the following compatibility shims. `init.sls` falling back to the legacy `binsvc:`
 pillar root, and `blocks/systemd_unit.sls` stopping/removing a leftover pre-rename
 `binsvc_<name>.service` before starting `appsvc_<name>`.
 One-time side effects of the rename on a legacy host: the service restarts
@@ -426,7 +426,7 @@ stamps and venv digests change file names so each re-extracts/rebuilds once.
   `/tags` is unsorted and can return tags never published as releases. The
   default `github` resolver uses `/releases/latest`; `github_versionsort` lists
   releases and picks the highest semver-like tag for repos with LTS latest
-  pointers. See `lib.py` release section + `WHITEPAPER.md` §10.
+  pointers. See `lib/release.py` and `WHITEPAPER.md` §10.
 - **[x] `merge` replaces lists wholesale; `svc.args` is the one exception**
   (structured args merge by flag name via `merge_args`; raw string args replace
   wholesale and render as-is). Not generalized into `merge` because the
@@ -434,4 +434,4 @@ stamps and venv digests change file names so each re-extracts/rebuilds once.
   `WHITEPAPER.md` §10.
 - **[x] Two-phase `expand`, no phase 3.** If tempted to add a phase or a new
   cross-referencing placeholder, prefer computing the value *inside* the block
-  that needs it (like `{file}` in `fetch_archive`). See `WHITEPAPER.md` §5.
+  that needs it (like `{file}` in `blocks/fetch.sls`). See `WHITEPAPER.md` §5.

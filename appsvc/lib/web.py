@@ -8,6 +8,7 @@ the pyobjects renderer parses), and tests load it through tests/conftest.py.
 """
 
 import fnmatch
+import posixpath
 import re
 
 from salt://appsvc/lib/core.py import _KEY_RE, _check_unknown_keys, check_map_key, deep_format, merge
@@ -89,8 +90,7 @@ def normalize_php_pools(pools, instance_name, user_name, user_group, defaults=No
     slow_trace_depth|None, reload, config, path) - from pillar `log.error`,
     `log.slow`, `log.slow_timeout`, `log.slow_trace_depth`. Each pool is
     merge(`defaults` (php_fpm.defaults), pool); then {pool} (the key) is
-    filled in `name`, and {pool}, {pool_name}, {php_version} everywhere. `listen` may use
-    {version} and {pool_name}. Raises ValueError on a bad key, unknown keys, a
+    filled in `name`, and {pool}, {pool_name}, {php_version} everywhere. Raises ValueError on a bad key, unknown keys, a
     `version` that is not a "N.N" string (a YAML float like 8.10 loses its
     zero), a bad `name` charset or a non-string `listen_mode`."""
     if not pools:
@@ -158,18 +158,6 @@ def normalize_php_pools(pools, instance_name, user_name, user_group, defaults=No
     return result
 
 
-def php_fpm_sockets(settings, instance_name):
-    """{pool_key: socket} for the instance's pools - the same map the php_fpm
-    block returns, computed without emitting states (for a filtered apply that
-    renders nginx vhosts but skips php_fpm)."""
-    conf = settings.get("php_fpm") or {}
-    user = settings.get("user") or {}
-    user_name = user.get("name", "root")
-    pools = normalize_php_pools(conf.get("pools"), instance_name, user_name, user.get("group", user_name),
-                                conf.get("defaults"))
-    return {pool["key"]: pool["listen"] for pool in pools}
-
-
 def render_php_pool(pool):
     """Render one normalized pool to a pool.d file body (same shape as
     app/files/php-generic/pool.conf). error_log / slowlog lines only when set;
@@ -224,7 +212,7 @@ def acme_cert_paths(vhost_name, first_domain, cert_dir=ACME_CERT_DIR):
     return base + "_fullchain.cer", base + "_key.key"
 
 
-def normalize_nginx_vhosts(nginx, instance_name, php_sockets=None):
+def normalize_nginx_vhosts(nginx, instance_name):
     """Validate `nginx.vhosts` (keyed map) into an ordered list of render-ready
     dicts: key, name, names, domain, tls, acme_account, ssl_cert, ssl_key,
     upstream|None, template|None, vars, access_log, error_log (from pillar
@@ -236,8 +224,7 @@ def normalize_nginx_vhosts(nginx, instance_name, php_sockets=None):
     Raises ValueError on unknown keys (the pre-vhosts top-level shape is
     reported by compat.py), missing/empty `names`, not exactly one
     of upstream/template, `vars` without template, ambiguous or partial TLS,
-    or a bad key/name charset. `php_sockets` is accepted for signature symmetry
-    with the template context and is not used here."""
+    or a bad key/name charset."""
     nginx = nginx or {}
     vhosts = nginx.get("vhosts")
     if not vhosts:
@@ -403,14 +390,15 @@ def logrotate_plan(conf, php_pools, nginx_vhosts, user_name, user_group):
         for path in paths:
             if not path:
                 continue
-            if not path.startswith("/") or any(c.isspace() for c in path):
+            if not isinstance(path, str) or not path.startswith("/") or any(c.isspace() for c in path):
                 raise ValueError("log path {!r} ({}) must be absolute without whitespace".format(path, owner))
             if any(fnmatch.fnmatch(path, glob) for glob in skip):
                 continue
-            if path in seen:
+            normalized = posixpath.normpath("/" + path.lstrip("/"))
+            if normalized in seen:
                 raise ValueError("log {} is declared by both {} and {} - logrotate would "
-                                 "abort on the duplicate".format(path, seen[path], owner))
-            seen[path] = owner
+                                 "abort on the duplicate".format(path, seen[normalized], owner))
+            seen[normalized] = owner
             kept.append(path)
         return kept
 
@@ -459,3 +447,54 @@ def render_logrotate(plan, instance_name):
             "}",
         ]
     return "\n".join(lines) + "\n"
+
+def web_plan(settings, instance_name, blocks=None):
+    """Normalize the web resources needed by the selected blocks."""
+    enabled = {"nginx", "php_fpm", "logrotate"} if blocks is None else blocks
+    if not enabled & {"nginx", "php_fpm", "logrotate"}:
+        return {"vhosts": [], "pools": [], "rotation": None}
+    rotation = settings.get("logrotate") or {} if "logrotate" in enabled else {}
+    rotate = "logrotate" in enabled and rotation.get("manage", True)
+    nginx = settings.get("nginx") or {} if "nginx" in enabled or rotate else {}
+    vhosts = []
+    if nginx.get("manage") and ("nginx" in enabled or rotate):
+        vhosts = normalize_nginx_vhosts(nginx, instance_name)
+
+    user = settings.get("user") or {}
+    name = user.get("name", "root")
+    group = user.get("group", name)
+    php = settings.get("php_fpm") or {}
+    pools = []
+    if "php_fpm" in enabled or (vhosts and "nginx" in enabled) or rotate:
+        pools = normalize_php_pools(php.get("pools"), instance_name, name, group, php.get("defaults"))
+
+    return {
+        "vhosts": vhosts,
+        "pools": pools,
+        "rotation": logrotate_plan(rotation, pools, vhosts, name, group) if rotate else None,
+    }
+
+
+def check_web_ownership(plans, blocks=None):
+    """Detect host-wide conflicts in resources managed by the selected blocks."""
+    enabled = {"nginx", "php_fpm", "logrotate"} if blocks is None else blocks
+    owners = {}
+
+    def claim(kind, resource, owner):
+        previous = owners.setdefault((kind, resource), owner)
+        if previous != owner:
+            raise ValueError("{} {!r} is declared by both {} and {}".format(kind, resource, previous, owner))
+
+    for instance, plan in plans.items():
+        if "nginx" in enabled:
+            for vhost in plan["vhosts"]:
+                claim("nginx vhost", vhost["name"], "{}:nginx.vhosts.{}".format(instance, vhost["key"]))
+        if "php_fpm" in enabled:
+            for pool in plan["pools"]:
+                owner = "{}:php_fpm.pools.{}".format(instance, pool["key"])
+                claim("PHP pool file", pool["path"], owner)
+                claim("PHP pool socket", posixpath.normpath("/" + pool["listen"].lstrip("/")), owner)
+        if plan["rotation"] is not None:
+            for stanza in plan["rotation"]["stanzas"]:
+                for path in stanza["paths"]:
+                    claim("logrotate path", posixpath.normpath("/" + path.lstrip("/")), instance)

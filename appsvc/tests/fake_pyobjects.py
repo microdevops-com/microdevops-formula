@@ -7,12 +7,18 @@ that: no ordering, no execution.
 """
 
 STATES = {}
-REQUISITES = ("require", "watch", "onchanges", "onfail", "prereq", "use", "listen")
+# pyobjects itself only converts the first group; the _any ones must be passed
+# as {module: id} dicts (see blocks/systemd_unit.sls).
+REQUISITES = ("require", "watch", "onchanges", "onfail", "prereq", "use", "listen", "onchanges_any")
 
 
 class Ref:
     def __init__(self, module, state_id):
         self.module, self.state_id = module, state_id
+
+    def __call__(self):
+        """What pyobjects' StateRequisite returns: the {module: id} dict."""
+        return {self.module: self.state_id}
 
     def __eq__(self, other):
         return isinstance(other, Ref) and (self.module, self.state_id) == (other.module, other.state_id)
@@ -56,6 +62,13 @@ def dangling():
     for (module, state_id), (_, kwargs) in STATES.items():
         for requisite in REQUISITES:
             for ref in kwargs.get(requisite) or []:
+                if isinstance(ref, dict):
+                    [(module_name, ref_id)] = ref.items()
+                    ref = Ref(module_name, ref_id)
+                elif requisite == "onchanges_any":
+                    problems.append("{}.{} onchanges_any holds {!r}, which Salt cannot serialize "
+                                    "(pass ref() dicts)".format(module, state_id, ref))
+                    continue
                 if (ref.module, ref.state_id) not in STATES:
                     problems.append("{}.{} {} -> {!r}".format(module, state_id, requisite, ref))
     return problems

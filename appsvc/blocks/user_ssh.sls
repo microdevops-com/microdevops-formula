@@ -3,11 +3,7 @@
 
 from salt://appsvc/lib/core.py import dir_perms, user_home, parse_known_host
 
-# Refactored out of application/utils.py's user()/ssh() - same behavior
-# (group+user, .ssh dir, keys, authorized_keys, config, known_hosts), adapted
-# to the (prefix, settings) building-block calling convention and fixing the
-# `group = user` self-reference bug in the original (it captured the function
-# object, not the username).
+import shlex
 
 
 def _manage_user(prefix, user):
@@ -24,7 +20,14 @@ def _manage_user(prefix, user):
     user_kwargs.setdefault("enforce_password", False)
     user_kwargs["groups"] = [group] + [g for g in user.get("groups", []) if g != group]
 
-    User.present(sid, name=name, require=[Group(sid + "_group")], **user_kwargs)
+    require = [Group(sid + "_group")]
+    if "gid" not in user_kwargs:
+        # Preserve the primary group of existing accounts unless pillar manages their GID.
+        create_id = sid + "_create"
+        User.present(create_id, name=name, require=require,
+                     **dict(user_kwargs, gid=group, unless="id -u -- " + shlex.quote(name)))
+        require = [User(create_id)]
+    User.present(sid, name=name, require=require, **user_kwargs)
 
     return name, group, home
 
@@ -89,16 +92,20 @@ def user_and_ssh(prefix, settings):
         return
 
     name, group, home = _manage_user(prefix, user)
+    refs = [User("_".join(prefix + ["user"]))]
 
     # user.home: {group, mode} - the home itself, never recursive. useradd
     # only sets a mode on creation (from login.defs); this keeps it enforced.
     entry = dir_perms(settings).get("home")
     if entry:
         kwargs = dict(name=entry["name"], user=entry["user"], group=entry["group"],
-                      makedirs=True, require=[User("_".join(prefix + ["user"]))])
+                      makedirs=True, require=list(refs))
         if entry.get("mode"):
             kwargs["mode"] = entry["mode"]
-        File.directory("_".join(prefix + ["user", "home"]), **kwargs)
+        home_id = "_".join(prefix + ["user", "home"])
+        File.directory(home_id, **kwargs)
+        refs.append(File(home_id))
 
     if ssh:
         _manage_ssh(prefix, ssh, name, group, home)
+    return refs

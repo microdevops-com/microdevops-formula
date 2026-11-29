@@ -12,13 +12,12 @@ import os
 import re
 import shlex
 
-from salt://appsvc/lib/core.py import _SafeScope, _check_unknown_keys, _format, check_map_key, user_home
+from salt://appsvc/lib/core.py import _check_unknown_keys, check_map_key, deep_format, user_home
 
 
 # ── runtimes: nvm, pyenv, tools, env_sh ───────────────────────────────────────
 # Per-user when the instance user is not root, global when it is. Pure
-# derivation of paths, validated plans and shell strings; blocks/{nvm,pyenv,
-# tools,env_sh}.sls only emit states from them.
+# derivation of paths, validated plans and shell strings; blocks/{runtime,tools,env_sh}.sls only emit states from them.
 
 RUNTIME_PLACEHOLDERS = ("nvm_dir", "pyenv_root", "tools_dir", "env_sh")
 NVM_KEYS = ("versions", "rev", "dir", "repo", "build_pkgs")
@@ -82,7 +81,7 @@ def _runtime_paths(user_name, home, instance_name, nvm=None, pyenv=None, env_sh=
     before phase 2 has expanded them. `profile: false` disables the profile line
     (-> None). Raises ValueError on a bad `env_sh` shape."""
     layout = runtime_layout(user_name, home, instance_name)
-    fmt = (lambda v: _format(v, _SafeScope(scope or {})) if isinstance(v, str) else v)
+    fmt = lambda value: deep_format(value, scope or {})
     nvm = _conf_dict("nvm", nvm, NVM_KEYS)
     pyenv = _conf_dict("pyenv", pyenv, PYENV_KEYS)
     env_sh = _conf_dict("shell_env", env_sh, ENV_SH_KEYS)
@@ -122,8 +121,9 @@ def _runtime_versions(what, versions, version_re):
         if not version_re.match(v):
             raise ValueError("{}:versions entry {!r} has characters outside {}".format(
                 what, v, version_re.pattern))
-    if len(set(versions)) != len(versions):
-        raise ValueError("{}:versions has duplicates: {!r}".format(what, versions))
+    if len({runtime_state_suffix(v) for v in versions}) != len(versions):
+        raise ValueError("{}:versions contains duplicates or versions with the same state ID: {!r}"
+                         .format(what, versions))
     return list(versions)
 
 
@@ -132,11 +132,10 @@ def runtime_state_suffix(version):
     return re.sub(r"[^A-Za-z0-9_]", "_", version)
 
 
-def _runtime_common(what, conf, allowed, layout_key, conf_key, layout, user_name):
-    if not conf or not conf.get("versions"):
-        _conf_dict(what, conf, allowed)
+def _runtime_common(what, conf, allowed, layout_key, conf_key, layout):
+    conf = _conf_dict(what, conf, allowed)
+    if not conf.get("versions"):
         return None
-    _conf_dict(what, conf, allowed)
     base = _runtime_path(what, conf_key, conf.get(conf_key) or layout[layout_key])
     for key in ("rev", "repo"):
         if not isinstance(conf.get(key), str) or not conf[key]:
@@ -158,7 +157,7 @@ def nvm_plan(nvm, layout, user_name):
     (defaults.yaml supplies rev/repo only, so defaults stay inert). Keys: dir,
     repo, rev, versions, default (= versions[0]), user (None for root),
     build_pkgs, env, installs [{version, suffix, name, unless}], default_cmd {name, unless}."""
-    base = _runtime_common("nvm", nvm, NVM_KEYS, "nvm_dir", "dir", layout, user_name)
+    base = _runtime_common("nvm", nvm, NVM_KEYS, "nvm_dir", "dir", layout)
     if base is None:
         return None
     versions = _runtime_versions("nvm", nvm["versions"], _NVM_VERSION_RE)
@@ -196,7 +195,7 @@ def pyenv_plan(pyenv, layout, user_name):
     `versions`. Keys: root, repo, rev, versions, default (= versions[0]), user
     (None for root), build_pkgs, env, installs [{version, suffix, name,
     unless}], default_cmd {name, unless}."""
-    base = _runtime_common("pyenv", pyenv, PYENV_KEYS, "pyenv_root", "root", layout, user_name)
+    base = _runtime_common("pyenv", pyenv, PYENV_KEYS, "pyenv_root", "root", layout)
     if base is None:
         return None
     versions = _runtime_versions("pyenv", pyenv["versions"], _PYENV_VERSION_RE)
@@ -287,32 +286,34 @@ def render_env_sh(plan):
     return "\n".join(lines) + "\n"
 
 
-def runtime_plans(settings):
+def runtime_plans(settings, blocks=None):
     """Public wrapper of _runtime_plans: errors name the instance."""
     try:
-        return _runtime_plans(settings)
+        return _runtime_plans(settings, blocks)
     except ValueError as exc:
         raise ValueError("instance {}: {}".format(settings.get("name"), exc)) from None
 
 
-def _runtime_plans(settings):
+def _runtime_plans(settings, blocks):
     """Everything the nvm/pyenv/tools/env_sh blocks need, derived from one
     instance's expanded settings: {paths, nvm, pyenv, tools, env_sh}. `nvm` /
     `pyenv` are plans or None, `tools` is the normalize_tools list, `env_sh`
     is None when nothing is active, else {path, body, owner, group, profile,
     profile_line}. Pure; raises ValueError (naming the key) on bad input."""
+    enabled = {"nvm", "pyenv", "tools", "shell_env"} if blocks is None else blocks
+    with_env = "shell_env" in enabled
     user = settings.get("user") or {}
     user_name = user.get("name", "root")
     user_group = user.get("group", user_name)
     name = settings["name"]
     paths = _runtime_paths(user_name, user_home(user), name, settings.get("nvm"),
                            settings.get("pyenv"), settings.get("shell_env"))
-    nvm = nvm_plan(settings.get("nvm"), paths, user_name)
-    pyenv = pyenv_plan(settings.get("pyenv"), paths, user_name)
-    tools = normalize_tools(settings.get("tools"), paths, user_name, user_group)
+    nvm = nvm_plan(settings.get("nvm"), paths, user_name) if with_env or "nvm" in enabled else None
+    pyenv = pyenv_plan(settings.get("pyenv"), paths, user_name) if with_env or "pyenv" in enabled else None
+    tools = normalize_tools(settings.get("tools"), paths, user_name, user_group) if with_env or "tools" in enabled else []
 
     env_sh = None
-    if nvm or pyenv or tools:
+    if with_env and (nvm or pyenv or tools):
         tool_dirs = [os.path.dirname(kw["name"]) for _, kw in tools]
         path = _runtime_path("shell_env", "path", paths["env_sh"])
         per_user = user_name != "root" and not path.startswith("/etc/")

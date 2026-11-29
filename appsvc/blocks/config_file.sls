@@ -2,7 +2,7 @@
 # vim: set ft=python:
 
 from salt://appsvc/lib/core.py import deep_format
-from salt://appsvc/lib/app.py import render_config, sources_containing
+from salt://appsvc/lib/app.py import absolute_path, render_config, sources_containing
 
 # Renders the instance's config file(s) from `settings["config"]`, a dict of
 # named entries each describing one file. The entry's key is available as
@@ -20,8 +20,7 @@ from salt://appsvc/lib/app.py import render_config, sources_containing
 #       template: jinja
 #
 # This deliberately stays narrower than _include/file_manager - it covers the
-# common "one or two managed files per instance" case; reach for a `files`
-# block calling into file_manager directly if an instance needs more.
+# common case of explicitly named files per instance.
 
 
 def config_files(prefix, settings, source_refs=None):
@@ -36,7 +35,7 @@ def config_files(prefix, settings, source_refs=None):
     source_refs = source_refs or {}
 
     config = settings.get("config", {})
-    owner = settings.get("user", {})
+    owner = settings.get("user") or {}
     sid = "_".join(prefix + ["config"])
     changed = []
 
@@ -50,9 +49,10 @@ def config_files(prefix, settings, source_refs=None):
         item = deep_format(item, {"confname": key})
 
         item_id = "{}_{}".format(sid, key)
+        absolute_path(item["name"], "config:{}: `name`".format(key))
         kwargs = dict(name=item["name"],
                       user=item.get("user", owner.get("name", "root")),
-                      group=item.get("group", owner.get("group", "root")),
+                      group=item.get("group", owner.get("group", owner.get("name", "root"))),
                       mode=item.get("mode", "644"),
                       makedirs=item.get("makedirs", True))
 

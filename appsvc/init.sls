@@ -1,20 +1,16 @@
 #!pyobjects
 # vim: set ft=python:
 
-# appsvc: run N instances of a service or application -
-# prebuilt binaries (VictoriaMetrics, Grafana, exporters, ...), Python daemons,
-# and (in progress) multi-runtime web apps - under systemd, each independently configured from one merged
-# defaults -> preset -> instance settings dict. See readme.md for the full
-# pillar shape and WHITEPAPER.md for the design rationale.
-
 import logging
 import yaml
+from salt.utils.data import traverse_dict_and_list
 
 from salt://appsvc/compat.py import check_compat
-from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, append_at_path, check_dir_isolation, check_install_dir_set, check_no_install_dir_used, collect_scrape_jobs, expand, join_args, lift_dir_specs, merge, merge_args, merge_globals, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
+from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, append_at_path, check_dir_isolation, check_install_dir_set, check_no_install_dir_used, collect_scrape_jobs, expand, join_args, merge_globals, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
 from salt://appsvc/lib/release.py import fetch_target, normalize_osarch, resolve_latest
-from salt://appsvc/lib/runtimes.py import runtime_paths
+from salt://appsvc/lib/runtimes.py import RUNTIME_PLACEHOLDERS, runtime_paths
 from salt://appsvc/lib/systemd.py import check_unit_names, systemd_plan
+from salt://appsvc/lib/web.py import check_web_ownership, web_plan
 
 from salt://appsvc/dispatch.sls import dispatch
 from salt://appsvc/utils.sls import get_salt_file
@@ -33,8 +29,9 @@ _preset_cache = {}
 
 
 def cfg(key, default=None):
-    """pillar("appsvc:<key>") with a default."""
-    return pillar("appsvc:" + key, default)
+    # Use the renderer's pillar mapping. Salt 3008's pillar.get masks
+    # values when called from Pyobjects.
+    return traverse_dict_and_list(__pillar__, "appsvc:" + key, default)
 
 
 def load_preset(name):
@@ -47,7 +44,7 @@ def load_preset(name):
         _content = get_salt_file("salt://appsvc/presets/{}.yaml".format(name), missing_ok=True)
         bundled = yaml.safe_load(_content or "") or {}
         override = cfg("presets:{}".format(name), {})
-        _preset_cache[name] = merge(lift_dir_specs(bundled), lift_dir_specs(override or {}))
+        _preset_cache[name] = merge_settings(bundled, override)
     return _preset_cache[name]
 
 
@@ -83,19 +80,18 @@ instances = cfg("instances", {})
 check_compat(instances, cfg("presets", {}))
 
 # Operator-defined placeholders shared by every instance, usable as {key} in
-# any settings string alongside {name}/{type}/... Literal values, no recursive
-# expansion; a key colliding with a reserved placeholder fails loud.
+# settings alongside {name} and {type}. A key that clashes with a reserved
+# placeholder is an error (lib/core.py:merge_globals raises), not an override.
 global_vars = cfg("globals", {})
 
 # Placeholder names injected into the phase-2 scope (see below). Reserved here so
 # a global can't pass the phase-1 collision check and then be silently
 # overwritten in the second expand pass.
 PHASE2_PLACEHOLDERS = ("install_dir", "exec", "args", "user_name", "user_group", "svc_target", "venv_dir", "home",
-                      "nvm_dir", "pyenv_root", "tools_dir", "env_sh",
                       # filled per systemd unit by lib/systemd.py:systemd_plan
                       "unit", "unit_name",
                       # filled per vhost / pool by lib/web.py
-                      "vhost", "vhost_name", "pool", "pool_name", "php_version")
+                      "vhost", "vhost_name", "pool", "pool_name", "php_version") + RUNTIME_PLACEHOLDERS
 
 # Optional `appsvc:filter` (operator-typed, usually on the CLI) scopes this apply
 # to a subset - e.g. pillar='{appsvc: {filter: "name: vm* *gra*; block: cron"}}'.
@@ -119,7 +115,7 @@ for instance_name, instance in instances.items():
     # install_dir / user.home may be a path or {name, group, mode}: lifted to
     # mappings so the layers merge key by key, then back to path strings
     # before expand (see lib/core.py:lift_dir_specs / split_dir_perms).
-    settings = merge(*(lift_dir_specs(layer) for layer in (DEFAULTS, preset, instance)))
+    settings = merge_settings(DEFAULTS, preset, instance)
     settings["name"] = instance_name
     # No default install_dir: the preset or the instance sets it (null = none).
     check_install_dir_set(settings, instance_name)
@@ -131,14 +127,6 @@ for instance_name, instance in instances.items():
     if no_install_dir:
         settings.pop("install_dir")
     settings.setdefault("type", preset_name or instance_name)
-
-    # Structured svc.args merge by flag name rather than replacing wholesale so
-    # an instance can override e.g. just httpListenAddr from a preset's args.
-    # Raw string args and repeated flags replace wholesale - see merge_args.
-    preset_args = (preset.get("svc") or {}).get("args")
-    instance_args = (instance.get("svc") or {}).get("args")
-    if preset_args or instance_args:
-        settings.setdefault("svc", {})["args"] = merge_args(preset_args, instance_args)
 
     svc = settings.get("svc") or {}
     # Resolve `latest` only for selected instances - it's the one network step.
@@ -185,7 +173,7 @@ for instance_name, instance in instances.items():
                        env_sh=runtime["env_sh"],
                        install_dir=settings.get("install_dir", INSTALL_DIR_PLACEHOLDER),
                        exec=svc.get("exec", ""),
-                       args=join_args(svc.get("args", []), svc.get("args_prefix", "-") or "-"),
+                       args=join_args(svc.get("args", []), svc["args_prefix"] if svc.get("args_prefix") is not None else "-"),
                        user_name=user.get("name", "root"),
                        user_group=user.get("group", user.get("name", "root")),
                        home=user_home(user),
@@ -206,18 +194,23 @@ for instance_name, instance in instances.items():
 
     if no_install_dir:
         check_no_install_dir_used(settings, instance_name,
-                                  systemd_plan(settings.get("systemd"), instance_name))
+                                  systemd_plan(settings.get("systemd"), instance_name, settings.get("user")))
         settings["install_dir"] = None
 
     expanded[instance_name] = settings
 
 # Unit names are host-global: two instances must not manage the same unit.
 # Checked across ALL instances, not just the selected ones.
-check_unit_names({instance_name: systemd_plan(settings.get("systemd"), instance_name)
-                  for instance_name, settings in expanded.items()})
+unit_plans = {instance_name: systemd_plan(settings.get("systemd"), instance_name, settings.get("user"))
+              for instance_name, settings in expanded.items()}
+check_unit_names(unit_plans)
 # A user in the group that guards another instance's 750 home/install_dir
 # (typically www-data) could read it.
 check_dir_isolation(expanded)
+web_plans = {}
+if selected and (blocks is None or blocks & {"nginx", "php_fpm", "logrotate"}):
+    web_plans = {name: web_plan(settings, name, blocks) for name, settings in expanded.items()}
+    check_web_ownership(web_plans, blocks)
 
 # Pass 2: gather cross-instance scrape jobs and dispatch the selected instances.
 for instance_name, settings in expanded.items():
@@ -228,4 +221,4 @@ for instance_name, settings in expanded.items():
         jobs = collect_scrape_jobs(expanded, instance_name)
         append_at_path(settings, settings["scrape_collect"], jobs, unique_key="job_name")
 
-    dispatch(["appsvc", instance_name], settings, blocks)
+    dispatch(["appsvc", instance_name], settings, blocks, web_plans.get(instance_name))

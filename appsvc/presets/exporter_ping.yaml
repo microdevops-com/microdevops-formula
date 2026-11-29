@@ -19,7 +19,8 @@ svc:
     args: "--no-anchored"
     unpack: ping_exporter
   exec: "{install_dir}/ping_exporter"
-  version_check: "[[ $({binary} --version 2>&1) =~ {tag_vstrip} ]]"
+  # The v1.3.2 archive reports 1.3.1 from --version. Track the installed tag.
+  version_stamp: true
   args_prefix: "--"
   args:
     - web.listen-address: ":9200"

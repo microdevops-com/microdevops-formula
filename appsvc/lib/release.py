@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import tempfile
 import time
 
@@ -37,8 +38,14 @@ def normalize_osarch(osarch):
 
 
 def archive_path(cache_dir, kind, source):
-    """Local cache path for a downloaded file, named after the URL's basename."""
-    return "{}/{}/{}".format(cache_dir.rstrip("/"), kind, source.rsplit("/", 1)[-1])
+    """Local cache path for a downloaded file: <cache_dir>/<kind>/<basename>,
+    the basename without ?query/#fragment (a signed URL's token never lands in
+    the file name). The basename is also what Salt matches in a source_hash
+    manifest. Two sources of one kind with the same basename share the file."""
+    basename = source_basename(source)
+    if basename in ("", ".", ".."):
+        raise ValueError("svc.source needs a filename")
+    return "{}/{}/{}".format(cache_dir.rstrip("/"), kind, basename)
 
 
 def tar_extract_command(archive, install_dir, args="", unpack=""):
@@ -46,7 +53,7 @@ def tar_extract_command(archive, install_dir, args="", unpack=""):
     parts = ["tar"]
     if args:
         parts.append(args)
-    parts += ["--no-same-owner", "--directory", install_dir, "--extract", "--file", archive]
+    parts += ["--no-same-owner", "--directory", shlex.quote(install_dir), "--extract", "--file", shlex.quote(archive)]
     if unpack:
         parts.append(unpack)
     return " ".join(parts)
@@ -155,76 +162,55 @@ def venv_requirement_paths(venv_conf, install_dir):
     return paths
 
 
-def venv_digest_command(paths, python, pip_args):
-    """Shell snippet printing a sha256 of the effective install input set:
-    interpreter identity, pip_args, and the content of every requirements file
-    in order. Computed on the minion at RUNTIME, not render time - a
-    requirements.txt can arrive inside a fetched archive whose contents render
-    time cannot know."""
+def venv_digest_command(paths, python, pip_args, upgrade_pip=False):
+    """Fingerprint each requirement file in order and propagate input errors."""
     return (
-        "{{ {python} -V; printf '%s\\n' '{pip_args}'; cat {paths}; }} "
-        "| sha256sum | cut -d' ' -f1"
-    ).format(python=python, pip_args=pip_args, paths=" ".join(paths))
+        "(set -o pipefail; {{ {python} -V 2>&1 && printf '%s\\n' {args} {upgrade} "
+        "&& sha256sum -- {paths}; }} | sha256sum | cut -d' ' -f1)"
+    ).format(python=shlex.quote(python), args=shlex.quote(pip_args),
+             upgrade=int(bool(upgrade_pip)), paths=" ".join(map(shlex.quote, paths)))
+
+
+def _venv_interpreter_check(venv_dir, python):
+    installed = shlex.quote(venv_dir + "/bin/python")
+    return ('[ -x {installed} ] && installed_version=$({installed} -V 2>&1) '
+            '&& configured_version=$({python} -V 2>&1) '
+            '&& [ "$installed_version" = "$configured_version" ]'
+            ).format(installed=installed, python=shlex.quote(python))
+
+
+def _venv_digest(venv_conf, paths):
+    return venv_digest_command(paths, venv_conf.get("python", "python3"),
+                               venv_conf.get("pip_args", ""), venv_conf.get("upgrade_pip", False))
 
 
 def venv_guard_command(venv_conf, paths, stamp_path):
-    """The Cmd.run `unless` guard: true (skip the build) when the venv exists,
-    was built with the currently-configured interpreter, and its stamp matches
-    the current digest. Deliberately ONE shell command chained with `&&` -
-    Salt's `unless` treats a list as all-must-pass but a string as a single
-    shell invocation, and a multi-command list here would silently change
-    semantics if a later maintainer reordered checks."""
-    venv_dir = venv_conf["dir"]
-    python = venv_conf.get("python", "python3")
-    pip_args = venv_conf.get("pip_args", "")
-    digest = venv_digest_command(paths, python, pip_args)
-    return (
-        "[ -x {venv_dir}/bin/python ] "
-        "&& [ \"$({venv_dir}/bin/python -V 2>&1)\" = \"$({python} -V 2>&1)\" ] "
-        "&& [ \"$(cat {stamp} 2>/dev/null)\" = \"$({digest})\" ]"
-    ).format(venv_dir=venv_dir, python=python, stamp=stamp_path, digest=digest)
+    """Check the interpreter and the stamp against readable, current inputs."""
+    return ('{check} && digest=$( {digest}) && stamp=$(cat -- {stamp} 2>/dev/null) '
+            '&& [ "$stamp" = "$digest" ]'
+            ).format(check=_venv_interpreter_check(venv_conf["dir"], venv_conf.get("python", "python3")),
+                     digest=_venv_digest(venv_conf, paths), stamp=shlex.quote(stamp_path))
 
 
 def venv_build_command(venv_conf, paths, stamp_path):
-    """The Cmd.run `name`: create (or recreate) the venv, install the declared
-    requirements, and stamp the digest LAST so a failed pip install leaves no
-    stamp and the next run retries.
-
-    recreate_on_change true (default) always rebuilds with `--clear` when the
-    guard fails for any reason (missing venv, wrong interpreter, or a
-    requirement-set change) - stale packages from a removed requirement can't
-    linger. recreate_on_change false only forces a fresh venv on the same
-    "missing or wrong interpreter version" test the guard itself uses, and
-    otherwise reuses the existing venv, letting pip install update packages
-    in place for a plain requirement-set change.
-    """
+    """Invalidate the previous stamp before changing the venv."""
     venv_dir = venv_conf["dir"]
     python = venv_conf.get("python", "python3")
     pip_args = venv_conf.get("pip_args", "")
+    stamp = shlex.quote(stamp_path)
+    pip = shlex.quote(venv_dir + "/bin/pip")
+    create = "{} -m venv --clear {}".format(shlex.quote(python), shlex.quote(venv_dir))
+    if not venv_conf.get("recreate_on_change", True):
+        create = "{} || {}".format(_venv_interpreter_check(venv_dir, python), create)
 
-    if venv_conf.get("recreate_on_change", True):
-        create = "{python} -m venv --clear {venv_dir}".format(python=python, venv_dir=venv_dir)
-    else:
-        create = (
-            "[ -x {venv_dir}/bin/python ] "
-            "&& [ \"$({venv_dir}/bin/python -V 2>&1)\" = \"$({python} -V 2>&1)\" ] "
-            "|| {python} -m venv {venv_dir}"
-        ).format(venv_dir=venv_dir, python=python)
-
-    lines = ["set -eu", create]
+    lines = ["set -eu", 'digest=$( {})'.format(_venv_digest(venv_conf, paths)),
+             "rm -f -- " + stamp, create]
     if venv_conf.get("upgrade_pip", False):
-        lines.append("{venv_dir}/bin/pip install --require-virtualenv -U pip".format(venv_dir=venv_dir))
-
-    requirement_flags = " ".join("-r {}".format(path) for path in paths)
-    lines.append("{venv_dir}/bin/pip install --require-virtualenv{pip_args} {reqs}".format(
-        venv_dir=venv_dir,
-        pip_args=" " + pip_args if pip_args else "",
-        reqs=requirement_flags,
-    ))
-
-    digest = venv_digest_command(paths, python, pip_args)
-    lines.append("{} > {}".format(digest, stamp_path))
-
+        lines.append(pip + " install --require-virtualenv -U pip")
+    requirement_flags = " ".join("-r {}".format(shlex.quote(path)) for path in paths)
+    lines.append("{} install --require-virtualenv{} {}".format(
+        pip, " " + pip_args if pip_args else "", requirement_flags))
+    lines.append("printf '%s\\n' \"$digest\" > " + stamp)
     return "\n".join(lines)
 
 

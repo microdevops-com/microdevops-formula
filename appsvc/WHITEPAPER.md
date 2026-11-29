@@ -11,35 +11,20 @@ Read this before touching `init.sls`, `lib/`, or the building-block contract.
 
 ## 1. Origin
 
-appsvc supersedes three overlapping, partial answers to "run a downloaded
-binary under systemd, maybe several per host" — all left in production
-untouched (appsvc is a parallel new state, not a refactor-in-place):
-
-- **`exporter/`** (jinja) — type-registry + per-instance loop; good reusable
-  primitives, but logic and directive emission are interleaved in dict-mutating
-  jinja macros — untestable off-minion.
-- **`victoriametrics/`** — same idea hardcoded to one binary family; origin of
-  the nginx-vhost block and the `__VM_NAME__` string-substitution hack.
-- **`application/`** (pyobjects, stalled) — the right *shape* (named
-  building-block stages + a dispatch loop) but its fetcher was a one-off.
-
-appsvc = `exporter`'s reusable-primitives idea + `application`'s dispatch shape,
-with the logic/directives tangle solved by physically separating the two (§3)
-and multi-instance support as a first-class requirement. It's also a trial run
-for a future `application/` rewrite (§10).
+appsvc began as `binsvc`, a formula for deploying multiple release binaries
+under systemd. It now manages application deployments through independent
+blocks. The existing `exporter/`, `victoriametrics/`, and `app/` formulas
+remain available.
 
 ## 2. What it does, in one paragraph
 
 appsvc reads a dict of **instances** from pillar (`appsvc:instances`). Each
 instance names an optional **preset** (a bundled type config — "this is a
 vlserver") plus per-instance overrides. For each instance, appsvc
-deep-merges `defaults.yaml` → preset → instance into one **settings** dict,
-expands every `{placeholder}` string against the instance's resolved identity
-(name, type, version, install dir, arch, …), then runs whichever **building
-blocks** apply — fetch the binary, manage a user/SSH identity, render
-config files, install & wire up a systemd unit (restarting it exactly when the
-binary/config changed), optionally front it with an nginx vhost. Re-runs
-are idempotent.
+merges formula defaults, preset, and instance settings. It expands placeholders
+against the instance's identity and paths, then emits states for the applicable
+blocks. The [operator reference](readme.md#building-blocks-blockssls) lists the
+blocks, their inputs, and their change triggers.
 
 ## 3. Core decision: split logic from directives
 
@@ -58,18 +43,12 @@ import time*. A file of pure `def`s with zero references to
 just a Python module, importable and pytest-able normally. So appsvc draws a
 hard line:
 
-- **`lib/*.py`** — plain Python modules, one per area (`core`, `release`, `app`,
-  `runtimes`, `web`, `systemd`; see readme.md). Pure functions over plain
-  dicts/strings: placeholder expansion, deep-merge, release resolution,
-  archive/tar/unit construction, arg joining/merging. Zero Salt directives.
-  Every module depends only on `core.py`. Fully covered by
-  `tests/test_<module>.py` (plain pytest, no minion; `tests/conftest.py` maps
-  the `salt://` imports between modules onto the `appsvc_lib` package).
-- **`blocks/*.sls`** — `#!pyobjects` fragments of `def`s that emit directives
-  when called; imported into `init.sls` via `from salt://appsvc/blocks/x.sls
-  import y`.
-- **`init.sls`** — orchestrator. Owns all I/O (`pillar`, `grains`,
-  `get_salt_file`), imports the blocks, drives the per-instance loop.
+- **`lib/*.py`** contains settings and plan logic. `release.py` also handles
+  resolver HTTP and caching. The modules emit no Salt directives.
+- **`blocks/*.sls`** defines the functions that emit Salt directives.
+- **`dispatch.sls`** calls the selected blocks and passes requisites between them.
+- **`init.sls`** loads pillar, grains, defaults and presets, then resolves,
+  expands, and validates instances before dispatch.
 
 ### How lib helpers reach blocks (no sys.path, no hardcoded paths)
 
@@ -118,9 +97,10 @@ gather is cross-instance, so it gets its own.
 1. **Load preset** (`load_preset`) — parse `presets/<name>.yaml` once per run
    (`_preset_cache`), deep-merged with any `appsvc:presets:<name>` pillar
    override.
-2. **Merge** — `settings = merge(defaults, preset, instance)`. Dicts merge
+2. **Merge** — `settings = merge_settings(defaults, preset, instance)`. Dicts merge
    recursively; everything else (incl. **lists**) is replaced wholesale by the
-   more-specific layer. (`svc.args` is the one exception — §10.)
+   more-specific layer. Directory shorthands merge as mappings and structured
+   `svc.args` merge by flag name (§10).
 3. **Resolve version/source** (`resolve_latest_version` → `lib/release.py`'s
    `resolve_latest`, which does the HTTP via `requests.get`, cached on the render
    host — §10) — through the named `svc.version_resolver` (`github` by default).
@@ -129,14 +109,16 @@ gather is cross-instance, so it gets its own.
    template. Grafana resolves both `latest` and concrete versions through its
    packages API, filling `svc.source` and `svc.source_hash` because the tarball
    URL contains a build ID that is not derivable from the version alone (§10).
-   **This is the one network step, and the only one `appsvc:filter` gates** — it
-   runs only for `selected` instances; unselected ones still format (so they can
+   The render-time network step runs for selected instances; unselected ones still format (so they can
    be gathered) but keep their unresolved `version`/`tag`.
 4. **Expand placeholders, two passes** (`expand`, §5). Uniform: scrape stanzas
    are expanded by this same pass, in the producer's own scope — there is no
    separate scrape-formatting step.
 
-**Pass 2 — for every `selected` instance:**
+Between passes, appsvc checks systemd names, directory isolation, and ownership
+of resources managed by the selected web blocks across the host.
+
+**Pass 2 — for every selected instance:**
 
 5. **Inject gathered scrape jobs** when `scrape_collect` is set. `vmagent` uses
    this to append jobs from matching producers' (now-expanded) `scrape` stanzas
@@ -145,36 +127,24 @@ gather is cross-instance, so it gets its own.
 6. **Dispatch** building blocks in fixed order, threading "what changed" into
    systemd's restart trigger (§6).
 
-## 5. Placeholder expansion: two phases, no third
+## 5. Placeholder expansion
 
-`lib/core.py` provides `deep_format(value, scope)` (recursively `format_map`s every
-string in a nested structure; missing keys left as literal `{key}` so partial
-scopes don't blow up) and `expand(mapping, scope, rounds=3)` (folds the
-mapping's own progressively-expanded values into scope each round, so keys can
-reference each other regardless of order). This one tested function replaces
-`application/`'s `format_dict_*` and `victoriametrics/`'s `__VM_NAME__` hack.
+`lib/core.py` provides `deep_format(value, scope)`, which replaces simple
+`{key}` placeholders in nested values and preserves unknown placeholders,
+shell variables, and literal braces. `expand(mapping, scope, rounds=3)`
+adds the mapping's progressively expanded values to the scope on each round.
 
-Some values aren't knowable from the merged settings at all — `install_dir` is a
-template (`/opt/services/{type}/{name}`) only concrete *after* expansion, yet
-`svc.exec`/`ExecStart`/nginx paths want the *resolved* value. Rather than
-nested-placeholder syntax (`{svc[exec]}`), `init.sls` runs `expand` **twice**:
+- **Phase 1** supplies grain identity (`osarch`, `kernel_lower`, `cpuarch`,
+  `grain_id`), instance identity (`name`, `type`, `version`, `tag`, `tag_vstrip`),
+  and `appsvc:globals`. This resolves paths and release URLs templated from
+  that identity.
+- **Phase 2** adds `install_dir`, `exec`, `args`, `user_name`, `user_group`,
+  `home`, `svc_target`, `venv_dir`, `nvm_dir`, `pyenv_root`, `tools_dir`,
+  and `env_sh`. For example, a unit can set `ExecStart: "{exec} {args}"`.
 
-- **Phase 1** scope: grain identity (`osarch` via `normalize_osarch`,
-  `kernel_lower`, `cpuarch`, `grain_id` = `grains:id`) + static keys (`name`,
-  `type`, `version`, `tag`, `tag_vstrip`) + operator-defined `appsvc:globals`
-  (overlaid via `merge_globals`, which raises if a global shadows a reserved
-  key — see §10). Resolves `install_dir`, `svc.source`, `svc.exec`, …
-- **Phase 2** scope: phase 1 **plus** `install_dir`, `exec`, `args`
-  (raw string args, or structured `svc.args` joined through `join_args` using
-  `svc.args_prefix`, default `-`), `user_name`, `user_group`. So
-  `ExecStart: "{exec} {args}"` just works.
-
-A **third**, narrower expansion lives *inside* `fetch.sls`:
-`tar`/`move` may reference `{file}` (the archive's local cache path, computed in
-the block by `archive_path`) — genuinely unknowable earlier. **If tempted to add
-a phase 4 or a new cross-referencing placeholder: first ask whether the value
-can be computed inside the block that needs it (like `{file}`).** Narrow late
-expansions compose better than ever-earlier global phases.
+Block-local expansion fills in values only known while planning or rendering
+that block. Examples include `{file}` and `{binary}` for archive fetching,
+`{confname}` for config files, and the unit, vhost, and pool placeholders.
 
 ## 6. Dispatch & the `changed`/`watch` contract
 
@@ -195,17 +165,17 @@ entry with `makedirs: True` would otherwise create the install dir root-owned
 before the service user's ownership is applied; `venv` runs after `fetch_source`
 because `venv.requirements_files` can point at a `requirements.txt` that arrives
 inside the fetched archive, whose contents render time cannot know; `systemd_unit`
-must know everything that triggers a restart before wiring `onchanges`;
-`commands(pre)` runs after binary/config/venv are in place and before service
-start; `commands(post)` runs after the service is known running when systemd is
-managed. `install_dir` is **not** gated on `svc` — a venv-only instance with no
+requires successful deployment and pre commands before enabling or starting a
+unit. Post commands depend on all managed units reaching their running state. `install_dir` is **not** gated on `svc` — a venv-only instance with no
 `svc` block at all still needs its install dir owned.
 
-**The contract**: `sources` (as a `{key: ref}` dict, values folded in), `config_files`, `fetch_source`, and `venv` (`blocks/venv.sls`)
-each return a *list of pyobjects requisite references* (`[File(id)]`,
+**The contract.** Source, config, fetch, runtime and venv state references
+feed `changed`. The source block returns a keyed map whose values join the
+list. These are Pyobjects requisite references (`[File(id)]`,
 `[Cmd(id)]`, ...) meaning "if these change, the service should restart".
 `dispatch` concatenates them and passes them as `systemd_unit`'s `watch=`, folded
-into its `onchanges` alongside the unit file. **No block hardcodes another
+into the restart marker's `onchanges` alongside the unit file. If activation
+fails after the marker is written, the next apply retries the restart. **No block hardcodes another
 block's state IDs** — adding a config mechanism never requires touching
 `systemd_unit`; it only honors the contract (return the list, or
 `None`/`[]` if nothing changed).
@@ -222,45 +192,29 @@ appsvc is no longer archive-only: `fetch_source` (`fetch.sls`) picks between two
 fetch **kinds** via `lib/release.py`'s `fetch_kind` — `archive` (the original download
 → cache → optional `tar`-extract shape) and `file` (a bare script or binary
 fetched and compared in place by `File.managed`, no cache hop, no extract).
-Package-manager fetch support was deliberately removed when no planned users
-remained and is a separate, still-open question; if it returns, it should come
-back as a real fetch registry entry with the same `changed` contract rather than
-by reusing `version_resolver` for fetch semantics.
+Package-manager fetching remains open in TODO.md. A future package fetch
+block would use the same `changed` contract.
 
 appsvc also runs Python daemons via `venv` (`blocks/venv.sls`), driven by a
 top-level `venv:` key (not `svc.venv` — a PyPI-distributed daemon with no
 `svc` block at all is a valid instance). `{venv_dir}` is a phase-2 placeholder
 (never `{venv}`, which would render the config dict's repr) resolving
-`venv.dir` (default `{install_dir}/venv`). The one `Cmd.run` `unless` guard is
-deliberately a single shell command chained with `&&`, not a list — Salt's
-`unless` treats a list as all-must-pass, and this sidesteps having to reason
-about that semantics. It compares a sha256 digest of the interpreter version +
-`pip_args` + every requirements file's content, computed **on the minion at
-runtime** because a `requirements.txt` can arrive inside a fetched archive
-whose contents render time cannot know. The stamp lives *inside* `venv.dir`
-(so a `--clear` recreate invalidates it automatically) and is written *last*,
-only after a successful `pip install`, so a failed install retries on the next
-run; the *inline* requirements file (from `venv.requirements`) lives in
-`install_dir`, *outside* the venv, so a `--clear` recreate can't eat it
-mid-run. This diverges from `exporter/macro.jinja`'s venv macro in three ways:
-the digest catches version-constraint drift that `exporter`'s
-`pip freeze -r … =~ WARNING` guard (missing-package-only) does not; an
-interpreter-version comparison catches a distro `python3` upgrade silently
-breaking every venv on the host; and `venv.python` is always used explicitly
-(stock Debian has no bare `python`). The venv is root-owned, like fetched
-program files — the same "a compromised service can't rewrite its own binary"
-rule (§10); writable state still goes through `svc.data_dirs`.
+`venv.dir` (default `{install_dir}/venv`). The venv guard compares the installed interpreter version and the stamp
+against the current digest, computed on the minion from the configured
+interpreter version, pip options, and each requirements file. An unreadable
+input fails the build. The builder invalidates the previous stamp before
+changing the venv and writes a new one after pip succeeds. The inline
+requirements file lives in `install_dir` so it survives a `--clear` rebuild.
+
 
 ## 7. Multi-instance
 
 A first-class requirement (the ecosystem usually assumes one instance per host).
-Every block receives a `prefix` (e.g. `["appsvc", "vl_main"]`) and derives
-**all** state IDs, paths, and unit names from it (`sid = "_".join(prefix)`, …).
-`settings["name"]` is always the **instance key**, so `{name}` placeholders
-disambiguate even when `{type}` is shared. Two instances of one preset never
-collide — as long as `{name}` appears in the relevant template (every bundled
-default/preset ensures it). `pillar.example`'s `vl_main`/`vl_secondary` proves
-it: two independent vlserver instances side by side, distinct ports/users/units.
+Blocks use the instance key in their state IDs and default names. Unit
+names and managed web resources are checked across instances. Presets can
+still share accounts or use conflicting ports if configured that way.
+`pillar.example` shows how to set distinct users, ports, and paths for two
+instances of the vlserver preset.
 
 ## 8. Presets
 
@@ -271,8 +225,8 @@ meant to be copied into pillar — `appsvc:presets:<name>` exists only for
 file. An instance needing something a preset lacks just sets the key directly
 (see `custom_exporter` in `pillar.example` — no preset at all).
 
-The shipped presets are **design drivers** for archive-only service management
-with more than one version/source resolver: VictoriaMetrics-family presets use
+Archive presets exercise more than one version and source resolver.
+VictoriaMetrics-family presets use
 GitHub release tags and source templates; `grafana` uses Grafana's version and
 packages APIs because the tarball URL is API data, not a stable format string.
 Standalone `victoriametrics/`/`grafana/` formulas already exist and remain the
@@ -280,14 +234,14 @@ production path — these presets are not replacements or a migration invitation
 
 ## 9. Testing
 
-- **`lib/`**: `~/venv/bin/python -m pytest tests/ -v` — dict/string fixtures,
-  no minion, no mocked Salt internals (lib never touches them). This is the
-  payoff of the split: the fiddliest logic is the easiest to test.
-- **Render path** (the pyobjects wiring) is **not** covered by the unit tests —
-  they import `lib/` through `tests/conftest.py`, bypassing pyobjects entirely. It must be checked
-  with a real render (`salt-call --local state.show_sls appsvc`, and a salt-ssh
-  render — the two use different fileclient plumbing; this area has bitten
-  salt-ssh before). The TODO item 1 change was validated this way.
+Run `python -m pytest tests/` with PyYAML and requests. The suite covers
+pure planning, shell guards, and state emission with fake Pyobjects factories.
+The Redis checker tests also require redis-py.
+
+For loader and requisite behavior, render with
+`salt-call --local state.show_low_sls appsvc` and apply representative fixtures
+on a disposable minion. Test salt-ssh rendering separately when changing
+fileserver access, since it uses a different file client.
 
 ## 10. Settled decisions — do not relitigate
 
@@ -306,8 +260,9 @@ production path — these presets are not replacements or a migration invitation
   (append/index/key-merge strategies are ambiguous and formula-specific;
   "more-specific layer wins" is predictable). The exception is **`svc.args`**:
   `merge_args` (tested) merges by flag name so an instance can override just
-  `httpListenAddr` without restating the preset's other flags; `init.sls`
-  re-merges `svc.args` right after the generic merge. Mapping entries render as
+  `httpListenAddr` without restating the preset's other flags.
+  `merge_settings` applies the same rule to bundled presets, preset overrides,
+  and instance overrides. An explicitly empty value clears inherited args. Mapping entries render as
   `{args_prefix}key=value`, with `args_prefix` defaulting to `-`; string entries
   inside an args list are passed through as literal tokens for value-less flags.
   A top-level raw string `svc.args` is also passed through unchanged, but
@@ -343,8 +298,7 @@ production path — these presets are not replacements or a migration invitation
 - **`block:` filters blocks, with requisites cut at the boundary.** The
   `block:` clause (exact names, not globs) narrows `dispatch` to some blocks.
   A skipped block contributes no refs, never placeholder refs: `changed` only
-  carries what this run applies, the php-fpm socket map comes from pillar
-  (`php_fpm_sockets`), a config entry inside a skipped source drops its
+  carries what this run applies, the php-fpm socket map comes from the pool plan, a config entry inside a skipped source drops its
   `require`, and a command whose `onchanges` only watches skipped blocks is not
   emitted (it could not fire - dropping `onchanges` instead would run it
   unconditionally). `dispatch` lives in `dispatch.sls` so
@@ -353,7 +307,7 @@ production path — these presets are not replacements or a migration invitation
 - **`appsvc:globals` are scope, not settings.** Operator-defined placeholders
   (`{foo}`) shared by every instance live in the **expand scope**, never in the
   `defaults→preset→instance` merge — they are template variables, not per-instance
-  config. Values are **literal** (inserted verbatim, no recursive expansion).
+  config. Inserted values can contain placeholders resolved by later rounds.
   A global that collides with a reserved/derived placeholder (`name`, `type`,
   `grain_id`, …) **fails the render** via `merge_globals` rather than silently
   shadowing it (a collision is almost always a typo). Reserved names always win
@@ -365,7 +319,7 @@ production path — these presets are not replacements or a migration invitation
   Widened because real apps are multi-runtime (php-fpm + node, python + node,
   + docker, + a daemon) and `app/`'s one-type-per-app shape can't describe them
   as one unit. The original warning still governs the *how*: app features are
-  sibling blocks (pools, sources, runtimes, docker), never forced through the
+  sibling blocks (pools, sources, runtimes, and planned Docker support), never forced through the
   binary-service `svc`/`systemd_unit` path. Agreed shape: TODO.md "decisions on
   record" and item 18.
 - **`config_file` is intentionally narrow** — one or two managed files per
@@ -377,14 +331,9 @@ production path — these presets are not replacements or a migration invitation
   declaration order and default to `phase: post` (after service start), because
   API calls and CLIs often need a live service. Use `phase: pre` only for setup
   that must happen before first start and does not need the service's migrated
-  runtime state. `when_set` gates optional semantic inputs before placeholder
-  expansion can leave a literal like `{admin_password}`; `stdin` is preferred
-  for secrets. Commands do not trigger systemd restarts through the
+  runtime state. `when_set` checks whether the named top-level setting is
+  truthy in resolved settings. Use `stdin` for secrets. Commands do not trigger systemd restarts through the
   `changed`/`watch` contract; use explicit `unless`/`onlyif` for idempotency.
-- **Future `application/` rewrite.** The reusable nucleus is `expand`/`merge` +
-  the `dispatch`/`changed` contract + the merge pipeline — *not* the
-  fetch/release/systemd helpers, which are binary-service-specific and would need
-  siblings for PHP-FPM/Docker/static-site types.
 - **`store` removed; `version_resolver` added.** `store` conflated fetch
   strategy with "how does latest resolve?" Once apt/package support was dropped,
   fetch became archive-only and the only real variation left was resolver logic.
@@ -418,40 +367,22 @@ production path — these presets are not replacements or a migration invitation
   self-healing caveat; everything else (`name`/`grain_id`/`install_dir`/…)
   resolves regardless. For values outside the placeholder set, use Salt jinja in
   pillar.
-- **Program files root-owned; writable state via `svc.data_dirs`.** `fetch_source`'s
-  archive path extracts as root (`--no-same-owner`), so program files are root-owned — a
-  compromised service can't rewrite its own binary. Dirs the service must write
-  into are declared in `svc.data_dirs` and made service-user-owned (recursively,
-  to fix ownership of contents the archive shipped) after extraction. Don't
-  "simplify" by extracting as the service user or `chown -R`-ing the whole tree —
-  that collapses the split. VL/VM need no `data_dirs` (their writable
-  `storageDataPath` doesn't exist post-extract, so the service creates it under
-  the user-owned install_dir); Grafana does, because its tarball ships the data
-  dir root-owned.
-- **Re-extract idempotency (`svc.version_check`) is opt-in, no default.** The
-  extract `Cmd`'s `unless` guard comes from an explicit `svc.version_check` raw
-  command (templated; `{binary}` = exec's first token and `{file}` filled in the
-  block, the rest by `expand`). There is deliberately **no built-in default**:
-  the old hardcoded `[[ $(<binary> -version 2>&1) =~ <ver> ]]` silently assumed a
-  `-version` flag, which won't hold for every future service. The cost of no
-  default is real and intended — a preset/instance with **no** `version_check`
-  re-extracts every run, so the extract reports "changed" and the service
-  restarts every apply. Every bundled preset declares one explicitly; binaries
-  with no version flag can point it at a stamp file or any command (exit 0 = up
-  to date), or omit it to accept restart-on-every-apply. `svc.version_stamp:
-  true` gets a stamp file for free instead of hand-rolling one: `fetch_source`
-  writes `{install_dir}/.appsvc_version` after a successful extract
-  (`onchanges`-gated, so a failed extract never marks a version as installed)
-  and, absent an explicit `version_check`, compares against it. Generic
-  replacement for `exporter`'s `.salt_version_info` — makes a source tarball
-  with no `binary --version` to interrogate idempotent too.
+- **Ownership of fetched files.** The fetch block extracts archives as root,
+  manages downloaded files as root, and assigns writable `svc.data_dirs` to
+  the configured user and group. Directory ownership and mode also matter
+  because they control who can replace entries within a directory.
+- **Archive extraction guards are optional.** Set `svc.version_check` to a
+  command returning zero when the install is current. Alternatively, use
+  `svc.version_stamp: true` to check `{install_dir}/.appsvc_version`. The fetch
+  block writes the stamp after a successful extraction, move, and executable
+  setup. With neither guard, the extract runs on every apply.
 - **Version resolution is cached on disk at render time, with a NAT caveat.**
   Resolution runs during rendering, so a many-minion highstate (or repeated
   salt-ssh runs) would otherwise hit a fresh API request each time and blow the
   unauthenticated GitHub limit (60 req/hr/IP). `cached_get_json` (`lib/release.py`) keeps
-  a TTL'd file cache under `{cache_dir}/resolve/` (`resolve_cache_ttl`, default
-  1h, `0` disables), shared across render *processes* on the host: a lock-free
-  read on a fresh entry; an `flock`-guarded, double-checked single refresh on a
+  a TTL cache under `{cache_dir}/resolve/` (`resolve_cache_ttl`, default
+  1h, `0` disables). Both settings come from `defaults.yaml`. Render processes
+  on the same host share the cache. Fresh entries use lock-free reads; an `flock`-guarded, double-checked single refresh on a
   cold/expired one; atomic temp+rename writes; and **serve-stale-on-error** so a
   GitHub blip or rate-limit serves the last-known value instead of failing the
   render. It also makes a whole highstate resolve `latest` to one consistent

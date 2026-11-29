@@ -31,7 +31,6 @@ venv:
 user:
   manage: false
   name: root
-  group: root
 
 nginx:
   manage: false
@@ -97,7 +96,7 @@ systemd:
 # nvm / pyenv: defaults only supply rev/repo/build_pkgs (`build_pkgs: []` skips
 # the package state). The blocks do nothing until an instance sets `versions` (a
 # list of QUOTED strings, first = default), so these stay inert. See
-# blocks/nvm.sls, blocks/pyenv.sls.
+# blocks/runtime.sls.
 nvm:
   rev: v0.40.1
   repo: https://github.com/nvm-sh/nvm.git

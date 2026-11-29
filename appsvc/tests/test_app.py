@@ -5,6 +5,7 @@ import pytest
 import yaml
 
 from appsvc_lib.app import (
+    CRON_SPECIALS,
     check_dirs_outside_sources,
     cron_identifier,
     cron_schedule_kwargs,
@@ -126,6 +127,25 @@ def test_sources_containing_trailing_slash_sorted_and_empty():
     nested = {"z": {"target": "/a"}, "b": {"target": "/a/b"}}
     assert sources_containing("/a/b/c", nested) == ["b", "z"]
     assert sources_containing("/a/b", None) == [] and sources_containing("/a/b", {}) == []
+
+
+def test_sources_containing_normalizes_dot_segments_and_slashes():
+    assert sources_containing("/var/www/app/front/../back/.env", SRC) == ["back"]
+    assert sources_containing("//var/www//app/./back/x", SRC) == ["back"]
+    assert sources_containing("/var/www/app/back/../log", SRC) == []
+    dotted = {"back": {"git": "g", "target": "/var/www/app/x/../back/"}}
+    assert sources_containing("/var/www/app/back/.env", dotted) == ["back"]
+
+
+@pytest.mark.parametrize("path, sources, where", [
+    ("var/www/app/back/.env", SRC, "path"),
+    ("~/app/.env", SRC, "path"),
+    ("/var/www/app/back/.env", {"back": {"git": "g", "target": "app/back"}}, r"sources:back: `target`"),
+    ("/var/www/app/back/.env", {"back": {"git": "g"}}, r"sources:back: `target`"),
+])
+def test_sources_containing_rejects_relative_paths(path, sources, where):
+    with pytest.raises(ValueError, match=where + ".*absolute path after expansion"):
+        sources_containing(path, sources)
 
 
 def test_check_dirs_outside_sources_raises_naming_both_keys():
@@ -319,9 +339,22 @@ def test_normalize_cron_present_defaults_and_options():
 
 def test_normalize_cron_absent_needs_no_cmd_or_schedule():
     result = normalize_cron({"old": {"absent": True}, "old2": {"absent": True, "cmd": "x"}}, "crm", "u")
-    assert result == [
-        ("old", "absent", {"user": "u", "identifier": "appsvc_crm_old"}),
-        ("old2", "absent", {"user": "u", "identifier": "appsvc_crm_old2", "name": "x"})]
+    for key, cmd in (("old", None), ("old2", "x")):
+        variants = [kwargs for state_key, fn, kwargs in result if fn == "absent"
+                    and kwargs["identifier"] == "appsvc_crm_" + key]
+        assert {variant.get("special") for variant in variants} == {None, *CRON_SPECIALS}
+        assert all(variant.get("name") == cmd and variant["user"] == "u" for variant in variants)
+
+
+def test_normalize_cron_absent_uses_explicit_schedule():
+    result = normalize_cron({"old": {"absent": True, "schedule": "@daily"}}, "crm", "u")
+    assert result == [("old", "absent", {"user": "u", "identifier": "appsvc_crm_old", "special": "@daily"})]
+
+
+def test_source_containment_normalizes_dot_segments():
+    sources = {"app": {"target": "/srv/app"}}
+    assert sources_containing("//srv/./app/config/../settings", sources) == ["app"]
+    assert sources_containing("/srv/app/../other", sources) == []
 
 
 @pytest.mark.parametrize("cron,match", [

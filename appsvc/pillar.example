@@ -293,6 +293,12 @@ appsvc:
               ExecStart: "{exec} {args}"
               User: "{user_name}"
               Group: "{user_group}"
+            # scope: system (default) | user. A user unit lives in
+            # ~/.config/systemd/user of user.name and is driven with
+            # `systemctl --user --machine=<user>@` (systemd >= 248, non-root user,
+            # no Service.User/Group, linger enabled automatically):
+            #   scope: user
+            #   Install: {WantedBy: default.target}   # multi-user.target is rejected
 
     # --- a bare Python script, fetched as a plain file (kind: file) ---
     # No tarball, no tar-extract: svc.source's basename (.py) isn't a

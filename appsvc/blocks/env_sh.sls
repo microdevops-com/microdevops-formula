@@ -1,14 +1,10 @@
 #!pyobjects
 # vim: set ft=python:
 
-from salt://appsvc/lib/runtimes.py import runtime_plans
-
-
-def env_sh(prefix, settings):
+def env_sh(prefix, settings, plan):
     """Write the generated env file that puts nvm / pyenv / tools on PATH, and
     (when a profile is configured) source it from that rc file. No-op when none
-    of nvm / pyenv / tools is active. Emits states only - not part of `changed`."""
-    plan = runtime_plans(settings)["env_sh"]
+    of nvm / pyenv / tools is active. Returns preparation requisites."""
     if not plan:
         return
     sid = "_".join(prefix + ["env_sh"])
@@ -16,6 +12,7 @@ def env_sh(prefix, settings):
     File.managed(sid, name=plan["path"], contents=plan["body"], mode="644",
                  user=plan["owner"], group=plan["group"], makedirs=True)
 
+    refs = [File(sid)]
     if plan["profile"]:
         user = settings.get("user") or {}
         user_name = user.get("name", "root")
@@ -29,3 +26,5 @@ def env_sh(prefix, settings):
         # node/composer would be missing from PATH exactly where deploys need them.
         File.prepend(sid + "_profile_line", name=plan["profile"], text=plan["profile_line"],
                      require=[File(sid + "_profile"), File(sid)])
+        refs.append(File(sid + "_profile_line"))
+    return refs

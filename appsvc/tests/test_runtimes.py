@@ -185,3 +185,15 @@ def test_runtime_plans_env_sh_non_root_and_root():
 def test_runtime_plans_errors_name_instance():
     with pytest.raises(ValueError, match="instance crm: nvm"):
         runtime_plans(_settings(nvm=dict(NVM_BASE, versions=[20])))
+
+
+def test_runtime_state_id_collisions_are_rejected():
+    with pytest.raises(ValueError, match="same state ID"):
+        runtime_plans(_settings(nvm=dict(NVM_BASE, versions=["lts/iron", "lts_iron"])))
+
+
+def test_runtime_plan_only_validates_selected_installs():
+    settings = _settings(nvm=dict(NVM_BASE, versions=[22]))
+    assert runtime_plans(settings, {"tools"})["nvm"] is None
+    with pytest.raises(ValueError, match="quote"):
+        runtime_plans(settings, {"shell_env"})

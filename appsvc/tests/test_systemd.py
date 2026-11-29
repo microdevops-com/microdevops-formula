@@ -107,3 +107,63 @@ def test_check_unit_names_across_instances():
     check_unit_names({"a": [unit("main", "appsvc_a")], "b": [unit("main", "appsvc_b")], "c": []})
     with pytest.raises(ValueError, match=r"consumer.service <- a:consumer, b:worker"):
         check_unit_names({"a": [unit("consumer", "consumer")], "b": [unit("worker", "consumer")]})
+
+
+# ── scope: user ───────────────────────────────────────────────────────────────
+
+ALICE = {"name": "alice", "group": "alice"}
+USER_UNIT = {"scope": "user", "Service": {"ExecStart": "/bin/x"}, "Install": {"WantedBy": "default.target"}}
+
+
+def test_user_scope_plan_and_path():
+    [unit] = systemd_plan(_sd({"main": USER_UNIT}), "crm", ALICE)
+    assert (unit["scope"], unit["user"]) == ("user", "alice")
+    assert unit["path"] == "/home/alice/.config/systemd/user/appsvc_crm_main.service"
+    [unit] = systemd_plan(_sd({"main": USER_UNIT}), "crm", {"name": "alice", "home": "/srv/a"})
+    assert unit["path"] == "/srv/a/.config/systemd/user/appsvc_crm_main.service"
+
+
+def test_system_scope_is_default():
+    [unit] = systemd_plan(_sd({"main": {"Service": {"ExecStart": "/bin/x"}}}), "crm", ALICE)
+    assert (unit["scope"], unit["user"], unit["path"]) == (
+        "system", None, "/etc/systemd/system/appsvc_crm_main.service")
+
+
+def test_scope_from_defaults():
+    plan = systemd_plan({"defaults": dict(SD_DEFAULTS, scope="user", Install={"WantedBy": "default.target"}),
+                         "units": {"main": {"Service": {"ExecStart": "/bin/x"}}}}, "crm", ALICE)
+    assert plan[0]["scope"] == "user"
+
+
+def _user(**over):
+    return dict(USER_UNIT, **over)
+
+
+@pytest.mark.parametrize("unit,user,match", [
+    (_user(scope="systemwide"), ALICE, "`scope` must be"),
+    (_user(), {"name": "root"}, "non-root instance user"),
+    (_user(), None, "non-root instance user"),
+    (_user(Service={"ExecStart": "x", "User": "alice"}), ALICE, "Service.User is meaningless"),
+    (_user(Service={"ExecStart": "x", "Group": "alice"}), ALICE, "Service.Group is meaningless"),
+    (_user(Install={"WantedBy": "multi-user.target"}), ALICE, "default.target"),
+    (_user(Install={"WantedBy": ["default.target", "multi-user.target"]}), ALICE, "default.target"),
+])
+def test_user_scope_rejections(unit, user, match):
+    with pytest.raises(ValueError, match=match) as err:
+        systemd_plan(_sd({"main": unit}), "crm", user)
+    assert "systemd.units.main" in str(err.value)
+
+
+def test_user_scope_skips_reserved_names():
+    [unit] = systemd_plan(_sd({"main": _user(name="nginx")}), "crm", ALICE)
+    assert unit["name"] == "nginx"
+
+
+def test_check_unit_names_scopes_and_users():
+    unit = lambda key, name, scope="system", user=None: {"key": key, "name": name, "scope": scope, "user": user}
+    check_unit_names({"a": [unit("main", "appsvc_x")],
+                      "b": [unit("main", "appsvc_x", "user", "alice")],
+                      "c": [unit("main", "appsvc_x", "user", "bob")]})
+    with pytest.raises(ValueError, match=r"user alice: appsvc_x.service <- b:main, c:main"):
+        check_unit_names({"b": [unit("main", "appsvc_x", "user", "alice")],
+                          "c": [unit("main", "appsvc_x", "user", "alice")]})

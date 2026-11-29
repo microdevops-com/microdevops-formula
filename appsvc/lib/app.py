@@ -11,6 +11,7 @@ the pyobjects renderer parses), and tests load it through tests/conftest.py.
 import configparser
 import io
 import json
+import posixpath
 
 import yaml
 
@@ -87,26 +88,32 @@ def git_source_state(key, source, user_name):
     return ("cloned" if once else "latest"), kwargs
 
 
-def _norm_path(path):
-    """Strip trailing slashes (keeps a bare "/" as "/")."""
-    return path.rstrip("/") or "/"
+def absolute_path(path, where):
+    """`path` normalized (dot segments, repeated and trailing slashes), which
+    must be absolute after expansion: a relative path in pillar has no obvious
+    root, so build it from a placeholder ({install_dir}, {home}, ...) instead.
+    Raises ValueError naming `where`."""
+    if not isinstance(path, str) or not path.startswith("/"):
+        raise ValueError("{}: must be an absolute path after expansion (build it from "
+                         "{{install_dir}}, {{home}}, ...; not ~ or a relative path), got {!r}"
+                         .format(where, path))
+    # normpath keeps a leading "//" (POSIX leaves it implementation-defined).
+    return posixpath.normpath("/" + path.lstrip("/"))
 
 
 def sources_containing(path, sources):
     """Sorted keys of the `sources` entries whose `target` contains `path`:
     equal to it, or under it with a `/` boundary (/a/b is not inside /a/bc).
-    Trailing slashes are ignored. `sources` is the expanded settings["sources"]
-    map (may be empty/None); entries without a string `target` are skipped
-    (git_source_state fails loud on those)."""
-    if not sources or not isinstance(path, str):
+    Both sides are normalized with absolute_path, so `..`, `.` and repeated
+    slashes can't hide containment; a relative `path` or `target` raises.
+    `sources` is the expanded settings["sources"] map (may be empty/None)."""
+    if not sources:
         return []
-    path = _norm_path(path)
+    path = absolute_path(path, "path {!r}".format(path))
     found = []
     for key, source in sources.items():
         target = source.get("target") if isinstance(source, dict) else None
-        if not isinstance(target, str) or not target:
-            continue
-        target = _norm_path(target)
+        target = absolute_path(target, "sources:{}: `target`".format(key))
         if path == target or path.startswith(target.rstrip("/") + "/"):
             found.append(key)
     return sorted(found)
@@ -270,8 +277,8 @@ def normalize_cron(cron, instance_name, default_user):
     `(key, function_name, kwargs)` for Cron.present / Cron.absent.
 
     `cmd` and `schedule` are required unless `absent: true`, which only needs
-    the user + identifier (Salt matches on identifier; `name` is passed only if
-    `cmd` was given). `disabled: true` -> commented=True. Raises ValueError on a
+    the user and identifier. An absent entry can narrow the removal with its
+    schedule. Without one, cover both regular and special jobs. `disabled: true` -> commented=True. Raises ValueError on a
     bad key, unknown keys, or missing cmd/schedule."""
     if not cron:
         return []
@@ -288,7 +295,14 @@ def normalize_cron(cron, instance_name, default_user):
         if item.get("cmd"):
             kwargs["name"] = item["cmd"]
         if item.get("absent", False):
-            result.append((key, "absent", kwargs))
+            schedule = item.get("schedule")
+            if schedule:
+                special = cron_schedule_kwargs(schedule).get("special")
+                result.append((key, "absent", dict(kwargs, special=special)))
+            else:
+                result.append((key, "absent", kwargs))
+                for special in CRON_SPECIALS:
+                    result.append((key + special, "absent", dict(kwargs, special=special)))
             continue
         for required in ("cmd", "schedule"):
             if not item.get(required):

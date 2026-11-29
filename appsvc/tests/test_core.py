@@ -16,6 +16,7 @@ from appsvc_lib.core import (
     lift_dir_specs,
     merge,
     merge_args,
+    merge_settings,
     merge_globals,
     parse_filter,
     parse_known_host,
@@ -651,3 +652,20 @@ def test_check_no_install_dir_used():
                commands={"c": {"cmd": ["cd {install_dir}"]}})
     with pytest.raises(ValueError, match=r"venv.manage, dirs.logs.name, commands.c.cmd.0 still use "):
         check_no_install_dir_used(bad, "a", [])
+
+def test_expansion_preserves_shell_and_literal_braces():
+    command = 'echo "${name:-fallback}" "${name}"; echo {"value": "{name}"} {{ name }} {'
+    expected = 'echo "${name:-fallback}" "${name}"; echo {"value": "demo"} {{ name }} {'
+    assert expand({"command": command}, {"name": "demo"})["command"] == expected
+
+
+def test_settings_merge_args_across_layers_and_allow_clearing():
+    bundled = {"svc": {"args": [{"one": 1}, {"two": 2}]}}
+    override = {"svc": {"args": {"two": 3}}}
+    instance = {"svc": {"args": {"three": 4}}}
+    assert merge_settings(bundled, override, instance)["svc"]["args"] == [
+        {"one": 1}, {"two": 3}, {"three": 4},
+    ]
+    for clear in (None, "", [], {}):
+        settings = merge_settings(bundled, override, {"svc": {"args": clear}})
+        assert join_args(settings["svc"]["args"]) == ""

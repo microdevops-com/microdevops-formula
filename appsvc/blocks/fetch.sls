@@ -1,19 +1,11 @@
 #!pyobjects
 # vim: set ft=python:
 
+import shlex
+
 from salt://appsvc/lib/core.py import deep_format
 from salt://appsvc/lib/release.py import archive_path, tar_extract_command, fetch_kind, fetch_target
 
-# Generalizes exporter/macro.jinja's download/tar/move/executable macros and
-# victoriametrics/_setup.sls's archive handling into one reusable block.
-# Renamed from fetch_archive.sls: fetch_kind (lib/release.py) now picks between two
-# strategies - "archive" (this file's original behavior, unchanged below) and
-# "file" (a bare script/binary compared as-is via File.managed, no cache hop) -
-# see PATCH.md phase 1 for the "why".
-
-# Keys that only make sense for the archive path. Presence alongside a "file"
-# kind is almost always a stale svc block copied from an archive preset, so it
-# fails loud instead of silently being ignored.
 ARCHIVE_ONLY_KEYS = ("tar", "move", "version_check", "version_stamp", "executable")
 
 
@@ -27,7 +19,7 @@ def fetch_source(prefix, settings):
 
     svc = settings["svc"]
     install_dir = settings.get("install_dir")
-    owner = settings.get("user", {})
+    owner = settings.get("user") or {}
     sid = "_".join(prefix)
 
     kind = fetch_kind(svc)
@@ -40,15 +32,9 @@ def fetch_source(prefix, settings):
                 "svc.kind is (or resolves to) 'file' - see fetch_kind in "
                 "lib/release.py".format(bad[0]))
 
-        # fetch_target only raises on an empty source when svc.target is unset,
-        # and presets that have no release to resolve (redis_check) ship
-        # source: "" with a target already set - so an operator who forgets
-        # svc.source would otherwise get File.managed(source="") and a
-        # confusing Salt error instead of a render-time one.
         if not svc.get("source"):
             raise ValueError(
-                "svc.source is empty - a kind: file instance must set it "
-                "(see the redis_check preset's header)")
+                "svc.source is empty - a kind: file instance must set it")
 
         if not install_dir and not svc.get("target"):
             raise ValueError("svc: install_dir is null, so a kind: file source "
@@ -76,9 +62,6 @@ def fetch_source(prefix, settings):
         raise ValueError("svc: a kind: archive source extracts into install_dir, "
                          "but install_dir is null")
 
-    # kind == "archive": today's path, unchanged - except the install_dir
-    # File.directory moved out to blocks/install_dir.sls, plus version_stamp
-    # and executable below.
     source = svc["source"]
     archive = archive_path(settings.get("cache_dir", "/var/cache/salt/appsvc"), settings["type"], source)
     source_hash = svc.get("source_hash")
@@ -90,7 +73,8 @@ def fetch_source(prefix, settings):
         archive_kwargs["skip_verify"] = True
     File.managed(sid + "_archive", **archive_kwargs)
 
-    changed = [File(sid + "_archive")]
+    dependencies = [File(sid + "_archive")]
+    changed = []
 
     # {file} only becomes known once the archive's local cache path is
     # computed above, so tar.unpack/move.{src,dst} get a narrow expansion
@@ -99,6 +83,11 @@ def fetch_source(prefix, settings):
 
     tag = svc.get("tag", svc.get("version", ""))
 
+    # Set executable: false when exec points into a venv built after fetch.
+    exec_parts = (svc.get("exec") or "").split(maxsplit=1)
+    binary = exec_parts[0] if exec_parts else ""
+    executable = svc.get("executable", binary)
+
     tar = svc.get("tar")
     if tar is not None:
         tar = deep_format(tar, file_scope)
@@ -106,38 +95,22 @@ def fetch_source(prefix, settings):
             archive, install_dir, args=tar.get("args", ""), unpack=tar.get("unpack", "")
         )
 
-        extract_kwargs = dict(name=command, shell="/bin/bash", user="root", group="root",
-                              require=[File(sid + "_archive")])
+        extract_kwargs = dict(name=command, shell="/bin/bash", require=dependencies)
 
-        # Idempotency guard: an explicit svc.version_check wins; otherwise, if
-        # svc.version_stamp is set, fall back to comparing the stamp this block
-        # writes below after a successful extract - a generic idempotency
-        # primitive for source tarballs with no `binary --version` to
-        # interrogate. With neither set, the archive re-extracts (and the
-        # service restarts) every run - the documented cost of no default
-        # guard. {binary} (exec's first token) and {file} are filled here, the
-        # rest ({version}/{tag}/{install_dir}/...) by init.sls's expand.
+        # An explicit check takes priority over the archive's version stamp.
         check = svc.get("version_check")
         if not check and svc.get("version_stamp"):
-            check = '[ "$(cat {install_dir}/.appsvc_version 2>/dev/null)" = "{tag}" ]'.format(
-                install_dir=install_dir, tag=tag)
+            stamp = shlex.quote(install_dir + "/.appsvc_version")
+            check = 'test -f {stamp} && [ "$(cat -- {stamp})" = {tag} ]'.format(
+                stamp=stamp, tag=shlex.quote(tag))
+            if executable:
+                check = "test -f {} && {}".format(shlex.quote(executable), check)
         if check:
-            binary = svc.get("exec", "").split()[0] if svc.get("exec") else ""
             extract_kwargs["unless"] = [deep_format(check, dict(file_scope, binary=binary))]
 
         Cmd.run(sid + "_extract", **extract_kwargs)
-        changed = [Cmd(sid + "_extract")]
-
-        if svc.get("version_stamp"):
-            # onchanges (not require): the stamp is written only when the
-            # extract actually ran and succeeded, so a failed extract can't
-            # mark the version as installed. Not in `changed` - the extract it
-            # depends on already is. Nested inside `tar is not None`: the
-            # requisite below only resolves when sid + "_extract" exists.
-            File.managed(sid + "_version_stamp",
-                         name=install_dir + "/.appsvc_version",
-                         contents=tag, user="root", group="root", mode="644",
-                         onchanges=[Cmd(sid + "_extract")])
+        dependencies = [Cmd(sid + "_extract")]
+        changed += dependencies
     elif svc.get("version_stamp"):
         raise ValueError(
             "svc.version_stamp requires svc.tar - there is no extract to stamp")
@@ -146,23 +119,29 @@ def fetch_source(prefix, settings):
     if move is not None:
         move = deep_format(move, file_scope)
         File.rename(sid + "_move", name=move["dst"], source=move["src"],
-                    force=True, makedirs=True, require=changed)
-        changed = [File(sid + "_move")]
+                    force=True, makedirs=True, require=dependencies)
+        dependencies = [File(sid + "_move")]
+        changed += dependencies
 
-    # Default executable is exec's first token - a Python-from-tarball
-    # instance has exec: "{venv_dir}/bin/python {install_dir}/x.py", whose
-    # first token doesn't exist yet at fetch time and would hard-fail the
-    # chmod; such an instance sets svc.executable: false to skip it.
-    executable = svc.get("executable", svc["exec"].split()[0] if svc.get("exec") else None)
     if executable:
+        File.exists(sid + "_executable_exists", name=executable, require=dependencies)
         File.managed(sid + "_executable",
-                     name=executable,
+                     name=executable, replace=False,
                      user="root", group="root", mode="755",
-                     require=changed)
+                     require=[File(sid + "_executable_exists")])
+        dependencies = [File(sid + "_executable")]
+        changed += dependencies
 
-    _data_dirs(sid, svc, owner, changed)
+    if svc.get("version_stamp"):
+        File.managed(sid + "_version_stamp",
+                     name=install_dir + "/.appsvc_version",
+                     contents=tag, user="root", group="root", mode="644",
+                     require=dependencies, onchanges=[Cmd(sid + "_extract")])
+        dependencies = [File(sid + "_version_stamp")]
+        changed += dependencies
 
-    return changed
+    _data_dirs(sid, svc, owner, dependencies)
+    return changed or dependencies
 
 
 def _data_dirs(sid, svc, owner, changed):
@@ -184,7 +163,7 @@ def _data_dirs(sid, svc, owner, changed):
         File.directory(sid + "_data_dir_" + str(index),
                        name=data_dir,
                        user=owner.get("name", "root"),
-                       group=owner.get("group", "root"),
+                       group=owner.get("group", owner.get("name", "root")),
                        makedirs=True,
                        recurse=["user", "group"],
                        require=changed)
