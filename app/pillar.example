@@ -47,12 +47,11 @@ app:
                                          # useful to set one level higher than app_root to be able to host several apps under one linux user
                                          # or separate app and other files
         app_root: /var/www/__APP_NAME__/app # required, base for relative paths
-        #app_root_mode: "750" # optional, default "750", quote it to avoid yaml octal parsing, set to null to leave mode unmanaged
-                              # nginx user (www-data) needs access to app_root to serve files, see app_root_group
-        #app_root_group: www-data # optional, default www-data, group owner of app_root dir only (and user_home if it is the same dir)
-                                  # set to __APP_NAME__ (or the group above) to keep app_root owned by the app group
-                                  # with app_root_mode "750" lets nginx into app_root while other app users stay out
+        #app_root_mode: "750" # optional, default unmanaged, quote it to avoid yaml octal parsing
+        #app_root_group: www-data # optional, default app group, group owner of app_root dir only (and user_home if it is the same dir)
+                                  # app_root_group www-data + app_root_mode "750" lets nginx into app_root while other users stay out
                                   # files inside keep the app group, so they must be world readable for nginx (umask 022)
+                                  # beware: other readers (e.g. promtail for logs under app_root) lose access too
         #keep_user: True # optional, turns off user management, intended to use with existing user on server
         #app_auth_keys: # optional, ensure ssh keys for user
         #  - ssh-rsa AAAA...== rsa-key-19700101

@@ -31,8 +31,8 @@ app_{{ app_type }}_user_{{ loop_index }}:
     - shell: {{ app["shell"] }}
     - fullname: {{ "application " ~ app_name }}
 
-        {%- set _app_root_group = (app.get("app_root_group") or "www-data")|replace("__APP_NAME__", app_name) %}
-        {%- set _app_root_mode = app.get("app_root_mode", "750") %}
+        {%- set _app_root_group = (app.get("app_root_group") or _app_group)|replace("__APP_NAME__", app_name) %}
+        {%- set _app_root_mode = app.get("app_root_mode", none) %}
         {%- set _app_root_is_home = consider_user_home.rstrip("/") == _app_app_root.rstrip("/") %}
 
 app_{{ app_type }}_user_homedir_create_{{ loop_index }}:
