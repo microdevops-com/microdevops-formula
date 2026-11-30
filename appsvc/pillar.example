@@ -64,6 +64,7 @@
 #   {<var>}         any key under `vars`: appsvc:vars (all instances), a preset's
 #                   vars, the instance's vars - the later layer wins. Other
 #                   top-level settings keys are NOT placeholders (compat error).
+#   {pillar:a:b}    the pillar value at a:b, resolved before everything else
 
 
 appsvc:
@@ -97,9 +98,14 @@ appsvc:
   # including other vars and phase-2 ones ({install_dir}, {home}). A var can't
   # take a reserved name (name/type/install_dir/user_name/...): set the setting
   # itself. A cycle between vars fails the render.
+  # A value may read pillar: {pillar:a:b:c} is the pillar value at a:b:c (any
+  # settings string; a missing path fails the render). With `when_pillar` on an
+  # instance (or its preset), the instance is skipped unless that path exists
+  # and is non-empty - see readme.md, "How an instance is resolved".
   # vars:
   #   dc: eu-west-1
   #   remote_write: "https://vm.{dc}.example.com/api/v1/write"
+  #   rmq_pass: "{pillar:rabbitmq:admin:password}"
 
   # Per-preset overrides, deep-merged over the bundled salt://appsvc/presets/
   # files - only specify what differs. Omit a preset entirely to use it as-is.

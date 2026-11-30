@@ -3,6 +3,9 @@ from collections import OrderedDict
 import pytest
 
 from appsvc_lib.core import (
+    PILLAR_MISSING,
+    pillar_gate,
+    resolve_pillar_refs,
     append_at_path,
     check_dir_isolation,
     check_install_dir_set,
@@ -733,3 +736,76 @@ def test_first_placeholder():
     assert first_placeholder("{home}/x/{tag}") == "{home}"
     assert first_placeholder("${HOME} {{literal}}") is None
     assert first_placeholder(None) is None and first_placeholder(3) is None
+
+
+# ── pillar references / when_pillar ───────────────────────────────────────────
+
+PILLAR = {"rabbitmq": {"admin": {"name": "root", "password": "p@ss{w}rd ${X} {{y}}"},
+                       "management_port": 15672, "plugins": ["rabbitmq_management"],
+                       "off": False, "empty": ""},
+          "tricky": "a{name}b"}
+
+
+def _lookup(path):
+    value = PILLAR
+    for key in path.split(":"):
+        if not isinstance(value, dict) or key not in value:
+            return PILLAR_MISSING
+        value = value[key]
+    return value
+
+
+def test_pillar_refs_resolve_anywhere_and_keep_whole_value_type():
+    settings = {"vars": {"user": "{pillar:rabbitmq:admin:name}",
+                         "port": "{pillar:rabbitmq:management_port}"},
+                "config": {"c": {"contents": {"url": "http://127.0.0.1:{pillar:rabbitmq:management_port}/api",
+                                              "list": ["{pillar:rabbitmq:admin:name}", 1]}}},
+                "untouched": "{name} ${pillar:x} {{pillar:x}}"}
+    result = resolve_pillar_refs(settings, _lookup)
+    assert result["vars"] == {"user": "root", "port": 15672}
+    assert result["config"]["c"]["contents"] == {"url": "http://127.0.0.1:15672/api", "list": ["root", 1]}
+    assert result["untouched"] == settings["untouched"]
+    assert settings["vars"]["user"] == "{pillar:rabbitmq:admin:name}"     # input not mutated
+
+
+def test_pillar_value_stays_literal_through_expansion():
+    # Shell variables, doubled braces and stray braces pass through every later pass.
+    PILLAR["literal"] = "p@ss ${X} {{y}} {not-closed"
+    try:
+        settings = resolve_pillar_refs({"vars": {"pw": "{pillar:literal}"}, "x": "{pw}"}, _lookup)
+        assert expand(settings, {"name": "n"})["x"] == "p@ss ${X} {{y}} {not-closed"
+    finally:
+        del PILLAR["literal"]
+
+
+@pytest.mark.parametrize("ref, match", [
+    ("{pillar:rabbitmq:nope}", r"vars.v: \{pillar:rabbitmq:nope\} is not in pillar \(to skip the instance "
+                               r"without it: when_pillar: rabbitmq:nope\)"),
+    ("x{pillar:nope}", r"vars.v: \{pillar:nope\} is not in pillar"),
+    ("{pillar:rabbitmq:admin}", r"vars.v: \{pillar:rabbitmq:admin\} must be a string or a number, got 'dict'"),
+    ("{pillar:rabbitmq:plugins}", r"must be a string or a number, got 'list'"),
+    ("{pillar:rabbitmq:off}", r"must be a string or a number, got 'bool'"),
+    ("{pillar:tricky}", r"vars.v: \{pillar:tricky\} holds \{name\}, which appsvc would expand"),
+    ("{pillar:rabbitmq:admin:password}", r"holds \{w\}"),
+])
+def test_pillar_refs_reject(ref, match):
+    with pytest.raises(ValueError, match=match):
+        resolve_pillar_refs({"vars": {"v": ref}}, _lookup)
+
+
+@pytest.mark.parametrize("when, expected", [
+    (None, None),
+    ("rabbitmq", None),
+    (["rabbitmq:admin:name", "rabbitmq:management_port"], None),
+    ("rabbitmq:nope", "rabbitmq:nope"),
+    (["rabbitmq", "rabbitmq:empty"], "rabbitmq:empty"),
+    ("rabbitmq:off", "rabbitmq:off"),
+])
+def test_pillar_gate(when, expected):
+    assert pillar_gate(when, _lookup) == expected
+
+
+@pytest.mark.parametrize("when", ["", [], [""], [1], {"a": 1}, True])
+def test_pillar_gate_rejects_bad_shape(when):
+    with pytest.raises(ValueError, match="when_pillar must be a pillar path or a list of them"):
+        pillar_gate(when, _lookup)

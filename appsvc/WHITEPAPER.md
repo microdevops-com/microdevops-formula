@@ -310,6 +310,17 @@ fileserver access, since it uses a different file client.
   unconditionally). `dispatch` lives in `dispatch.sls` so
   `tests/test_dispatch.py` can run it on fake state factories and assert no
   dangling requisite for every selection.
+- **Pillar references and `when_pillar`.** An instance often needs a value
+  another formula's pillar owns (the RabbitMQ admin password for a queue
+  checker). Copying it into appsvc pillar duplicates a secret; `pillar.get` in
+  a pillar file only sees what was rendered before it, so the result depends
+  on include order. `{pillar:a:b}` resolves at state render, where the whole
+  pillar is merged, and first, so no later pass can re-expand the value: a
+  value with a `{identifier}` token is refused rather than escaped (there is no
+  escape syntax). A missing path fails; `when_pillar` is the explicit opt-out,
+  evaluated before merge/expand so a skipped instance never resolves its
+  references. Only `pillar:` for now - another namespace (`grains:`) waits for
+  a second real use.
 - **Operator placeholders are `vars`, and only `vars`.** `appsvc:vars` is the
   bottom settings layer, under the preset's and the instance's own `vars`
   (deep merge: the later layer silently wins). Values are strings or numbers

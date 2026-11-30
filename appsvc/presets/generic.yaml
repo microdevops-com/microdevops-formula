@@ -558,6 +558,11 @@ nginx:
 # friendly inputs over generic mechanisms. A var can't take a reserved
 # placeholder name (name, install_dir, user_name, ...).
 #
+# A value may read pillar, `{pillar:a:b:c}` (see readme.md); pair it with
+# `when_pillar: a:b:c` to skip the instance on hosts without that pillar.
+#
+# when_pillar: rabbitmq:admin:password
 # vars:
 #   admin_password: "change-me"
+#   rmq_pass: "{pillar:rabbitmq:admin:password}"
 #   setup_enabled: "yes"

@@ -42,7 +42,7 @@ def _keys_under(section, keys):
 # the old "top-level key as a placeholder" shape (now `vars`). Kept in sync
 # with the code by tests/test_compat.py.
 SETTINGS_KEYS = ("preset", "type", "name", "install_dir", "cache_dir", "resolve_cache_ttl",
-                 "vars", "user", "ssh", "dirs", "pyenv", "nvm", "tools", "shell_env", "sources",
+                 "vars", "when_pillar", "user", "ssh", "dirs", "pyenv", "nvm", "tools", "shell_env", "sources",
                  "config", "svc", "venv", "php_fpm", "commands", "systemd", "cron", "nginx",
                  "logrotate", "scrape", "scrape_collect")
 

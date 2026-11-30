@@ -45,6 +45,68 @@ def deep_format(value, scope):
     return _format(value, scope)
 
 
+# ── pillar references ─────────────────────────────────────────────────────────
+# {pillar:a:b:c} reads the pillar value at a:b:c (e.g. a password another
+# formula's pillar already holds). Resolved FIRST, on the merged settings, so
+# every later pass (release lookup, both phases, per-unit/vhost formatting) sees
+# the plain value; a value holding a {identifier} token is refused, since those
+# later passes would expand it.
+PILLAR_REF = re.compile(r"(?<![${])\{pillar:([^{}\s]+)\}(?!})")
+PILLAR_MISSING = object()
+
+
+def _pillar_value(path, lookup, where):
+    value = lookup(path)
+    ref = "{pillar:" + path + "}"
+    if value is PILLAR_MISSING:
+        raise ValueError("{}: {} is not in pillar (to skip the instance without it: "
+                         "when_pillar: {})".format(where, ref, path))
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise ValueError("{}: {} must be a string or a number, got {!r}".format(
+            where, ref, type(value).__name__))
+    placeholder = first_placeholder(value)
+    if placeholder:
+        raise ValueError("{}: {} holds {}, which appsvc would expand as a placeholder".format(
+            where, ref, placeholder))
+    return value
+
+
+def resolve_pillar_refs(value, lookup, path=""):
+    """Replace every {pillar:<path>} in strings anywhere inside `value`.
+    `lookup(path)` returns the pillar value or PILLAR_MISSING. A string that is
+    exactly one reference takes the value's own type (a port stays an int).
+    Raises ValueError naming the settings path and the reference."""
+    if isinstance(value, str):
+        where = path or "value"
+        whole = PILLAR_REF.fullmatch(value)
+        if whole:
+            return _pillar_value(whole[1], lookup, where)
+        return PILLAR_REF.sub(lambda match: str(_pillar_value(match[1], lookup, where)), value)
+    if isinstance(value, dict):
+        return {key: resolve_pillar_refs(item, lookup, "{}.{}".format(path, key) if path else str(key))
+                for key, item in value.items()}
+    if isinstance(value, list):
+        return [resolve_pillar_refs(item, lookup, "{}.{}".format(path, index) if path else str(index))
+                for index, item in enumerate(value)]
+    return value
+
+
+def pillar_gate(when, lookup):
+    """`when_pillar` (a pillar path or a list of them) -> the first path that is
+    missing or empty/false (the instance is skipped), else None (it applies)."""
+    if when is None:
+        return None
+    paths = [when] if isinstance(when, str) else when
+    if not isinstance(paths, list) or not paths or \
+            not all(isinstance(item, str) and item for item in paths):
+        raise ValueError("when_pillar must be a pillar path or a list of them, got {!r}".format(when))
+    for item in paths:
+        value = lookup(item)
+        if value is PILLAR_MISSING or not value:
+            return item
+    return None
+
+
 VARS_KEY = "vars"
 # Top-level settings keys that join the scope on their own: install_dir (a
 # path built from {name}/{type}, used everywhere in phase 1). Every other

@@ -230,6 +230,13 @@ Detected by: `systemd.Unit`, `systemd.Service`, `systemd.Install` or
 
 Also in 0.2:
 
+- `{pillar:a:b:c}` placeholders read the pillar value at `a:b:c` in any
+  settings string, resolved first, against the full pillar of the render. A
+  missing path, a non-scalar value, or a value holding a `{identifier}` token
+  fails the render.
+- `when_pillar: <path>` (or a list), on an instance or a preset, skips the
+  instance unless each pillar path exists and is non-empty.
+
 - `appsvc:filter` takes a `block:` clause (`"name: mt-argon; block: cron"`)
   that applies only those blocks. Without `name`/`preset` it covers every
   instance.

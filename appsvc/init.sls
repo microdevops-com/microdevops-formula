@@ -6,7 +6,7 @@ import yaml
 from salt.utils.data import traverse_dict_and_list
 
 from salt://appsvc/compat.py import check_compat
-from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, append_at_path, check_dir_isolation, check_install_dir_set, check_layer_keys, check_no_install_dir_used, check_vars, collect_scrape_jobs, expand, join_args, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
+from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, PILLAR_MISSING, pillar_gate, resolve_pillar_refs, append_at_path, check_dir_isolation, check_install_dir_set, check_layer_keys, check_no_install_dir_used, check_vars, collect_scrape_jobs, expand, join_args, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
 from salt://appsvc/lib/release.py import expand_release_phase, fetch_target, normalize_osarch
 from salt://appsvc/lib/runtimes.py import RUNTIME_PLACEHOLDERS, runtime_paths
 from salt://appsvc/lib/systemd.py import check_unit_names, systemd_plan
@@ -71,6 +71,31 @@ global_vars = cfg("vars", None)
 if global_vars is not None and not isinstance(global_vars, dict):
     raise ValueError("appsvc:vars must be a mapping, got {!r}".format(global_vars))
 
+
+def pillar_lookup(path):
+    """The value at a `:`-separated pillar path, or PILLAR_MISSING (see cfg)."""
+    return traverse_dict_and_list(__pillar__, path, PILLAR_MISSING)
+
+
+# `when_pillar` (instance or preset): an instance whose pillar path is missing
+# or empty is dropped here, as if it weren't in pillar - no states, no unit-name
+# or scrape participation, and nothing it deployed earlier is removed. Old-shape
+# checks above still cover it.
+gated = {}
+for instance_name, instance in instances.items():
+    instance = instance or {}
+    preset = load_preset(instance["preset"]) if instance.get("preset") else {}
+    try:
+        missing = pillar_gate(merge_settings(preset, instance).get("when_pillar"), pillar_lookup)
+    except ValueError as exc:
+        raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
+    if missing is None:
+        gated[instance_name] = instance
+    else:
+        log.debug("appsvc: skipping instance %s: when_pillar %s is missing or empty",
+                  instance_name, missing)
+instances = gated
+
 # Phase-1 placeholders (see the main loop).
 PHASE1_PLACEHOLDERS = ("name", "type", "version", "tag", "tag_vstrip", "osarch", "kernel_lower",
                        "cpuarch", "grain_id")
@@ -117,6 +142,7 @@ for instance_name, instance in instances.items():
     settings["name"] = instance_name
     try:
         check_vars(settings.get("vars"), RESERVED_PLACEHOLDERS)
+        settings = resolve_pillar_refs(settings, pillar_lookup)
     except ValueError as exc:
         raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
     # No default install_dir: the preset or the instance sets it (null = none).
