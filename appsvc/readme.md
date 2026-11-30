@@ -355,7 +355,7 @@ that block's globals during the block import itself.
 
 Bundled, ready-to-use type configs (`vlserver`, `vlagent`, `vmserver`,
 `vmagent`, `vmauth`, `exporter_node`, `exporter_mysqld`, `exporter_ping`, `exporter_redis`,
-`grafana`, `redis_check`) loaded lazily and cached per Salt run, deep-merged with optional
+`grafana`, `redis_check`, `rabbitmq_check`) loaded lazily and cached per Salt run, deep-merged with optional
 `appsvc:presets:<name>` pillar overrides - so instances only need to specify
 what differs from the bundled defaults (typically just `install_dir`, `user`,
 `svc.version`, and `nginx`).

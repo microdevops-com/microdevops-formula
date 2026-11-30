@@ -374,6 +374,24 @@ appsvc:
             alert:
               client: acme
 
+    # --- rabbitmq_check: queue backlog alerts from the management API ---
+    # The preset reads the API credentials from the rabbitmq formula's pillar
+    # ({pillar:rabbitmq:admin:...}) and gates itself with when_pillar, so the
+    # same instance can be included on every host: it only applies where
+    # rabbitmq:admin:password exists. Rules: rabbitmq_check.yaml.example.
+    rabbitmq_check:
+      preset: rabbitmq_check
+      config:
+        rabbitmq_check.yaml:
+          contents:
+            alert:
+              client: acme
+            check:
+              rules:
+                - {vhost: "shop", queue: ".*_retry", ignore: true}
+                - {vhost: "shop", queue: "orders_.*", no_consumers_critical: 1}
+                - {ready_warning: 10000, ready_critical: 100000}
+
     # --- crm: a git-deployed app (no daemon) owned by one unix user ---
     # No `svc`, no systemd units (an instance without systemd.units has
     # none; systemd.manage: false also turns off a preset's units). Clones two

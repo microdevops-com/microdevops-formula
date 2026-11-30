@@ -1,0 +1,76 @@
+# RabbitMQ queue checker. The bundled script runs in a managed venv, polls the
+# management API (GET /api/queues) and reports through notify_devilry.
+#
+# Credentials come from the rabbitmq formula's own pillar, so nothing is
+# copied: the instance is skipped on hosts without rabbitmq:admin:password
+# (when_pillar), and {pillar:...} reads it at render time. Override the vars
+# (and when_pillar) to use a dedicated monitoring user instead.
+#
+# The API endpoint is found on start (rabbitmq.url: auto): https://127.0.0.1:15672
+# without TLS verification - the rabbitmq formula's TLS management - then
+# http://127.0.0.1:15672. Nothing answering sends a fatal alert and restarts
+# the checker after 5 minutes. A management API on another port or host needs
+# an explicit rabbitmq.url (TLS verified), e.g. from the same pillar:
+#   config: {rabbitmq_check.yaml: {contents: {rabbitmq: {url:
+#     "https://{pillar:rabbitmq:management_domain}:{pillar:rabbitmq:management_port}"}}}}
+
+type: rabbitmq_check
+install_dir: "/opt/services/{type}/{name}"
+when_pillar: rabbitmq:admin:password
+
+vars:
+  rmq_user: "{pillar:rabbitmq:admin:name}"
+  rmq_password: "{pillar:rabbitmq:admin:password}"
+
+svc:
+  source: "salt://appsvc/files/scripts/rabbitmq_check/rabbitmq_check.py"
+  target: "{install_dir}/rabbitmq_check.py"
+  mode: "755"
+  exec: "{venv_dir}/bin/python {svc_target}"
+  args_prefix: "--"
+  args: []
+
+venv:
+  manage: true
+  requirements:
+    - "PyYAML>=5.0"
+
+config:
+  rabbitmq_check.yaml:
+    # rabbitmq_check.py reads <its own dir>/rabbitmq_check.yaml by default.
+    name: "{install_dir}/{confname}"
+    format: yaml
+    mode: "600"     # holds the API password
+    contents:
+      rabbitmq:
+        user: "{rmq_user}"
+        password: "{rmq_password}"
+      ops:
+        notify_devilry_path: /opt/sysadmws/notify_devilry/notify_devilry.py
+      # check.rules: see files/scripts/rabbitmq_check/rabbitmq_check.yaml.example.
+      # A list replaces the built-in default rule wholesale.
+
+systemd:
+  manage: true
+  units:
+    main:
+      name: "appsvc_{name}"
+      Unit:
+        Description: "appsvc: rabbitmq_check ({name})"
+        After:
+          - network-online.target
+          - rabbitmq-server.service
+        Wants: network-online.target
+        # Restart forever: rabbitmq_check.py detects its own crash loop (state
+        # in StateDirectory) and alerts, instead of systemd silently giving up.
+        StartLimitIntervalSec: 0
+      Service:
+        Type: simple
+        ExecStart: "{exec} {args}"
+        Environment:
+          - PYTHONUNBUFFERED=1
+          - PYTHONDONTWRITEBYTECODE=1
+        Restart: on-failure
+        RestartSec: 10
+        StateDirectory: "appsvc/{name}"
+        WorkingDirectory: "{install_dir}"

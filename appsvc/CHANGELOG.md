@@ -236,6 +236,15 @@ Also in 0.2:
   fails the render.
 - `when_pillar: <path>` (or a list), on an instance or a preset, skips the
   instance unless each pillar path exists and is non-empty.
+- New preset `rabbitmq_check`: a queue checker polling the RabbitMQ management
+  API (`/api/queues`, every vhost) with first-match rules per vhost/queue regex
+  (`ready_`, `unacked_`, `no_consumers_<severity>` buckets, `ignore`), one
+  alert per offending queue plus an API/liveness alert, and the same
+  restart-loop detection as `redis_check`. Credentials come from the rabbitmq
+  formula's pillar; the preset is gated on `rabbitmq:admin:password`. The API
+  endpoint is probed on start (https://127.0.0.1:15672 without TLS
+  verification, then http); nothing answering sends a `fatal` alert and exits
+  after 5 minutes for systemd to restart it.
 
 - `appsvc:filter` takes a `block:` clause (`"name: mt-argon; block: cron"`)
   that applies only those blocks. Without `name`/`preset` it covers every
