@@ -1,2 +1,11 @@
 microdevops-utils:
   force_python: /usr/bin/env python3.8 # optional, force specific python version, see ready to use pillar as well
+  cve_probe: # optional
+    # Operator confirmation for cve_probe --severity exposure, written as JSON to
+    # /opt/microdevops/cve_probe/cve_probe_exposure.json; the file is removed when this key is absent
+    exposure:
+      authenticated_ports:
+        - ports: [443]
+          reason: "application behind HTTP basic auth, agreed with the customer YYYY-MM-DD"
+          until: "YYYY-MM-DD" # quoted, at most one year ahead
+    exposure_cleanup_disabled: False # optional, True keeps a hand-written file when exposure is absent

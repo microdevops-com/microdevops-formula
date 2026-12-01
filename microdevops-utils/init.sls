@@ -70,6 +70,25 @@ microdevops-utils_shebang_python_switcher:
 
   {%- endif %}
 
+  {#- Operator confirmation for cve_probe --severity exposure, removed when its pillar is gone #}
+  {%- set cve_probe = pillar["microdevops-utils"].get("cve_probe") or {} %}
+  {%- if cve_probe.get("exposure") %}
+microdevops-utils_cve_probe_exposure:
+  file.serialize:
+    - name: /opt/microdevops/cve_probe/cve_probe_exposure.json
+    - dataset_pillar: microdevops-utils:cve_probe:exposure
+    - serializer: json
+    - user: root
+    - group: root
+    - mode: '0644'
+
+  {%- elif not cve_probe.get("exposure_cleanup_disabled", False) %}
+microdevops-utils_cve_probe_exposure_absent:
+  file.absent:
+    - name: /opt/microdevops/cve_probe/cve_probe_exposure.json
+
+  {%- endif %}
+
 {% else %}
 microdevops-utils_nothing_done_info:
   test.configurable_test_state:
