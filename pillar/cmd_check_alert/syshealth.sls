@@ -66,7 +66,7 @@ cmd_check_alert:
           service: cpu
           resource: __hostname__:hardware-cpu-temperature-throttling
         oom:
-          cmd: :; ! dmesg -T | grep -v "veth" | grep -i -e "Out of memory" -e "oom"
+          cmd: :; ! dmesg -T | grep -v "veth" | grep -i -e "Out of memory" -e "oom-kill" -e "oom_reaper"
           service: os
           resource: __hostname__:oom
 {%- if grains.get("oscodename","") not in ["precise"] %}
