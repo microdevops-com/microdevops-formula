@@ -7,10 +7,17 @@
   rule_uids   - uids of all generated rules (alerting.sls deletes the other salt rules)
 -#}
 {%- from 'pmm3/map.jinja' import pmm3 with context %}
-{%- from 'pmm3/catalog.jinja' import catalog, alerts, reducers, renamed with context %}
+{%- from 'pmm3/catalog.jinja' import catalog, alerts, sections, reducers, renamed with context %}
 {%- set ds_uid = pmm3['alerting']['datasource_uid'] %}
 {%- set datasource = {'type': 'prometheus', 'uid': ds_uid} %}
 {%- set definitions_defaults = pmm3['dashboards']['dashboard_definitions_defaults'] %}
+{#- defaults apply to every kind: a section_<name>_enable there is checked against all sections, not the kind's #}
+{%- for key in definitions_defaults if key.startswith('section_') and key.endswith('_enable') %}
+  {%- if key[8:-7] not in sections %}
+    {{ raise('pmm3: dashboard_definitions_defaults: ' ~ key ~ ' - no section ' ~ key[8:-7]
+             ~ ', sections: ' ~ sections | list | join(', ')) }}
+  {%- endif %}
+{%- endfor %}
 {%- set dashboards = [] %}
 {%- set rule_groups = [] %}
 {%- set rule_uids = [] %}
