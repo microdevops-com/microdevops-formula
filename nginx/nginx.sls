@@ -161,6 +161,33 @@ nginx_reverse_proxy_{{ vhost_name }}_reload:
     - require:
       - cmd: nginx_reverse_proxy_{{ vhost_name }}_acme
     {%- endif %}
+
+    {%- if acme_account %}
+      {%- set acme_cert_prefix = "/opt/acme/cert/" ~ certificate_name ~ "_" ~ certificate_domain %}
+      {%- set acme_reloadcmd = "/usr/sbin/nginx -t && /usr/sbin/nginx -s reload" %}
+# verify_and_issue.sh passes no --reloadcmd, so after the nightly acme.sh cron renews
+# the certificate nginx would keep serving the old one from memory until it expires.
+# --install-cert stores the reload command in the domain conf, where the cron picks it up.
+# It also runs the command at once, hence the unless: it matches the stored command
+# exactly (acme.sh keeps it base64-encoded), so an empty Le_ReloadCmd='' left by the
+# issue step, or an outdated command, still gets replaced.
+nginx_reverse_proxy_{{ vhost_name }}_acme_reloadcmd:
+  cmd.run:
+    - shell: /bin/bash
+    - name: >-
+        /opt/acme/{{ acme_account }}/home/acme_local.sh --install-cert -d {{ certificate_domain }}
+        --cert-file {{ acme_cert_prefix }}_cert.cer
+        --key-file {{ acme_cert_prefix }}_key.key
+        --ca-file {{ acme_cert_prefix }}_ca.cer
+        --fullchain-file {{ acme_cert_prefix }}_fullchain.cer
+        --reloadcmd '{{ acme_reloadcmd }}'
+    - unless: >-
+        grep -qsF "Le_ReloadCmd='__ACME_BASE64__START_{{ acme_reloadcmd | base64_encode }}__ACME_BASE64__END_'"
+        /opt/acme/{{ acme_account }}/cert/{{ certificate_domain }}*/{{ certificate_domain }}.conf
+    - require:
+      - cmd: nginx_reverse_proxy_{{ vhost_name }}_acme
+      - cmd: nginx_reverse_proxy_{{ vhost_name }}_reload
+    {%- endif %}
   {%- endfor %}
 
 {% endif %}
