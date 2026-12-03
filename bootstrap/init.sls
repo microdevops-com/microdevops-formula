@@ -10,6 +10,7 @@ include:
   - .cron
   - .salt-ssh_cleaner
   - .tz
+  - .hostname_in_hosts
   - .locale
   - .auto-upgrades
   - .service
