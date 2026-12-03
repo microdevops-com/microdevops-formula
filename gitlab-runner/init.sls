@@ -1,4 +1,7 @@
-{% if pillar["gitlab-runner"] is defined %}
+{% if pillar["gitlab-runner"] is defined and "runners" in pillar["gitlab-runner"] %}
+{% include "gitlab-runner/runners.sls" with context %}
+
+{% elif pillar["gitlab-runner"] is defined %}
 gitlab-runner_repo:
   pkgrepo.managed:
     - humanname: Gitlab Runner Repository
