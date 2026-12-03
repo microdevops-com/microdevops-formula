@@ -373,9 +373,11 @@ user:
 #     phase: pre
 #     # Optional gate. The command is included when vars.<name> is truthy.
 #     when_set: setup_enabled
+#     # Runs as the instance user ({user_name}) unless `runas` says otherwise;
+#     # this one needs root for `install -o`.
+#     runas: root
 #     # Optional Salt cmd.run passthroughs supported by the block.
 #     cwd: "{install_dir}"
-#     runas: "{user_name}"
 #     unless: "test -d {install_dir}/state"
 #     onlyif: "test -x {exec}"
 #     env:
@@ -390,8 +392,7 @@ user:
 #     stdin: "{admin_password}"
 #   backend_deps:
 #     cmd: "composer install --no-dev --optimize-autoloader"
-#     cwd: "{home}/backend"
-#     runas: "{user_name}"      # runas is never defaulted
+#     cwd: "{home}/backend"       # runs as the instance user (runas default)
 #     phase: pre                # onchanges composes with phase (when in the run)
 #     # Run only when a source changed: [sources:<key>, ...], or [sources] for
 #     # any source. Must be a non-empty list; an unknown key, or [sources]

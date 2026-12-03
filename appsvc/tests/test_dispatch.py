@@ -324,3 +324,26 @@ def test_log_dir_in_a_checkout_waits_for_the_clone_and_distro_dirs_are_shared():
     # default vhost logs live in /var/log/nginx: create-if-missing leaves it alone
     assert dirs["appsvc_app_log_dir_/var/log/nginx"]["unless"] == "test -d /var/log/nginx"
     assert "require" not in dirs["appsvc_app_log_dir_/var/log/nginx"]
+
+
+# ── commands run as ───────────────────────────────────────────────────────────
+
+def test_commands_run_as_the_instance_user_unless_runas_says_otherwise():
+    app = dict(APP, commands={
+        "plain": {"cmd": "composer install"},
+        "as_root": {"cmd": "install -d -o helium /srv/x", "runas": "root"},
+        "as_other": {"cmd": "true", "runas": "www-data"},
+    })
+    root_app = {"install_dir": "/opt/r", "commands": {"plain": {"cmd": "true"}}}
+    states = _emit_instances(None, [("app", app), ("r", root_app)])
+    assert states[("cmd", "appsvc_app_cmd_plain")][1]["runas"] == "helium"
+    assert "runas" not in states[("cmd", "appsvc_app_cmd_as_root")][1]
+    assert states[("cmd", "appsvc_app_cmd_as_other")][1]["runas"] == "www-data"
+    assert "runas" not in states[("cmd", "appsvc_r_cmd_plain")][1]     # root instance: unchanged
+
+
+@pytest.mark.parametrize("runas", [None, "", 0])
+def test_commands_reject_an_empty_runas(runas):
+    app = dict(APP, commands={"bad": {"cmd": "true", "runas": runas}})
+    with pytest.raises(ValueError, match="commands:bad: `runas` must be a user name"):
+        _emit_instances(None, [("app", app)])

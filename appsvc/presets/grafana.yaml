@@ -44,7 +44,6 @@ commands:
     when_set: admin_password
     cmd: "{install_dir}/bin/grafana cli --homepath={install_dir} admin reset-admin-password --password-from-stdin"
     stdin: "{admin_password}"
-    runas: "{user_name}"
     phase: pre
 
 systemd:

@@ -20,6 +20,11 @@ recognises the old shape itself, which says more than a version number could.
   change any `require: cmd: appsvc_<x>_systemd_main_running` from outside to
   `..._systemd_main_reconcile`. A restart intent now survives a failed sibling
   state, a changed `WantedBy=` is applied, and `test=True` shows what would run.
+- `commands` run as the instance user (`user.name`) unless `runas` says
+  otherwise; before, a command without `runas` ran as root. Add `runas: root`
+  to a command that needs root (e.g. `install -o`, `chown`, `systemctl`). Every
+  known pillar and bundled preset already set `runas: "{user_name}"`, which can
+  now go. Instances whose user is root are unaffected.
 - The directory of every php-fpm pool and nginx vhost log is created when
   missing (instance user, `755`), before the pools and vhosts that need it, so
   `dirs` entries just for log dirs can go. An existing directory is never

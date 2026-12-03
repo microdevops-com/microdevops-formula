@@ -434,13 +434,11 @@ appsvc:
         backend_deps:
           cmd: "composer install --no-dev --optimize-autoloader"
           cwd: "{home}/backend"
-          runas: "{user_name}"
           phase: pre
           onchanges: [sources:backend]
         frontend_deps:
           cmd: "npm ci && npm run build"
           cwd: "{home}/frontend"
-          runas: "{user_name}"
           phase: pre
           onchanges: [sources:frontend]
       cron:
