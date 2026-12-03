@@ -50,3 +50,15 @@ systemd:
 
 nginx:
   manage: false
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# The preset scrapes redis://localhost:6379 (redis_exporter's default), and any
+# local vmagent scrapes it. All keys: pillar.example.
+#
+# appsvc:
+#   instances:
+#     exporter_redis:
+#       preset: exporter_redis
+#       svc:
+#         args:                 # merged by flag name (args_prefix "--")
+#           - redis.addr: "redis://127.0.0.1:6380"

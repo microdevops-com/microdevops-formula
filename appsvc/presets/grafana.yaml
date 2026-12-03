@@ -60,3 +60,22 @@ systemd:
 # nginx.vhosts.<key>: {names: [...], upstream: "127.0.0.1:3000", acme_account: ...}.
 nginx:
   manage: false
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# All keys: pillar.example.
+#
+# appsvc:
+#   instances:
+#     grafana:
+#       preset: grafana
+#       vars:
+#         # Sets the admin password through the grafana CLI (stdin, not argv) on
+#         # every run. Omit to keep Grafana's own. A secret.
+#         admin_password: "{pillar:grafana:admin_password}"
+#       nginx:
+#         manage: true
+#         vhosts:
+#           grafana:
+#             upstream: "127.0.0.1:3000"
+#             names: [grafana.example.com]
+#             acme_account: example_com

@@ -11,6 +11,16 @@ recognises the old shape itself, which says more than a version number could.
 
 ## 0.2
 
+### Reference
+
+- `pillar.example` is now the key reference: every setting with its default
+  and whether it is required, plus two complete instances without a preset.
+  Each bundled preset ends with an "Expected usage" section.
+- `presets/generic.yaml` is gone. It only documented keys (inert as a preset)
+  and duplicated `pillar.example`. An instance with `preset: generic` renders
+  the same as before: a preset with no bundled file is empty, and `{type}`
+  still defaults to the preset name.
+
 ### State and rendering corrections
 
 - Units are activated by the `appsvc-unit` script, run from `salt://` by

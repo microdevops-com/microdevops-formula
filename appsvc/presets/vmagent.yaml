@@ -68,3 +68,22 @@ systemd:
 
 nginx:
   manage: false
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# vmagent collects the `scrape` jobs of every instance on the host that
+# names it in `scrape.vmagent` (the exporter presets default to ["*"]), into
+# promscrape.yml. The preset writes to vmserver on 127.0.0.1:8428. All keys:
+# pillar.example.
+#
+# appsvc:
+#   instances:
+#     vmagent:
+#       preset: vmagent
+#       svc:
+#         args:                 # merged by flag name
+#           - remoteWrite.url: "https://vm.example.com/api/v1/write"
+#       scrape:
+#         vmagent: ["*"]        # scrape itself too (off by default)
+#     exporter_node:            # a producer limited to this vmagent only
+#       preset: exporter_node
+#       scrape: {vmagent: [vmagent]}

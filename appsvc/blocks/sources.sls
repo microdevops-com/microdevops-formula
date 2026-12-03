@@ -14,7 +14,7 @@ Git = StateFactory("git")
 
 def sources(prefix, settings):
     """Clone/update the git checkouts declared in `settings["sources"]` (a keyed
-    map; see presets/generic.yaml). `once: true` -> git.cloned (clone if
+    map; see pillar.example). `once: true` -> git.cloned (clone if
     missing, never update); otherwise git.latest.
 
     Returns {key: Git(<state id>)} - a dict, not a list, because commands'

@@ -61,3 +61,19 @@ systemd:
         # -> $STATE_DIRECTORY, where the restart-loop state lives.
         StateDirectory: "appsvc/{name}"
         WorkingDirectory: "{install_dir}"
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# Alert settings and checks go in redis_check.yaml; its keys are in
+# files/scripts/redis_check/redis_check.yaml.example. All keys: pillar.example.
+#
+# appsvc:
+#   instances:
+#     redis_check:
+#       preset: redis_check
+#       config:
+#         redis_check.yaml:
+#           contents:
+#             alert:
+#               client: example
+#             redis:
+#               uri: "redis://127.0.0.1:6380/0"

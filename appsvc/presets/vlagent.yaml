@@ -54,3 +54,17 @@ systemd:
 
 nginx:
   manage: false
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# The preset ships to vlserver on 127.0.0.1:9428; point remoteWrite.url
+# elsewhere for a remote one. All keys: pillar.example.
+#
+# appsvc:
+#   instances:
+#     vlagent:
+#       preset: vlagent
+#       svc:
+#         args:                 # merged by flag name
+#           - remoteWrite.url: "https://logs.example.com/insert/jsonline"
+#       scrape:
+#         vmagent: ["*"]        # self-monitoring by the local vmagent (off by default)

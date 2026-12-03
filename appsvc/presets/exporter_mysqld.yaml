@@ -52,3 +52,24 @@ systemd:
 
 nginx:
   manage: false
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# mysqld_exporter needs a MySQL account: by upstream default it reads
+# --config.my-cnf (~/.my.cnf of the user, root here). Any local vmagent scrapes
+# it. All keys: pillar.example.
+#
+# appsvc:
+#   instances:
+#     exporter_mysqld:
+#       preset: exporter_mysqld
+#       svc:
+#         args:                 # merged by flag name (args_prefix "--")
+#           - config.my-cnf: "{install_dir}/.my.cnf"
+#       config:
+#         my.cnf:
+#           name: "{install_dir}/.my.cnf"
+#           mode: "600"
+#           contents: |
+#             [client]
+#             user = exporter
+#             password = {pillar:mysql:users:exporter:password}

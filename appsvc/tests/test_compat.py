@@ -124,6 +124,24 @@ def test_pillar_example_units_plan():
         settings = deep_format(merge(defaults, preset, instance), {"name": name})
         plans[name] = systemd_plan(settings.get("systemd"), name)
     check_unit_names(plans)
-    assert [u["name"] for u in plans["plain_script"]] == ["appsvc_plain_script_main", "plain-script-report"]
-    assert plans["custom_exporter"][0]["name"] == "appsvc_custom_exporter"
-    assert plans["crm"] == []
+    assert plans["example"] == []
+    assert [u["name"] for u in plans["custom_exporter"]] == ["appsvc_custom_exporter"]
+    assert [(u["name"], u["delete"]) for u in plans["shop"]] == [
+        ("appsvc_shop_consumer", False), ("appsvc_shop_old_worker", True)]
+
+
+def test_pillar_example_documents_every_key():
+    # pillar.example is the key reference: a key the code accepts but the file
+    # never mentions (commented or not) is an undocumented feature.
+    from appsvc_lib import app, core, runtimes, systemd, web
+    text = open(os.path.join(os.path.dirname(__file__), "..", "pillar.example")).read()
+    keys = set(SETTINGS_KEYS) - {"name", "resolve_cache_ttl"}
+    keys |= set(core.FILTER_KEYS) - {"name", "preset"}
+    for group in (core.INSTALL_DIR_KEYS, core.HOME_KEYS, app.SOURCE_KEYS, app.DIR_KEYS,
+                  app.CRON_KEYS, runtimes.NVM_KEYS, runtimes.PYENV_KEYS, runtimes.ENV_SH_KEYS,
+                  runtimes.TOOL_KEYS, systemd.SYSTEMD_KEYS, systemd.SYSTEMD_UNIT_KEYS,
+                  web.PHP_POOL_KEYS, web.PHP_LOG_KEYS, web.NGINX_VHOST_KEYS,
+                  web.NGINX_LOG_KEYS, web.LOGROTATE_KEYS):
+        keys |= set(group)
+    missing = sorted(k for k in keys if not re.search(r"\b{}:".format(re.escape(k)), text))
+    assert missing == []

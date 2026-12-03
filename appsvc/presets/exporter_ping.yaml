@@ -75,3 +75,18 @@ systemd:
 
 nginx:
   manage: false
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# The target list lives in config.yaml. Any local vmagent scrapes it. All keys:
+# pillar.example.
+#
+# appsvc:
+#   instances:
+#     exporter_ping:
+#       preset: exporter_ping
+#       config:
+#         config.yaml:
+#           contents:
+#             targets:          # a list replaces the preset's wholesale
+#               - 1.1.1.1
+#               - gw.example.com

@@ -17,10 +17,9 @@ salt 'minion-id' state.apply appsvc
 salt 'minion-id' state.apply appsvc test=True
 ```
 
-See `pillar.example` for the full pillar shape, available placeholders, and
-worked examples (a minimal instance, two independent instances of the same
-preset side by side, a direct-URL fetch, Grafana from its standalone tarball,
-and a no-preset custom instance).
+See `pillar.example` for every setting (default, required or optional) and the
+placeholders, with two complete instances without a preset. Usage of a bundled
+preset is at the end of `presets/<preset>.yaml`.
 
 ## How an instance is resolved
 
@@ -227,7 +226,7 @@ Without a mapping, appsvc leaves the directory mode unmanaged.
 | `tools` | `tools` | single-file downloads (composer & co.) from a keyed map: `source`, optional `source_hash` (else no verification), `target` (default `{tools_dir}/<key>`), `mode` (quoted string, default `"755"`). Owned by the instance user. Refs join `changed` |
 | `env_sh` | `shell_env` (optional overrides) | one generated file putting active nvm / pyenv / tools on PATH (`{env_sh}`: `{home}/.appsvc/<instance>.sh`, or `/etc/profile.d/appsvc-<instance>.sh` for root). For a non-root user a source line is **prepended** to `{home}/.bashrc` (`shell_env.profile` overrides, `false` disables) - prepended because Ubuntu's `.bashrc` returns early for non-interactive shells, which is how CI deploys over ssh run. Written only when nvm/pyenv/tools is active; not in `changed` |
 | `sources` | `sources` | git checkouts from a keyed map: `git.latest` by default, `git.cloned` (clone if missing, never update) with `once: true`. `target` must be absolute after expansion (use `{home}`, not `~`). `force_reset` is **not** defaulted: a dirty tree fails loud instead of being discarded. Returns per-key refs; a change restarts the service (`changed` contract) and gates `commands.onchanges` |
-| `commands` | `commands` | run ordered one-shot commands; `phase: pre\|post` controls before/after service start (default post), `when_set` gates on a truthy value in the merged `vars`, `stdin` supports secrets, `onchanges: [sources:<key>]` (or `[sources]`) runs the command only when that source changed (see the trap in `presets/generic.yaml`). Commands run as the instance user (`user.name`, like `sources`); `runas: root` or another account overrides it |
+| `commands` | `commands` | run ordered one-shot commands; `phase: pre\|post` controls before/after service start (default post), `when_set` gates on a truthy value in the merged `vars`, `stdin` supports secrets, `onchanges: [sources:<key>]` (or `[sources]`) runs the command only when that source changed (see the trap in `pillar.example`). Commands run as the instance user (`user.name`, like `sources`); `runas: root` or another account overrides it |
 | `cron` | `cron` | crontab entries from a keyed map (`schedule` = five fields or one `@special`, `cmd`, `user` default the instance user, `comment`, `disabled`, `absent`), tagged with identifier `appsvc_<instance>_<key>`. Removing an entry from pillar does NOT remove it from the crontab. Set `absent: true` to remove by identifier, including special schedules. Supply `schedule` to narrow the removal |
 | `php_fpm` | `php_fpm` | php-fpm **pools only** (never installs PHP) from the keyed map `php_fpm.pools`: one `/etc/php/<ver>/fpm/pool.d/<name>.conf` per pool (`version` is required and must be a quoted string; `name`, `user`/`group`, `listen`, `listen_*`, `log.error` (`php_admin_value[error_log]`), `log.slow` (php-fpm `slowlog`, with `log.slow_timeout` default 10 seconds - or a `"5s"`/`"1m"` string - and `log.slow_trace_depth` default 0; both used only with `log.slow`), raw `config` lines). `php_fpm.defaults` is merged under every pool (the pool wins), with `{pool}` (key), `{pool_name}` (resolved name, default `<instance>_<key>`) and `{php_version}` filled in; `defaults.yaml` carries the slowlog tuning there. Plus one `php-fpm<ver> -t && systemctl reload php<ver>-fpm` per version, only on a pool-file change (`reload: false` opts out). Removing a pool from pillar does NOT delete its file. The pool plan supplies `{pool_key: socket}` to nginx templates. No-op without pools |
 | `systemd_unit` | `systemd` | one `/etc/systemd/system/<name>.service` per key of the keyed map `systemd.units`, each merged over `systemd.defaults` (`{Unit,Service,Install}` + `name`, default `"appsvc_{name}_{unit}"`; bundled presets pin `name: "appsvc_{name}"` on their `main` unit). Every kept unit is enabled & (re)started by `appsvc-unit` (see below) and restarts on `watch` changes; `delete: true` stops, disables and removes a unit once, while a unit dropped from pillar is left alone. `{unit}` (key) and `{unit_name}` (resolved name) work inside a unit. Unit names must be unique across all instances, `.service` only, no `@`, no distro names (`nginx`, `php*-fpm`, ...). `scope: user` makes it a user unit (see below). No units, or `systemd.manage: false`, renders nothing |
@@ -363,6 +362,6 @@ Bundled, ready-to-use type configs (`vlserver`, `vlagent`, `vmserver`,
 what differs from the bundled defaults (typically just `install_dir`, `user`,
 `svc.version`, and `nginx`).
 
-`presets/generic.yaml` is a safe, mostly-commented reference preset documenting
-the full current feature surface: fetch/version resolution, config rendering,
-commands syntax, systemd, nginx, user/SSH, and placeholder behavior.
+`pillar.example` lists every setting with its default and whether it is
+required, plus complete instances without a preset. Each bundled preset ends
+with an "Expected usage" section: the pillar a typical instance of it needs.

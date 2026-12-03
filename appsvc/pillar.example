@@ -1,268 +1,395 @@
-# appsvc - run N instances of a service or application
-# (VictoriaMetrics, VictoriaLogs, Grafana, exporters, Python daemons, apps, ...)
-# under systemd, each independently configured.
+# appsvc - pillar reference
 #
-# Resolution, see appsvc/init.sls / readme.md for the full story. Pass 1 merges
-# and formats EVERY instance; pass 2 gathers cross-instance scrape jobs and
-# dispatches the selected subset:
-#   1. each instance is merged:
-#      settings = merge(appsvc/defaults.yaml, presets/<preset>.yaml, <instance>)
-#      - everything here merges deep-dict-wise / replaces-wholesale, EXCEPT
-#        structured svc.args, which is merged by flag name (merge_args in
-#        lib/core.py), so an instance can override e.g. just httpListenAddr from a
-#        preset's args without restating storageDataPath/retentionPeriod/... too
-#        (string entries inside args lists are literal tokens; top-level raw
-#        string args replace wholesale)
-#   2. Vars and identity placeholders expand in release inputs before lookup.
-#      Only selected instances query the release resolver. Instance settings
-#      then expand against the release identity, grains, and vars, followed
-#      by a second phase for derived values such as exec, args, and user_name.
-#      Scrape stanzas use their producer's scope.
-#   3. if `scrape_collect` is set, the (now-expanded) jobs from matching
-#      instances' `scrape` stanzas are appended to the configured config path.
-#   4. building blocks run in order: user/ssh, install_dir, dirs, pyenv, nvm, tools,
-#      env_sh, sources, config,
-#      svc (fetch), venv, php_fpm, commands(pre), systemd, commands(post), cron, nginx,
-#      logrotate.
-#      dirs precede sources (a checkout's parent exists), sources precede
-#      config (a config entry can write into a checkout). install_dir runs
-#      ahead of config on purpose (a config entry with makedirs would otherwise
-#      create the install dir root-owned before the service user's ownership
-#      lands), and even without a svc block at all - e.g. a venv-only instance.
-#      venv runs after fetch - its requirements_files may point at a
-#      requirements.txt that arrives inside the fetched archive.
+# Every setting appsvc understands, with its default and whether it is
+# required. Uncommented keys are required (in the shape shown); commented keys
+# are optional and show their default. readme.md explains how an instance is
+# resolved; presets/<preset>.yaml each end with an "Expected usage" section
+# (ready-made services: vlserver, vlagent, vmserver, vmagent, vmauth, grafana,
+# exporter_node, exporter_mysqld, exporter_redis, exporter_ping, redis_check,
+# rabbitmq_check). The second half of this file is complete instances without
+# a preset.
 #
-# Available placeholders (anywhere in an instance's settings):
-#   {name}          instance key (the dict key under appsvc:instances)
-#   {type}          preset name, or {name} if no preset is used
-#   {version}       svc.version, resolved if it was "latest"
+# Layers, merged per instance (the later wins):
+#   defaults.yaml -> presets/<preset>.yaml -> appsvc:presets:<preset> -> appsvc:instances:<name>
+# Mappings merge key by key; lists and strings replace wholesale, except
+# structured `svc.args`, which merge by flag name.
+#
+# Placeholders - usable in any string of an instance's settings:
+#   {name}          the instance key
+#   {type}          `type`, default: the preset name, else {name}
+#   {version}       svc.version, resolved when "latest"
 #   {tag}           release tag (usually == version, e.g. "v1.9.0")
-#   {tag_vstrip}    {tag} with a leading "v" stripped (e.g. "1.9.0")
-#   {osarch}        GOARCH-style arch (amd64/arm64/...)
-#   {kernel_lower}  lowercased kernel grain (e.g. "linux")
+#   {tag_vstrip}    {tag} without a leading "v" ("1.9.0")
+#   {osarch}        GOARCH-style arch: amd64, arm64, ...
+#   {kernel_lower}  lowercased kernel grain ("linux")
 #   {cpuarch}       cpuarch grain
-#   {grain_id}      minion id (grains:id), e.g. "host.dc1.example"
-#   {install_dir}   resolved install_dir (2nd pass only)
-#   {exec}          resolved svc.exec path (2nd pass only)
-#   {args}          svc.args rendered with svc.args_prefix plus literal string tokens (2nd pass only)
-#   {user_name}     resolved user.name, default "root" (2nd pass only)
-#   {user_group}    resolved user.group, default {user_name} (2nd pass only)
-#   {svc_target}    resolved fetch destination when svc.source is set, else ""
-#                   (2nd pass only) - what makes ExecStart: "... {svc_target}"
-#                   work for a kind: file instance without repeating the path
-#   {home}          user.home if set, else /root for root, else /home/<user.name>
-#                   (2nd pass only)
-#   {venv_dir}      resolved venv.dir, e.g. "{install_dir}/venv" (2nd pass
-#                   only) - {venv} is a settings key, not a placeholder
-#   {nvm_dir}       nvm checkout: {home}/.nvm for a non-root user.name, /usr/local/nvm
-#                   for root; an explicit nvm.dir wins (2nd pass only)
-#   {pyenv_root}    {home}/.pyenv, or /usr/local/pyenv for root; pyenv.root wins
-#   {tools_dir}     {home}/.local/bin, or /usr/local/bin for root
-#   {env_sh}        {home}/.appsvc/<name>.sh, or /etc/profile.d/appsvc-<name>.sh
-#                   for root; shell_env.path wins. Always defined, even without
-#                   nvm/pyenv/tools: e.g. cmd ". {env_sh} && composer install"
-#   {<var>}         any key under `vars`: appsvc:vars (all instances), a preset's
-#                   vars, the instance's vars - the later layer wins. Other
-#                   top-level settings keys are NOT placeholders (compat error).
-#   {pillar:a:b}    the pillar value at a:b, resolved before everything else
-
+#   {grain_id}      minion id
+#   {install_dir}   resolved install_dir
+#   {exec}          resolved svc.exec
+#   {args}          svc.args rendered with svc.args_prefix
+#   {user_name}     user.name (default root)
+#   {user_group}    user.group (default {user_name})
+#   {home}          user.home, else /root for root, else /home/<user.name>
+#   {svc_target}    where the fetch puts svc.source (kind: file's target), else ""
+#   {venv_dir}      venv.dir
+#   {nvm_dir} {pyenv_root} {tools_dir} {env_sh}
+#                   runtime paths: under {home} for a non-root user, global for
+#                   root (/usr/local/nvm, /usr/local/pyenv, /usr/local/bin,
+#                   /etc/profile.d/appsvc-<name>.sh); nvm.dir / pyenv.root /
+#                   shell_env.path override
+#   {<var>}         any key under `vars` (see below)
+#   {pillar:a:b:c}  the pillar value at a:b:c, resolved first; a string that is
+#                   exactly one reference keeps the value's type. A missing path,
+#                   a non-scalar value or one containing a {placeholder} fails
+#                   the render
+# Only inside their own entry: {confname} (config), {unit} {unit_name}
+# (systemd.units), {vhost} {vhost_name} (nginx.vhosts), {pool} {pool_name}
+# {php_version} (php_fpm.pools), {file} {binary} (svc.tar / move / version_check).
+# Other top-level settings keys are not placeholders.
 
 appsvc:
 
-  # Optional GitHub API token for `version: latest` resolution (github resolver).
-  # Lifts the unauthenticated 60 req/hr/IP limit to 5000/hr - the fix for minions
-  # rendering behind a shared NAT egress IP, where the on-disk resolve cache can't
-  # be shared (see WHITEPAPER.md §10). Sent only to api.github.com, never to other
-  # resolvers' endpoints. A secret - keep it in secured/encrypted pillar.
-  # github_token: ghp_xxxxxxxxxxxxxxxxxxxx
+  # github_token: ""            # optional, default none. GitHub API token for
+  #                             # `version: latest` (5000 instead of 60 req/hr per IP;
+  #                             # needed behind a shared NAT). Sent only to
+  #                             # api.github.com. A secret.
 
-  # Scope a single `state.apply` to a subset of instances. Usually typed on the
-  # CLI, not stored here:
-  #   state.apply appsvc pillar='{appsvc: {filter: "name: vm* *gra*; preset: exporter*"}}'
-  # Semicolon-separated "<key>: <glob>..." clauses; keys are name or preset
-  # (anything else fails loud). Union semantics: an instance applies if its name
-  # matches any name glob OR its preset matches any preset glob. All other
-  # instances are still merged (so a selected vmagent gathers every exporter's
-  # scrape job) but not dispatched. Omit to apply all instances.
-  # `block:` narrows the apply further to some blocks of the selected instances
-  # (exact names: user install_dir dirs pyenv nvm tools shell_env sources config
-  # svc venv php_fpm commands systemd cron nginx logrotate). Without name/preset
-  # it applies those blocks of every instance:
-  #   state.apply appsvc pillar='{appsvc: {filter: "name: mt-argon; block: cron"}}'
-  # filter: "name: vm*"
+  # filter: ""                  # optional, default: every instance. Usually given on
+  #                             # the CLI to scope one apply:
+  #                             #   pillar='{appsvc: {filter: "name: vm* *gra*; block: cron"}}'
+  #                             # `name: <globs>` / `preset: <globs>` select instances
+  #                             # (union); `block: <names>` applies only those blocks:
+  #                             # user install_dir dirs pyenv nvm tools shell_env
+  #                             # sources config svc venv php_fpm commands systemd cron
+  #                             # nginx logrotate. Unselected instances are still merged
+  #                             # (scrape collection, unit-name checks) but not applied.
 
-  # Operator-defined placeholders, usable as {key} in any settings string just
-  # like {name}/{type}/... appsvc:vars is shared by every instance; a preset
-  # and an instance can set their own `vars:` (same shape), and the later layer
-  # silently wins. Values are strings or numbers and may use placeholders,
-  # including other vars and phase-2 ones ({install_dir}, {home}). A var can't
-  # take a reserved name (name/type/install_dir/user_name/...): set the setting
-  # itself. A cycle between vars fails the render.
-  # A value may read pillar: {pillar:a:b:c} is the pillar value at a:b:c (any
-  # settings string; a missing path fails the render). With `when_pillar` on an
-  # instance (or its preset), the instance is skipped unless that path exists
-  # and is non-empty - see readme.md, "How an instance is resolved".
-  # vars:
+  # vars: {}                    # optional, default none. Placeholders for every
+  #                             # instance, under the preset's and the instance's own
+  #                             # `vars`. Values: strings or numbers; may use other
+  #                             # placeholders. A reserved name (name, install_dir,
+  #                             # user_name, ...) or a cycle fails the render.
   #   dc: eu-west-1
   #   remote_write: "https://vm.{dc}.example.com/api/v1/write"
-  #   rmq_pass: "{pillar:rabbitmq:admin:password}"
 
-  # Per-preset overrides, deep-merged over the bundled salt://appsvc/presets/
-  # files - only specify what differs. Omit a preset entirely to use it as-is.
-  presets:
-    vlserver:
-      svc:
-        version: v1.9.0   # pin instead of tracking "latest"
+  # presets:                    # optional, default none. Overrides deep-merged over a
+  #                             # bundled presets/<preset>.yaml for every instance that
+  #                             # uses it; same keys as an instance, no `preset`.
+  #   vlserver:
+  #     svc: {version: v1.9.0}
 
-  instances:
+  instances:                    # required: one entry per instance
 
-    # --- minimal: a single VictoriaLogs instance, defaults all the way ---
-    vlserver:
-      preset: vlserver
-      install_dir: "/opt/services/{type}/{name}"
-      user:
-        manage: true
-        name: vlogs
-        group: vlogs
-      svc:
-        version: latest
+    example:                    # required: the instance key ({name}) - [A-Za-z0-9_.-]
 
-    # --- a second, independent instance of the same preset on the same host ---
-    vlserver_b:
-      preset: vlserver
-      install_dir: "/opt/services/{type}/{name}"
-      user:
-        manage: true
-        name: vlogs-secondary
-        group: vlogs-secondary
-      svc:
-        version: v1.8.0
-        # args is merged with the preset's by flag name (merge_args in lib/core.py)
-        # rather than replaced wholesale, so overriding just the listen address
-        # here still keeps the preset's storageDataPath/retentionPeriod intact.
-        args:
-          - httpListenAddr: "127.0.0.1:9429"
-      nginx:
-        manage: true
-        # One entry per server group. `name` keeps the sites-available file and
-        # ACME cert path stable ("vlserver_b" = this instance's old default).
-        # auth_basic is per vhost: one htpasswd file keyed on the vhost name.
-        vhosts:
-          # ACME DNS: write only acme_account; the block derives ssl_cert/
-          # ssl_key from /opt/acme/cert/<name>_<first-name>_{fullchain.cer,key.key}.
-          # The account must exist in pillar["acme"] and be applied by the acme
-          # state; appsvc does not manage acme accounts.
-          public:
-            name: vlserver_b
-            upstream: "127.0.0.1:9429"
-            names: [logs.example.com]
-            acme_account: example_com
-            auth_basic:
-              - username: admin
-                password: change-me
-          # Operator-supplied certs:
-          internal:
-            upstream: "127.0.0.1:9429"
-            names: [logs-internal.example.com]
-            ssl_cert: /etc/ssl/certs/internal.fullchain.pem
-            ssl_key: /etc/ssl/private/internal.key
-          # No TLS -> HTTP only:
-          plain:
-            upstream: "127.0.0.1:9429"
-            names: [logs-plain.example.com]
+      # ── identity ──────────────────────────────────────────────────────────────
+      # preset: vmagent         # optional, default none (everything from here). A
+      #                         # bundled presets/<preset>.yaml
+      # type: my_service        # optional, default: the preset name, else {name}
+      install_dir: "/opt/services/{type}/{name}"   # required unless the preset sets
+      #                         # it. A path, or {name, user, group, mode} (owner
+      #                         # default: the instance user; mode of the dir itself,
+      #                         # unset = unmanaged), or null for none
+      # cache_dir: /var/cache/salt/appsvc   # optional, default shown: where the
+      #                         # minion caches downloaded archives
+      # when_pillar: rabbitmq:admin:password   # optional, default none. A pillar path
+      #                         # or a list of them: the instance is skipped (as if not
+      #                         # in pillar) unless every path exists and is non-empty.
+      #                         # Must be literal (no {pillar:...}). null turns off a
+      #                         # preset's gate
+      # vars:                   # optional, default none. This instance's placeholders,
+      #   rmq_pass: "{pillar:rabbitmq:admin:password}"   # over appsvc:vars and the preset's
 
-    # --- VictoriaMetrics from a direct URL instead of "latest"/a tag ---
-    vmserver:
-      preset: vmserver
-      install_dir: "/opt/services/{type}/{name}"
-      user:
-        manage: true
-        name: vmserver
-        group: vmserver
-      svc:
-        source: "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.101.0/victoria-metrics-linux-amd64-v1.101.0.tar.gz"
-        source_hash: "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.101.0/victoria-metrics-linux-amd64-v1.101.0_checksums.txt"
-        version: v1.101.0
-      config:
-        main:
-          name: "{install_dir}/scrape.yml"
-          # Optional format: yaml (default), ini, json.
-          contents:
-            global:
-              scrape_interval: 30s
+      # ── user ──────────────────────────────────────────────────────────────────
+      # user:
+      #   manage: false         # optional, default false: run as an existing account
+      #                         # (no user/ssh states); true creates it
+      #   name: root            # optional, default root
+      #   group: root           # optional, default: user.name
+      #   home: "/home/<name>"  # optional, default /root for root, else /home/<name>.
+      #                         # Or {name, group, mode} for per-site isolation (readme:
+      #                         # Directory isolation)
+      #   groups: []            # optional, default none: supplementary groups
+      #   shell: /bin/bash      # optional; any other user.present argument passes
+      #   system: true          #   through too (uid, gid, createhome, ...)
 
-    # --- vmagent from the vmutils archive, remote-writing to VictoriaMetrics ---
-    vmagent:
-      preset: vmagent
-      install_dir: "/opt/services/{type}/{name}"
-      user:
-        manage: true
-        name: vmagent
-        group: vmagent
-      svc:
-        # args is merged by flag name, so overriding only remoteWrite.url keeps
-        # the preset's tmpDataPath/httpListenAddr/promscrape.config flags.
-        args:
-          - remoteWrite.url: "http://127.0.0.1:8428/api/v1/write"
-      # The preset's scrape_collect appends matching producers' literal scrape
-      # jobs into config.promscrape.yml.contents.scrape_configs. It also ships
-      # its own vmagent self-scrape job.
+      # ssh:                    # optional, default none. Only with user.manage: true
+      #   keys:                 # optional: private keys -> {home}/.ssh/<key> (600),
+      #     id_ed25519: |       #   the .pub derived once. A secret
+      #       -----BEGIN OPENSSH PRIVATE KEY-----
+      #       ...
+      #   authorized_keys:      # optional: lines of {home}/.ssh/authorized_keys
+      #     - "ssh-ed25519 AAAA... operator@example"
+      #   config: |             # optional: {home}/.ssh/config, verbatim
+      #     Host gitlab.example.com
+      #       IdentitiesOnly yes
+      #   known_hosts:          # optional
+      #     hosts:              # "host[:port[:enc[:key]]]", enc default ssh-ed25519; no
+      #       - gitlab.example.com:22   #   key -> fetched from the host
+      #     config: "{home}/.ssh/known_hosts"   # optional, default shown
+      #     timeout: 5          # optional, default 5 (seconds, key fetch)
 
-    # --- Prometheus Node Exporter from the official GitHub release tarball ---
-    exporter_node:
-      preset: exporter_node
-      install_dir: "/opt/services/{type}/{name}"
-      user:
-        manage: true
-        name: exporter_node
-        group: exporter_node
-      svc:
-        args:
-          # exporter_node preset sets args_prefix: "--".
-          - web.listen-address: "127.0.0.1:9100"
-      # Override the preset's vmagent: ["*"] default to narrow this producer to
-      # one local vmagent instance.
-      #
-      # scrape.config is expanded like any other config, in the PRODUCER's own
-      # scope (a job is declared here yet rendered into the consumer's config),
-      # so {name}/{type}/{grain_id}/{install_dir}/... all work. One caveat: under
-      # appsvc:filter, {version}/{tag} of a producer NOT in the selected subset
-      # stay unresolved (resolution is gated to selected instances) until a full
-      # apply. For values outside the placeholder set, use Salt jinja IN PILLAR
-      # (rendered before appsvc; pillar only, not a bundled presets/*.yaml, which
-      # is yaml.safe_load'd) - e.g. {{ grains["fqdn"] }}.
-      scrape:
-        vmagent: ["metrics"]
-        config:
-          - job_name: node
-            static_configs:
-              - targets:
-                  - "127.0.0.1:9100"
-                labels:
-                  instance: "{grain_id}"
+      # ── directories ───────────────────────────────────────────────────────────
+      # Log directories of php_fpm/nginx logs need no entry: they are created when
+      # missing (instance user, 755). An entry here for the same path wins.
+      # dirs:                   # optional, default none. Keyed map; a string value is
+      #                         # shorthand for {name: <path>}. Not inside a `sources`
+      #                         # target (the render fails: it would block the clone)
+      #   sessions: /var/lib/php/app-sessions
+      #   data:
+      #     name: "{install_dir}/data"   # required, absolute
+      #     user: "{user_name}"  # optional, default: the instance user
+      #     group: "{user_group}"   # optional, default: the instance group
+      #     mode: "755"         # optional, default "755"; a quoted string
+      #     makedirs: true      # optional, default true
+      #     recurse: false      # optional, default false; true: owner/group recursively
 
-    # --- Grafana from the official standalone tarball ---
-    grafana:
-      preset: grafana
-      install_dir: "/opt/services/{type}/{name}"
-      vars:
-        # Set Grafana's admin password (secured/encrypted pillar - it reaches the
-        # grafana CLI via stdin, not argv). Omit to leave Grafana's default.
-        admin_password: "change-me"
-      user:
-        manage: true
-        name: grafana
-        group: grafana
-      nginx:
-        manage: true
-        vhosts:
-          grafana:
-            name: grafana
-            upstream: "127.0.0.1:3000"
-            names: [grafana.example.com]
-            acme_account: example_com
+      # ── runtimes ──────────────────────────────────────────────────────────────
+      # Per user under {home} for a non-root user, else global. Inert without
+      # `versions` (a list of QUOTED strings; the first is the default).
+      # nvm:
+      #   versions: ["20"]      # required to install anything
+      #   rev: v0.40.1          # optional, default shown (nvm git tag)
+      #   dir: "{nvm_dir}"      # optional, default {nvm_dir}
+      #   repo: https://github.com/nvm-sh/nvm.git   # optional, default shown
+      #   build_pkgs: [git, curl]   # optional, default shown; [] skips
+      # pyenv:
+      #   versions: ["3.12.4"]  # required to install anything
+      #   rev: v2.4.0           # optional, default shown
+      #   root: "{pyenv_root}"  # optional, default {pyenv_root}
+      #   repo: https://github.com/pyenv/pyenv.git  # optional, default shown
+      #   build_pkgs: [...]     # optional, default: the build deps in defaults.yaml; [] skips
+      # tools:                  # optional, default none. Single-file downloads
+      #   composer:
+      #     source: https://getcomposer.org/download/2.8.6/composer.phar   # required
+      #     source_hash: https://getcomposer.org/download/2.8.6/composer.phar.sha256sum
+      #                         # optional, default none (unverified)
+      #     target: "{tools_dir}/composer"   # optional, default {tools_dir}/<key>
+      #     mode: "755"         # optional, default "755"
+      # shell_env:              # optional. With any runtime or tool active, one file
+      #                         # ({env_sh}) puts them on PATH: cmd: ". {env_sh} && ..."
+      #   path: "{env_sh}"      # optional, default {env_sh}
+      #   profile: "{home}/.bashrc"   # optional, default for a non-root user: sourced
+      #                         # at the top of it; false: don't touch it. Root: none
 
-    # --- no preset at all: every building block driven straight from pillar ---
+      # ── code ──────────────────────────────────────────────────────────────────
+      # sources:                # optional, default none. Git checkouts, cloned as the
+      #                         # instance user; a change restarts the units
+      #   backend:
+      #     git: git@gitlab.example.com:group/backend.git   # required
+      #     target: "{install_dir}/backend"   # required, absolute
+      #     once: false         # optional, default false; true: clone if missing,
+      #                         # never update (git.cloned)
+      #     branch: master      # optional, default: the remote's HEAD
+      #     identity: "{home}/.ssh/id_ed25519"   # optional, default: ssh's own
+      #     # With once: false only (git.latest), each optional, Salt's default:
+      #     rev: master         # default: branch
+      #     depth: 1
+      #     submodules: false
+      #     force_reset: false  # NOT true: a dirty tree fails instead of being wiped
+      #     force_checkout: false
+      #     force_clone: false
+      #     force_fetch: false
+
+      # ── fetch: a binary, an archive or a script ───────────────────────────────
+      # svc:                    # optional, default none (no fetch)
+      #   source: "https://github.com/o/r/releases/download/{tag}/app-linux-{osarch}.tar.gz"
+      #                         # required to fetch: URL or salt://
+      #   source_hash: "https://github.com/o/r/releases/download/{tag}/checksums.txt"
+      #                         # optional, default none (unverified)
+      #   version: latest       # optional: a version, or "latest" (resolved)
+      #   version_resolver: github   # optional, default github: /releases/latest of
+      #                         # the repo in `source`; github_versionsort: the highest
+      #                         # release tag; grafana: grafana.com API, fills source
+      #   kind: archive         # optional, default inferred: archive for .tar(.gz|.bz2|
+      #                         # .xz|.zst)/.tgz/.tbz2/.txz or with `tar`, else file.
+      #                         # .zip/.7z/.rar/.gz/.bz2/.xz fail the render
+      #   exec: "{install_dir}/app"   # optional: the command line's binary ({exec});
+      #                         # its first token is chmod 755'd and is {binary}
+      #   args_prefix: "-"      # optional, default "-": structured args render
+      #                         # "<prefix>key=value"; "--" for long options
+      #   args:                 # optional, default none ({args}). A list of one-key
+      #     - web.listen-address: "127.0.0.1:9100"   # maps (merged by flag name across
+      #     - livereload:       #   layers; null value = bare flag) and literal strings,
+      #     - "--verbose"       #   or one raw string (replaces wholesale)
+      #   data_dirs:            # optional, default none: made service-user-owned
+      #     - "{install_dir}/data"   # (recursively) after the fetch
+      #   # kind: archive only -
+      #   tar:                  # optional, default: extract everything
+      #     args: "--strip-components=1"   # optional: extra tar flags
+      #     unpack: "app-{tag}"   # optional: member(s) to extract
+      #   move:                 # optional: rename after extraction ({file} = archive)
+      #     src: "{install_dir}/app-prod"
+      #     dst: "{install_dir}/app"
+      #   version_check: "[[ $({binary} --version 2>&1) =~ {tag_vstrip} ]]"
+      #                         # optional, default none: exit 0 = already current, skip
+      #                         # extraction. Without it or version_stamp the archive
+      #                         # re-extracts and the units restart on every run
+      #   version_stamp: false  # optional, default false; true: {install_dir}/
+      #                         # .appsvc_version records the extracted tag
+      #   executable: "{install_dir}/app"   # optional, default: exec's first token;
+      #                         # false for none
+      #   # kind: file only -
+      #   target: "{install_dir}/<basename of source>"   # optional, default shown
+      #   mode: "755"           # optional, default "755"
+
+      # ── Python venv ───────────────────────────────────────────────────────────
+      # venv:                   # optional
+      #   manage: false         # optional, default false; true builds {venv_dir}
+      #   dir: "{install_dir}/venv"   # optional, default shown
+      #   python: /usr/bin/python3    # optional, default shown (the OS Python; a pyenv
+      #                         # build: "{pyenv_root}/versions/3.12.4/bin/python")
+      #   pkgs: [python3-venv]  # optional, default shown; [] for a Python with venv
+      #   requirements: []      # optional, default none: inline pip requirements
+      #   requirements_files: []   # optional, default none: absolute paths
+      #   recreate_on_change: true   # optional, default true: rebuild (--clear) when
+      #                         # the requirements change; false: pip install in place
+      #   upgrade_pip: false    # optional, default false
+      #   pip_args: ""          # optional, default none: e.g. "--index-url https://..."
+
+      # ── config files ──────────────────────────────────────────────────────────
+      # config:                 # optional, default none. One file per key ({confname});
+      #                         # a change restarts the units. Inside a `sources` target
+      #                         # it waits for that clone
+      #   app.yml:
+      #     name: "{install_dir}/{confname}"   # required, absolute
+      #     contents: {listen: "127.0.0.1:9000"}   # required unless `source`: a mapping
+      #                         # or list (rendered as `format`) or a string (verbatim)
+      #     format: yaml        # optional, default yaml: yaml, yml, ini, json
+      #     # source: salt://my-formula/files/app.yml.jinja   # instead of contents
+      #     # template: jinja   # optional with source, default jinja
+      #     user: "{user_name}"   # optional, default: the instance user
+      #     group: "{user_group}"   # optional, default: the instance group
+      #     mode: "644"         # optional, default "644"
+      #     makedirs: true      # optional, default true
+
+      # ── php-fpm pools (PHP itself is installed elsewhere) ─────────────────────
+      # php_fpm:
+      #   defaults: {}          # optional: merged under every pool (the pool wins)
+      #   pools:                # optional, default none. One pool.d file per key;
+      #     web:                # reload per PHP version when a pool file changed
+      #       version: "8.3"    # required, a quoted string
+      #       name: "{name}_web"   # optional, default "<instance>_<key>" ({pool_name})
+      #       user: "{user_name}"   # optional, default: the instance user
+      #       group: "{user_group}"   # optional, default: the instance group
+      #       listen: "/run/php/php{php_version}-fpm-{pool_name}.sock"   # optional, default shown
+      #       listen_owner: www-data   # optional, default www-data
+      #       listen_group: www-data   # optional, default www-data
+      #       listen_mode: "0660"   # optional, default "0660"
+      #       log:              # optional, default none: logs are off
+      #         error: "{install_dir}/log/php/web.error.log"   # php_admin_value[error_log]
+      #         slow: "{install_dir}/log/php/web.slow.log"     # slowlog
+      #         slow_timeout: 10    # optional with slow, default 10: seconds, "5s", "1m"
+      #         slow_trace_depth: 0   # optional with slow, default 0
+      #       reload: true      # optional, default true
+      #       config: |         # optional: pool lines appended verbatim
+      #         pm = dynamic
+      #         pm.max_children = 20
+
+      # ── commands ──────────────────────────────────────────────────────────────
+      # commands:               # optional, default none. Run in declaration order; give
+      #                         # them `unless`/`onlyif` when they must not repeat
+      #   deps:
+      #     cmd: "composer install --no-dev"   # required
+      #     phase: post         # optional, default post (after the units are healthy);
+      #                         # pre: before the units start
+      #     runas: "{user_name}"   # optional, default: the instance user; root for root
+      #     cwd: "{install_dir}/backend"   # optional
+      #     onchanges: [sources:backend]   # optional: run only when these sources changed
+      #                         # ([sources] = any). TRAP: a failed run is not retried
+      #                         # until the source changes again
+      #     when_set: setup_enabled   # optional: emit only when vars.<name> is truthy
+      #     unless: "test -d {install_dir}/backend/vendor"   # optional
+      #     onlyif: "test -f composer.json"   # optional
+      #     env: {APP_ENV: prod}    # optional
+      #     stdin: "{secret}"   # optional: for secrets (implies output_loglevel quiet)
+      #     output_loglevel: info   # optional, default Salt's (quiet with stdin)
+
+      # ── systemd units ─────────────────────────────────────────────────────────
+      # systemd:
+      #   manage: true          # optional, default true; false: no units (also a preset's)
+      #   defaults: {...}       # optional: merged under every unit; see defaults.yaml
+      #                         # (Description, StartLimit*, Restart=on-failure,
+      #                         # RestartSec=10, WorkingDirectory, WantedBy)
+      #   units:                # optional, default none. One .service per key
+      #     main:
+      #       name: "appsvc_{name}_{unit}"   # optional, default shown (bundled presets:
+      #                         # "appsvc_{name}"). Host-unique, no `@`, no distro names
+      #       scope: system     # optional, default system; user: a user unit of the
+      #                         # (non-root) instance user, systemd >= 248, needs
+      #                         # Install.WantedBy: default.target, no Service.User
+      #       settle: 5         # optional, default 5: seconds the unit must stay healthy
+      #                         # after appsvc (re)starts it, else the state fails
+      #       Unit: {}          # optional: [Unit] directives (a list = repeated lines)
+      #       Service:
+      #         ExecStart: "{exec} {args}"   # required
+      #         User: "{user_name}"   # optional
+      #       Install: {}       # optional: [Install] directives
+      #     old_worker:
+      #       delete: true      # optional, default false: stop, disable and remove the
+      #                         # unit (dropping a key from pillar leaves it running)
+
+      # ── cron ──────────────────────────────────────────────────────────────────
+      # cron:                   # optional, default none
+      #   cleanup:
+      #     schedule: "0 * * * *"   # required: five fields or @daily/@reboot/...
+      #     cmd: "find /tmp/app -mtime +10 -delete"   # required
+      #     user: "{user_name}"   # optional, default: the instance user
+      #     comment: ""         # optional
+      #     disabled: false     # optional, default false: kept, commented out
+      #     absent: false       # optional, default false: true removes it (dropping a
+      #                         # key from pillar leaves it in the crontab)
+
+      # ── nginx vhosts (nginx itself is installed elsewhere) ────────────────────
+      # nginx:
+      #   manage: false         # optional, default false; true manages the vhosts
+      #   defaults:             # optional: merged under every vhost (the vhost wins)
+      #     log:
+      #       access: "/var/log/nginx/{vhost_name}.access.log"   # default shown
+      #       error: "/var/log/nginx/{vhost_name}.error.log"     # default shown
+      #   vhosts:               # optional, default none
+      #     app:
+      #       names: [app.example.com]   # required, non-empty
+      #       upstream: "127.0.0.1:9000"   # one of upstream (built-in reverse proxy) ...
+      #       # template: salt://my-formula/nginx/app.conf   # ... or a custom jinja
+      #       name: "{name}_app"   # optional, default "<instance>_<key>" ({vhost_name}):
+      #                         # the sites-available file, ACME cert and log names
+      #       acme_account: example_com   # optional: TLS from the acme state's account
+      #       # ssl_cert: /etc/ssl/certs/app.pem   # optional: or own cert + key;
+      #       # ssl_key: /etc/ssl/private/app.key  #   neither = plain HTTP
+      #       log: {access: ..., error: ...}   # optional, default nginx.defaults.log
+      #       auth_basic:       # optional, default none
+      #         - {username: admin, password: change-me}
+      #       vars: {}          # optional, `template` only: extra template context,
+      #                         # next to vhost_name, domain, names, ssl_cert, ssl_key,
+      #                         # access_log, error_log, htpasswd_file, php_fpm_sockets
+
+      # ── logrotate ─────────────────────────────────────────────────────────────
+      # One /etc/logrotate.d/appsvc-<name> for the php_fpm and nginx logs above.
+      # logrotate:
+      #   manage: true          # optional, default true
+      #   rotate: 31            # optional, default 31
+      #   frequency: daily      # optional, default daily: hourly|daily|weekly|monthly|yearly
+      #   mode: "640"           # optional, default "640" (create <mode> <user> <group>)
+      #   skip: [/var/log/nginx/*.log]   # optional, default shown: rotated elsewhere
+
+      # ── scrape jobs for vmagent ───────────────────────────────────────────────
+      # scrape:                 # optional, default none: jobs this instance offers
+      #   vmagent: ["*"]        # required with scrape: vmagent instance names/globs
+      #                         # that collect them ([] = none)
+      #   config:               # required with scrape: scrape_configs jobs, expanded
+      #     - job_name: app     # in this instance's own scope
+      #       static_configs: [{targets: ["127.0.0.1:9000"]}]
+      # scrape_collect: "config:promscrape.yml:contents:scrape_configs"
+      #                         # optional, default none (vmagent preset sets it): where
+      #                         # collected jobs are appended
+
+
+    # ═════════════════════════════════════════════════════════════════════════════
+    # Complete instances without a preset
+    # ═════════════════════════════════════════════════════════════════════════════
+
+    # A service from a release archive, run as its own user.
     custom_exporter:
       type: my_exporter
       install_dir: "/opt/services/{type}/{name}"
@@ -271,240 +398,99 @@ appsvc:
         name: my_exporter
         group: my_exporter
       svc:
-        source: "https://example.com/downloads/my_exporter-{osarch}.tar.gz"
         version: "1.2.3"
-        move:
-          src: "{file}"
-          dst: "{install_dir}/my_exporter"
+        source: "https://example.com/downloads/my_exporter-{version}-linux-{osarch}.tar.gz"
+        source_hash: "https://example.com/downloads/my_exporter-{version}.sha256"
+        tar:
+          args: "--strip-components=1"
         exec: "{install_dir}/my_exporter"
-        # Opt-in idempotency: with no version_check the archive re-extracts (and
-        # the service restarts) every run. {binary} = exec's first token; {tag}/
-        # {version}/{install_dir} are already resolved. For a binary with no
-        # version flag, check a stamp file or any command (exit 0 = up to date),
-        # or omit this entirely to accept re-extract-every-run.
-        version_check: "[[ $({binary} -version 2>&1) =~ {version} ]]"
+        version_check: "[[ $({binary} --version 2>&1) =~ {version} ]]"
+        args_prefix: "--"
         args:
           - web.listen-address: "127.0.0.1:9200"
-        # Dirs the service must write into that the archive ships root-owned
-        # (sqlite db, plugins, logs, ...). Made service-user-owned after
-        # extraction, recursively; program files stay root-owned. The grafana
-        # preset uses this for "{install_dir}/data"; most stateless exporters
-        # need nothing here.
-        # data_dirs:
-        #   - "{install_dir}/data"
       systemd:
         units:
           main:
-            # Without `name` the unit would be appsvc_custom_exporter_main
-            # (systemd.defaults.name: "appsvc_{name}_{unit}").
             name: "appsvc_{name}"
             Service:
               ExecStart: "{exec} {args}"
               User: "{user_name}"
               Group: "{user_group}"
-            # scope: system (default) | user. A user unit lives in
-            # ~/.config/systemd/user of user.name and is driven with
-            # `systemctl --user --machine=<user>@` (systemd >= 248, non-root user,
-            # no Service.User/Group, linger enabled automatically):
-            #   scope: user
-            #   Install: {WantedBy: default.target}   # multi-user.target is rejected
+      scrape:
+        vmagent: ["*"]
+        config:
+          - job_name: my_exporter
+            static_configs:
+              - targets: ["127.0.0.1:9200"]
+                labels: {instance: "{grain_id}"}
 
-    # --- a bare Python script, fetched as a plain file (kind: file) ---
-    # No tarball, no tar-extract: svc.source's basename (.py) isn't a
-    # recognized archive suffix, so fetch_kind infers "file" - a single
-    # File.managed that compares content hashes itself, no cache hop. Useful
-    # for a script served straight from salt:// or a raw URL. This instance
-    # runs under the system python3 for brevity; see the `redis_check`
-    # instance below for a managed venv (top-level `venv:` key, TODO.md item
-    # 17) so ExecStart doesn't have to rely on the system python3 and its
-    # already-installed packages.
-    plain_script:
-      type: plain_script
-      install_dir: "/opt/services/{type}/{name}"
+    # A git-deployed PHP app: php-fpm pool, nginx vhost, a queue worker unit and
+    # a cron job, owned by one user. The site directory is 750 shop:www-data, so
+    # nginx gets in through the group and other sites' users don't.
+    shop:
+      install_dir: /var/www/shop/app
       user:
         manage: true
-        name: plain_script
-        group: plain_script
-      svc:
-        source: "https://example.com/example_script.py"
-        # kind: file is inferred here; set it explicitly if a source's
-        # basename could be mistaken for something else.
-        # target defaults to "{install_dir}/example_script.py" (the
-        # source's basename) - pin a friendlier on-disk name instead:
-        target: "{install_dir}/example_script.py"
-      systemd:
-        # Several units per instance, keyed by {unit}. Each is merged over
-        # systemd.defaults (defaults.yaml) and restarts whenever the script,
-        # config or venv changes.
-        units:
-          main:                   # -> appsvc_plain_script_main.service
-            Service:
-              Type: simple
-              # {svc_target} == svc.target above, resolved - avoids repeating
-              # the path here.
-              ExecStart: "/usr/bin/python3 {svc_target}"
-              User: "{user_name}"
-              Group: "{user_group}"
-              WorkingDirectory: "{install_dir}"
-              Restart: on-failure
-              RestartSec: 10
-          report:
-            name: plain-script-report     # explicit unit name (".service" optional)
-            Unit:
-              Description: "appsvc: {name} report ({unit_name})"
-            Service:
-              ExecStart: "/usr/bin/python3 {svc_target} --report"
-              User: "{user_name}"
-              Group: "{user_group}"
-          # A unit removed from pillar is left as it is on the host. To remove
-          # it, keep the key and mark it - it is stopped, disabled and deleted:
-          # old_worker: {delete: true}
-
-    # --- redis_check: a Python daemon under a appsvc-managed venv ---
-    # This is the whole point of the venv block (TODO.md item 17): the preset
-    # (presets/redis_check.yaml) supplies kind: file fetch + venv.requirements
-    # + the systemd unit; the instance only sets svc.source and whatever
-    # redis_check.yaml.example keys it needs to override.
-    redis_check:
-      preset: redis_check
-      install_dir: "/opt/services/{type}/{name}"
-      config:
-        redis_check.yaml:
-          contents:
-            alert:
-              client: acme
-
-    # --- rabbitmq_check: queue backlog alerts from the management API ---
-    # The preset reads the API credentials from the rabbitmq formula's pillar
-    # ({pillar:rabbitmq:admin:...}) and applies where both the admin name and
-    # password are set. Rules are in rabbitmq_check.yaml.example.
-    rabbitmq_check:
-      preset: rabbitmq_check
-      config:
-        rabbitmq_check.yaml:
-          contents:
-            alert:
-              client: acme
-            check:
-              rules:
-                - {vhost: "shop", queue: ".*_retry", ignore: true}
-                - {vhost: "shop", queue: "orders_.*", no_consumers_critical: 1}
-                - {ready_warning: 10000, ready_critical: 100000}
-
-    # --- crm: a git-deployed app (no daemon) owned by one unix user ---
-    # No `svc`, no systemd units (an instance without systemd.units has
-    # none; systemd.manage: false also turns off a preset's units). Clones two
-    # repos once, writes an env file into a checkout, installs dependencies
-    # only when a checkout changes, and keeps a session-cleanup cron entry.
-    # {home} is user.home here: /var/www/.releaser.
-    # (composer/npm on PATH arrive with a later step's tools/nvm blocks.)
-    crm:
-      install_dir: "{home}"
-      user:
-        manage: true
-        name: releaser
-        group: releaser
-        home: /var/www/.releaser
+        name: shop
+        group: shop
         shell: /bin/bash
+        home: {name: /var/www/shop, group: www-data, mode: "750"}
       ssh:
         keys:
-          id_ed25519: "<private key>"
+          id_ed25519: "<deploy key>"
         known_hosts:
-          hosts:
-            - gitlab.example.com:22
-      dirs:
-        sessions: /var/lib/php/crm-sessions     # string shorthand
-        logs:
-          name: "{home}/log"
-          mode: "750"
+          hosts: [gitlab.example.com:22]
       sources:
         backend:
-          git: git@gitlab.example.com:group/backend.git
-          target: "{home}/backend"
-          once: true                # git.cloned: clone if missing, never update
-        frontend:
-          git: git@gitlab.example.com:group/frontend.git
-          target: "{home}/frontend"
+          git: git@gitlab.example.com:group/shop-backend.git
+          target: "{install_dir}/backend"
           once: true
-      config:
-        backend_env:
-          name: "{home}/backend/.env.local"
-          source: salt://crm/env.local.jinja
-      commands:
-        backend_deps:
-          cmd: "composer install --no-dev --optimize-autoloader"
-          cwd: "{home}/backend"
-          phase: pre
-          onchanges: [sources:backend]
-        frontend_deps:
-          cmd: "npm ci && npm run build"
-          cwd: "{home}/frontend"
-          phase: pre
-          onchanges: [sources:frontend]
-      cron:
-        session_clean:
-          schedule: "0 * * * *"
-          cmd: "find /var/lib/php/crm-sessions -mtime +10 -delete"
-          user: root
-
-    # --- an app with php-fpm pools and nginx vhosts (Symfony back + React front) ---
-    # appsvc never installs PHP, nginx or node: those are other states' jobs.
-    # dirs must stay OUTSIDE the sources' targets (render fails otherwise); a
-    # config entry inside a source target requires that source automatically.
-    # The site's top directory (here the home) is 750 helium:www-data: nginx
-    # gets in through the group, other site users don't (readme: Directory
-    # isolation). helium must not be in www-data - the render checks that.
-    mt-helium:
-      install_dir: /var/www/helium/crm
-      user:
-        manage: true
-        name: helium
-        group: helium
-        shell: /bin/bash
-        home: {name: /var/www/helium, group: www-data, mode: "750"}
-      # No `dirs` for the log paths below: a missing log dir is created by
-      # the php_fpm/nginx steps (an explicit `dirs` entry still wins).
-      sources:
-        mt-front: {git: "git@gitlab.example.com:group/front.git", target: "{install_dir}/mt-front", once: true}
-        mt-back: {git: "git@gitlab.example.com:group/back.git", target: "{install_dir}/mt-back", once: true}
+      tools:
+        composer:
+          source: https://getcomposer.org/download/2.8.6/composer.phar
+          source_hash: https://getcomposer.org/download/2.8.6/composer.phar.sha256sum
       config:
         env_local:
-          name: "{install_dir}/mt-back/.env.local"
+          name: "{install_dir}/backend/.env.local"
           mode: "640"
-          contents: "APP_NAME=tat\n"
-      # Runtimes (see presets/generic.yaml): versions are lists of QUOTED strings,
-      # the first is the default. Per-user here (user.name is not root); a root
-      # instance gets /usr/local/{nvm,pyenv} and /etc/profile.d instead.
-      # nvm: {versions: ["20"]}
-      # pyenv: {versions: ["3.8.13"]}
-      # tools:
-      #   composer:
-      #     source: https://getcomposer.org/download/2.6.6/composer.phar
-      #     source_hash: https://getcomposer.org/download/2.6.6/composer.phar.sha256sum
+          contents: "APP_ENV=prod\n"
+      commands:
+        backend_deps:
+          phase: pre
+          cwd: "{install_dir}/backend"
+          cmd: "php8.3 {tools_dir}/composer install --no-dev --optimize-autoloader --no-interaction"
+          unless: "test -f {install_dir}/backend/vendor/autoload.php"
       php_fpm:
         pools:
-          mt-back:
-            version: "8.3"            # a quoted string
+          backend:
+            version: "8.3"
             log:
-              error: "{install_dir}/log/php/mt-back/mt-back.error.log"
-              slow: "{install_dir}/log/php/mt-back/mt-back.slow.log"
-              # slow_timeout: 10        # default: seconds, or "5s"/"1m"
-              # slow_trace_depth: 0     # default
+              error: "{install_dir}/log/php/backend.error.log"
+              slow: "{install_dir}/log/php/backend.slow.log"
             config: |
               pm = dynamic
               pm.max_children = 20
       nginx:
         manage: true
         vhosts:
-          mt-back:
-            names: [app.example.com]
+          backend:
+            names: [shop.example.com]
             acme_account: example_com
-            # Custom jinja; sees vhost_name, domain, names, ssl_cert, ssl_key,
-            # access_log, error_log, htpasswd_file, php_fpm_sockets
-            # ({pool_key: socket}) plus `vars`.
-            template: salt://my-formula/nginx/mt-back.conf
+            template: salt://my-formula/nginx/shop.conf
             log:
-              access: "{install_dir}/log/nginx/mt-back/mt-back.access.log"
-              error: "{install_dir}/log/nginx/mt-back/mt-back.error.log"
-            vars: {php_version: "8.3"}
-      systemd: {manage: false}
+              access: "{install_dir}/log/nginx/backend.access.log"
+              error: "{install_dir}/log/nginx/backend.error.log"
+      systemd:
+        units:
+          consumer:             # -> appsvc_shop_consumer.service
+            Service:
+              ExecStart: "/usr/bin/php8.3 {install_dir}/backend/bin/console messenger:consume async"
+              User: "{user_name}"
+              WorkingDirectory: "{install_dir}/backend"
+          old_worker:
+            delete: true
+      cron:
+        sessions:
+          schedule: "0 * * * *"
+          cmd: "find /var/lib/php/sessions -name 'sess_*' -mmin +1440 -delete"
+          user: root

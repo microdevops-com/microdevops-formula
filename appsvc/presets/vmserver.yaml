@@ -55,3 +55,18 @@ systemd:
 
 nginx:
   manage: false
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# The preset is complete; an instance needs only `preset`. All keys:
+# pillar.example.
+#
+# appsvc:
+#   instances:
+#     vmserver:
+#       preset: vmserver
+#       svc:
+#         version: v1.101.0     # pin instead of "latest"
+#         args:                 # merged by flag name
+#           - retentionPeriod: "12"
+#       scrape:
+#         vmagent: ["*"]        # self-monitoring by the local vmagent (off by default)

@@ -4,7 +4,7 @@
 from salt://appsvc/lib/web.py import render_php_pool, php_reload_command
 
 # php-fpm pools only - this block never installs PHP. Driven by
-# `settings["php_fpm"]["pools"]` (keyed map, see presets/generic.yaml):
+# `settings["php_fpm"]["pools"]` (keyed map, see pillar.example):
 #
 #   php_fpm:
 #     pools:

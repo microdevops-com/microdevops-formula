@@ -51,3 +51,18 @@ systemd:
 
 nginx:
   manage: false
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# The preset is complete, and any local vmagent scrapes it. All keys:
+# pillar.example.
+#
+# appsvc:
+#   instances:
+#     exporter_node:
+#       preset: exporter_node
+#       svc:
+#         args:                 # merged by flag name (args_prefix "--")
+#           - collector.systemd:
+#       scrape:
+#         vmagent: [metrics]    # only the vmagent instance "metrics"; [] = none
+#         # scrape.config replaces the preset's job list wholesale

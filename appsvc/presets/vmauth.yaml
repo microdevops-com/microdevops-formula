@@ -57,3 +57,26 @@ systemd:
 
 nginx:
   manage: false
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# The preset starts with no users: an instance supplies auth.config.yml.
+# All keys: pillar.example.
+#
+# appsvc:
+#   instances:
+#     vmauth:
+#       preset: vmauth
+#       config:
+#         auth.config.yml:
+#           contents:
+#             users:
+#               - username: grafana
+#                 password: "{pillar:vmauth:grafana_password}"
+#                 url_prefix: "http://127.0.0.1:8428"
+#       nginx:
+#         manage: true
+#         vhosts:
+#           vmauth:
+#             upstream: "127.0.0.1:8427"
+#             names: [vm.example.com]
+#             acme_account: example_com

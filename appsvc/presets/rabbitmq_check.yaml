@@ -80,3 +80,24 @@ systemd:
         RestartSec: 10
         StateDirectory: "appsvc/{name}"
         WorkingDirectory: "{install_dir}"
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# Applies only on hosts whose pillar has rabbitmq:admin:name and :password
+# (when_pillar). Rules are in
+# files/scripts/rabbitmq_check/rabbitmq_check.yaml.example. All keys:
+# pillar.example.
+#
+# appsvc:
+#   instances:
+#     rabbitmq_check:
+#       preset: rabbitmq_check
+#       config:
+#         rabbitmq_check.yaml:
+#           contents:
+#             alert:
+#               client: example
+#             check:
+#               rules:          # first match wins; replaces the default rule
+#                 - {vhost: "shop", queue: ".*_retry", ignore: true}
+#                 - {vhost: "shop", queue: "orders_.*", no_consumers_critical: 1}
+#                 - {ready_warning: 10000, ready_critical: 100000}
