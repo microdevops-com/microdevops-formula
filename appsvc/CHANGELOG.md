@@ -241,10 +241,18 @@ Also in 0.2:
   (`ready_`, `unacked_`, `no_consumers_<severity>` buckets, `ignore`), one
   alert per offending queue plus an API/liveness alert, and the same
   restart-loop detection as `redis_check`. Credentials come from the rabbitmq
-  formula's pillar; the preset is gated on `rabbitmq:admin:password`. The API
+  formula's pillar. The preset requires both the admin name and password. The API
   endpoint is probed on start (https://127.0.0.1:15672 without TLS
-  verification, then http); nothing answering sends a `fatal` alert and exits
-  after 5 minutes for systemd to restart it.
+  verification, then HTTP). Auto discovery selects the first authenticated
+  `/api/overview` response containing `management_version`, or the first one
+  refusing the credentials (reported by the API alert). If every probe fails,
+  the checker sends a `fatal` alert and exits after 5 minutes so systemd can
+  restart it. Queue alerts carry live counts and the time the queue was first
+  seen breaking a rule; open ones survive a restart. Queues listed without
+  message counts raise one `statistics` alert per checker. The config is
+  validated as a whole on start and by `--check-config`.
+- RabbitMQ queue alerts now use `v(<vhost>)/q(<queue>)` in their resource.
+  Alerts using the old resource stay open until cleared or expired.
 
 - `appsvc:filter` takes a `block:` clause (`"name: mt-argon; block: cron"`)
   that applies only those blocks. Without `name`/`preset` it covers every

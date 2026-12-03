@@ -7,18 +7,24 @@ backlog of ready or unacknowledged messages, or a backlog nobody consumes.
 
 The API endpoint: `rabbitmq.url: auto` (default) tries `rabbitmq.auto_urls`
 in order on start - https://127.0.0.1:15672 with TLS verification off, then
-http://127.0.0.1:15672 - and keeps the first that answers HTTP at all (a 401
-included: the scheme is right, the credentials are the API alert's business).
-When none answers, it sends a `fatal` "can't connect" alert, waits
+http://127.0.0.1:15672. It keeps the first candidate whose authenticated
+`GET /api/overview` returns `management_version` - or refuses the credentials
+(the endpoint is right; the API alert then reports the 401). When none does, it sends a `fatal` "can't connect" alert, waits
 `reporting.connect_retry` (300s) and exits 1 for systemd to restart it. An
 explicit URL is used as is, TLS verified, without probing.
 
-One alert per offending queue (resource `<fqdn>:rabbitmq:<vhost>/<queue>`),
-sent on a transition and refreshed on a heartbeat while it lasts; an ok
-follows once the queue has been clean for `recovery_hold` (or is gone). The
-API itself is one more resource (`<fqdn>:rabbitmq:api`): its ok is the
-checker's liveness heartbeat, its error says the checker can't see the queues
-(queue alerts then keep their last state rather than flapping to ok).
+One alert per offending queue (resource `<fqdn>:rabbitmq:v(<vhost>)/q(<queue>)`),
+sent when it starts or changes severity and refreshed every heartbeat while it
+lasts, always with the current counts; its `datetime` is when the queue was
+first seen breaking a rule. An ok follows once the queue has been clean for
+`recovery_hold` (or is gone). Open queue alerts are saved next to the restart
+state, so a restart keeps them. The API itself is one more resource
+(`<fqdn>:rabbitmq:api`): its ok is the checker's liveness heartbeat, its error
+says the checker can't see the queues (queue alerts then keep their last state
+rather than flapping to ok). Queues listed without message counts in two polls
+in a row (a new queue has none for a few seconds) raise one
+`<fqdn>:rabbitmq:statistics` alert for the checker; their open alerts stay open.
+Alerts are handed to notify_devilry once; delivering them is its job.
 
 Rules (config `check.rules`) are matched per queue, first match wins; `vhost`
 and `queue` are regexes over the whole name (default: anything). A rule sets
@@ -43,6 +49,7 @@ import base64
 import http.client
 import json
 import logging
+import math
 import os
 import re
 import signal
@@ -62,7 +69,12 @@ NOTIFY_TIMEOUT = 30
 LOG = logging.getLogger("rabbitmq_check")
 METRICS = ("ready", "unacked", "no_consumers")
 _BUCKET = re.compile(r"(ready|unacked|no_consumers)_([a-z]+)")
-QUEUE_COLUMNS = "name,vhost,messages_ready,messages_unacknowledged,consumers"
+QUEUE_METRICS = ("messages_ready", "messages_unacknowledged", "consumers")
+QUEUE_COLUMNS = ",".join(("name", "vhost") + QUEUE_METRICS)
+# A queue without these can't be judged (statistics off, or not collected yet).
+# consumers is not one of them: it is null for some queue types/states, which
+# only disables no_consumers.
+COUNT_FIELDS = ("messages_ready", "messages_unacknowledged")
 
 DEFAULTS = {
     "rabbitmq": {
@@ -89,7 +101,7 @@ DEFAULTS = {
         "restart_loop_resend": 900.0,
         "restart_loop_healthy": 900.0,
         "report_interval": 10.0,    # retry cadence of a restart-loop ok
-        # url: auto and nothing answers: wait this long after the alert, exit 1.
+        # Wait this long after failed auto discovery before exiting.
         "connect_retry": 300.0,
     },
     "alert": {
@@ -100,6 +112,7 @@ DEFAULTS = {
         "resource_prefix": None,    # default: "{fqdn}:rabbitmq"
         "ok_severity": "ok",
         "api_error_severity": "critical",
+        "stats_missing_severity": "warning",    # queues listed without message counts
         "connect_severity": "fatal",    # url: auto found no endpoint on start
         "timeout": 1800,            # alerta auto-clear; keep > heartbeat_interval
         "restart_loop_severity": "critical",
@@ -140,11 +153,53 @@ def load_config(path: str) -> dict:
     return config
 
 
+def _is_url(value) -> bool:
+    if not isinstance(value, str):
+        return False
+    parsed = urllib.parse.urlsplit(value)
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
+def _finite(value, positive: bool) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and \
+        math.isfinite(value) and (value > 0 if positive else value >= 0)
+
+
+def validate_config(config: dict) -> list:
+    """The compiled check.rules, or ValueError naming every bad setting. The
+    daemon, --once and --check-config all run it; it makes no requests."""
+    errors = [section + ": must be a mapping" for section in DEFAULTS
+              if not isinstance(config.get(section), dict)]
+    if errors:
+        raise ValueError("; ".join(errors))
+    api = config["rabbitmq"]
+    if api["url"] != "auto" and not _is_url(api["url"]):
+        errors.append("rabbitmq.url: must be auto or an http(s):// URL")
+    if api["url"] == "auto" and not (isinstance(api["auto_urls"], list) and api["auto_urls"]
+                                     and all(_is_url(url) for url in api["auto_urls"])):
+        errors.append("rabbitmq.auto_urls: must be a non-empty list of http(s):// URLs")
+    for key in ("user", "password"):
+        if not isinstance(api[key], str):
+            errors.append("rabbitmq.{}: must be a string".format(key))
+    for section, key in (("rabbitmq", "timeout"), ("check", "interval")):
+        if not _finite(config[section][key], positive=True):
+            errors.append("{}.{}: must be a number > 0".format(section, key))
+    for key, value in config["reporting"].items():
+        if key in DEFAULTS["reporting"] and not _finite(value, positive=False):
+            errors.append("reporting.{}: must be a number >= 0".format(key))
+    try:
+        rules = compile_rules(config)
+    except ValueError as exc:
+        errors.append(str(exc))
+    if errors:
+        raise ValueError("; ".join(errors))
+    return rules
+
+
 def compile_rules(config: dict) -> list:
     """check.rules -> [{"vhost": re, "queue": re, "ignore": bool,
-    "buckets": {metric: [(threshold, severity), ...] highest first}}].
-    Raises ValueError on an unknown key, a bad regex or a non-numeric bucket,
-    so a typo fails at start (and in --check-config) instead of never firing."""
+    "buckets": {metric: [(threshold, severity), ...] most severe first}}].
+    Within a metric, thresholds must increase with severity."""
     order = config["alert"]["severity_order"]
     rules = config["check"]["rules"]
     if not isinstance(rules, list):
@@ -154,7 +209,10 @@ def compile_rules(config: dict) -> list:
         where = "check.rules[{}]".format(index)
         if not isinstance(rule, dict):
             raise ValueError("{}: must be a mapping".format(where))
-        entry = {"ignore": bool(rule.get("ignore", False)), "buckets": {m: [] for m in METRICS}}
+        ignore = rule.get("ignore", False)
+        if not isinstance(ignore, bool):
+            raise ValueError("{}.ignore: must be a boolean".format(where))
+        entry = {"ignore": ignore, "buckets": {m: [] for m in METRICS}}
         for key in ("vhost", "queue"):
             try:
                 entry[key] = re.compile(str(rule.get(key, ".*")))
@@ -171,12 +229,18 @@ def compile_rules(config: dict) -> list:
                 continue        # bucket disabled
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ValueError("{}.{}: must be a number or null, got {!r}".format(where, key, value))
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError("{}.{}: threshold must be finite".format(where, key))
             if match[2] not in order:
                 raise ValueError("{}.{}: severity {!r} is not in alert.severity_order".format(
                     where, key, match[2]))
-            entry["buckets"][match[1]].append((float(value), match[2]))
-        for buckets in entry["buckets"].values():
-            buckets.sort(reverse=True)
+            entry["buckets"][match[1]].append((value, match[2]))
+        for metric, buckets in entry["buckets"].items():
+            buckets.sort(key=lambda bucket: order.index(bucket[1]))
+            for (higher, severe), (lower, mild) in zip(buckets, buckets[1:]):
+                if higher <= lower:
+                    raise ValueError("{}.{}_{}: threshold must be greater than {}_{}".format(
+                        where, metric, severe, metric, mild))
         compiled.append(entry)
     return compiled
 
@@ -214,12 +278,12 @@ def unverified_context():
     return context
 
 
-def fetch_queues(config: dict, endpoint: Endpoint) -> list:
-    """Every queue of every vhost, only the columns the rules use (blocking)."""
+def _fetch_json(config: dict, endpoint: Endpoint, path: str):
     api = config["rabbitmq"]
-    url = "{}/api/queues?columns={}".format(endpoint.url, QUEUE_COLUMNS)
     token = base64.b64encode("{}:{}".format(api["user"], api["password"]).encode()).decode()
-    request = urllib.request.Request(url, headers={"Authorization": "Basic " + token})
+    request = urllib.request.Request(endpoint.url + path, headers={
+        "Accept": "application/json", "Authorization": "Basic " + token,
+    })
     try:
         with urllib.request.urlopen(request, timeout=float(api["timeout"]),
                                     context=endpoint.context) as response:
@@ -233,18 +297,27 @@ def fetch_queues(config: dict, endpoint: Endpoint) -> list:
         raise ApiError("conn_error", "{}: {}".format(
             type(exc).__name__, getattr(exc, "reason", exc))) from None
     try:
-        queues = json.loads(body)
+        return json.loads(body)
     except ValueError as exc:
         raise ApiError("bad_response", "not JSON: {}".format(exc)) from None
+
+
+def fetch_queues(config: dict, endpoint: Endpoint) -> list:
+    """Every queue of every vhost, only the columns the rules use (blocking)."""
+    queues = _fetch_json(config, endpoint, "/api/queues?columns=" + QUEUE_COLUMNS)
     if not isinstance(queues, list):
         raise ApiError("bad_response", "expected a list of queues")
+    for index, queue in enumerate(queues):
+        if not isinstance(queue, dict) or not all(isinstance(queue.get(key), str) for key in ("vhost", "name")):
+            raise ApiError("bad_response", "invalid queue identity at row {}".format(index))
     return queues
 
 
 def find_endpoint(config: dict):
     """(endpoint, None) - the configured URL, or for url: auto the first of
-    auto_urls that answers HTTP at all; else (None, ApiError("connect_error"))
-    naming what each candidate failed with (blocking)."""
+    auto_urls whose /api/overview returns management_version or refuses the
+    credentials (401/403); else (None, ApiError("connect_error")) naming what
+    each candidate failed with (blocking)."""
     api = config["rabbitmq"]
     if api["url"] != "auto":
         return Endpoint(api["url"]), None
@@ -252,11 +325,15 @@ def find_endpoint(config: dict):
     for url in api["auto_urls"]:
         endpoint = Endpoint(url, unverified_context() if url.startswith("https:") else None)
         try:
-            fetch_queues(config, endpoint)
+            overview = _fetch_json(config, endpoint, "/api/overview")
+            if not isinstance(overview, dict) or "management_version" not in overview:
+                raise ApiError("bad_response", "/api/overview response lacks management_version")
         except ApiError as error:
-            if error.reason == "conn_error":
+            if error.reason != "auth_error":
                 failures.append("{}: {}".format(url, error))
                 continue
+            # RabbitMQ refusing the credentials: the endpoint is right, and the
+            # API alert reports the credentials rather than "can't connect".
         LOG.info("management API at %s", endpoint.url)
         return endpoint, None
     return None, ApiError("connect_error", "can't connect to RabbitMQ management API ({})".format(
@@ -266,15 +343,15 @@ def find_endpoint(config: dict):
 # --------------------------------------------------------------------------- #
 # Rules
 # --------------------------------------------------------------------------- #
-def _count(queue: dict, key: str) -> int:
+def _count(queue: dict, key: str):
     value = queue.get(key)
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+    return value if type(value) is int and value >= 0 else None
 
 
 def evaluate(queue: dict, rules: list, order: list):
     """None when the queue is fine (or ignored / unmatched), else
-    (severity, [(metric, value, threshold, severity), ...]) - every bucket the
-    queue meets, most severe first."""
+    (severity, [(metric, value, threshold, severity), ...]) with the most
+    severe matching bucket per metric, sorted by configured severity."""
     vhost, name = str(queue.get("vhost", "")), str(queue.get("name", ""))
     for rule in rules:
         if rule["vhost"].fullmatch(vhost) and rule["queue"].fullmatch(name):
@@ -288,7 +365,7 @@ def evaluate(queue: dict, rules: list, order: list):
         "ready": ready,
         "unacked": _count(queue, "messages_unacknowledged"),
         # consumers is null for some queue types/states: only a reported 0 counts.
-        "no_consumers": ready if queue.get("consumers") == 0 else None,
+        "no_consumers": ready if _count(queue, "consumers") == 0 else None,
     }
     hits = []
     for metric in METRICS:
@@ -298,7 +375,7 @@ def evaluate(queue: dict, rules: list, order: list):
         for threshold, severity in rule["buckets"][metric]:
             if value >= threshold:
                 hits.append((metric, value, threshold, severity))
-                break       # highest bucket of this metric only
+                break
     if not hits:
         return None
     hits.sort(key=lambda hit: order.index(hit[3]))
@@ -335,20 +412,24 @@ def _base_alert(config: dict, resource: str, event_wall: str) -> dict:
 def build_queue_alert(config: dict, key: tuple, finding, queue: dict, event_wall: str) -> dict:
     """finding: (severity, hits) for a bad queue, None for its ok."""
     vhost, name = key
-    alert = _base_alert(config, "{}/{}".format(vhost, name), event_wall)
-    alert["attributes"].update({"vhost": vhost, "queue": name})
+    resource = "v({})/q({})".format(urllib.parse.quote(vhost), urllib.parse.quote(name))
+    alert = _base_alert(config, resource, event_wall)
+    alert["attributes"].update({
+        "vhost": vhost, "queue": name,
+        "messages-ready": _count(queue, "messages_ready"),
+        "messages-unacked": _count(queue, "messages_unacknowledged"),
+        "consumers": _count(queue, "consumers"),
+        "violations": [],
+    })
     if finding is None:
         alert.update({"severity": config["alert"]["ok_severity"], "event": "rabbitmq_check_queue_ok",
                       "value": "ok", "text": "RabbitMQ queue ok",
                       "correlate": ["rabbitmq_check_queue"]})
         return alert
     severity, hits = finding
-    alert["attributes"].update({
-        "messages-ready": _count(queue, "messages_ready"),
-        "messages-unacked": _count(queue, "messages_unacknowledged"),
-        "consumers": queue.get("consumers"),
-        "violations": ["{} {} >= {:g} ({})".format(METRIC_TEXT[m], v, t, s) for m, v, t, s in hits],
-    })
+    alert["attributes"]["violations"] = [
+        "{} {} >= {:g} ({})".format(METRIC_TEXT[m], v, t, s) for m, v, t, s in hits
+    ]
     metric, value, threshold, _ = hits[0]
     alert.update({
         "severity": severity,
@@ -365,22 +446,39 @@ def build_queue_alert(config: dict, key: tuple, finding, queue: dict, event_wall
 def build_api_alert(config: dict, error, event_wall: str) -> dict:
     """error: ApiError, or None for the api ok (the liveness heartbeat)."""
     alert = _base_alert(config, "api", event_wall)
+    alert["attributes"].update({"reason": error.reason if error else None,
+                               "tried": error.tried if error else []})
     if error is None:
         alert.update({"severity": config["alert"]["ok_severity"], "event": "rabbitmq_check_api_ok",
                       "value": "ok", "text": "RabbitMQ management API ok",
                       "correlate": ["rabbitmq_check_api_error"]})
     else:
-        alert["attributes"]["reason"] = error.reason
         severity = config["alert"]["connect_severity" if error.reason == "connect_error"
                                    else "api_error_severity"]
-        if error.tried:
-            alert["attributes"]["tried"] = error.tried
         text = "Can't connect to RabbitMQ management API" if error.reason == "connect_error" \
             else "RabbitMQ management API: {}".format(error)
         alert.update({"severity": severity,
                       "event": "rabbitmq_check_api_error", "value": error.reason,
                       "text": text,
                       "correlate": ["rabbitmq_check_api_ok"]})
+    return alert
+
+
+def build_stats_alert(config: dict, missing: set, affected: int) -> dict:
+    """One per checker: the API answers, but `affected` queues come without
+    the message counts in `missing` (an ok when that is over)."""
+    alert_cfg = config["alert"]
+    alert = _base_alert(config, "statistics", wall_now())
+    event = "rabbitmq_check_stats_missing"
+    ok_event = "rabbitmq_check_stats_ok"
+    alert.update(
+        severity=alert_cfg["stats_missing_severity"] if missing else alert_cfg["ok_severity"],
+        event=event if missing else ok_event,
+        value=str(affected) if missing else "ok",
+        text="RabbitMQ queue statistics unavailable" if missing else "RabbitMQ queue statistics available",
+        correlate=[ok_event if missing else event],
+    )
+    alert["attributes"].update({"missing-metrics": sorted(missing), "affected-queues": affected})
     return alert
 
 
@@ -424,26 +522,38 @@ async def send_alert(config: dict, alert: dict, print_only: bool) -> bool:
 # Checker
 # --------------------------------------------------------------------------- #
 class Tracker:
-    """Alert state per queue and for the API, deciding what to (re)send.
+    """Alert state for the API, the queue statistics and every queue that
+    breaks a rule. Delivery is notify_devilry's job: a send is assumed to
+    succeed (a failure is logged), so state never waits on a retry.
 
-    A queue enters when it first breaks a rule and leaves once its ok is
-    delivered. While bad, a changed (severity, metrics) is a transition (sent
-    now); otherwise it is refreshed every heartbeat_interval. A failed delivery
-    is retried on the next round."""
+    A queue enters when it first breaks a rule (`first_seen`, kept through
+    severity changes) and leaves with its ok, sent once it has been clean for
+    recovery_hold or is gone. Every alert carries the current poll's counts.
+    A severity change is sent at once; otherwise the alert is refreshed every
+    heartbeat_interval. Only the identities and timestamps are saved
+    (`state_path`), so a restart keeps first_seen and the hold and resends
+    every open alert on its first poll."""
 
-    def __init__(self, config: dict, print_only: bool):
+    def __init__(self, config: dict, print_only: bool, state_path=None):
         self.config, self.print_only = config, print_only
         self.heartbeat = float(config["reporting"]["heartbeat_interval"])
         self.hold = float(config["reporting"]["recovery_hold"])
-        self.queues = {}    # (vhost, name) -> {"finding", "queue", "wall", "last_bad", "sent", "sent_at"}
+        self.state_path = state_path
+        # (vhost, name) -> {"first_seen", "last_bad", "severity", "sent_at"};
+        # severity/sent_at: what was last sent (None after a restart).
+        self.queues = load_queue_state(state_path) if state_path else {}
+        self.saved = None
+        self.uncounted = set()      # queues listed without counts by the previous poll
         self.api = {"error": None, "wall": None, "sent": None, "sent_at": None}
+        self.stats = {"sent": None, "sent_at": None}
 
     async def _send(self, alert):
-        return await send_alert(self.config, alert, self.print_only)
+        await send_alert(self.config, alert, self.print_only)
 
     def _due(self, entry, sent_key, now):
-        return entry["sent"] != sent_key or entry["sent_at"] is None or \
-            now - entry["sent_at"] >= self.heartbeat
+        sent_at = entry["sent_at"]
+        return entry["sent"] != sent_key or sent_at is None or now < sent_at or \
+            now - sent_at >= self.heartbeat
 
     async def api_result(self, error, now):
         entry = self.api
@@ -453,46 +563,68 @@ class Tracker:
         entry["error"] = error
         sent_key = None if error is None else error.reason
         if self._due(entry, sent_key, now):
-            if await self._send(build_api_alert(self.config, error, entry["wall"] or wall_now())):
-                entry.update(sent=sent_key, sent_at=now)
+            await self._send(build_api_alert(self.config, error, entry["wall"] or wall_now()))
+            entry.update(sent=sent_key, sent_at=now)
 
-    async def queues_result(self, queues: list, rules: list, now):
+    async def queues_result(self, queues: list, rules: list, now: float):
+        """One poll. `now` is wall-clock seconds (it is saved across restarts)."""
         order = self.config["alert"]["severity_order"]
-        seen = set()
-        for queue in queues:
-            key = (str(queue.get("vhost", "")), str(queue.get("name", "")))
-            seen.add(key)
+        samples = {(queue["vhost"], queue["name"]): queue for queue in queues}
+        missing, uncounted = set(), set()
+        for key in sorted(set(self.queues) | set(samples)):
+            queue, entry = samples.get(key), self.queues.get(key)
+            if queue is None:                           # gone: nothing left to alert on
+                await self._send(build_queue_alert(self.config, key, None, {}, wall_now()))
+                del self.queues[key]
+                continue
+            unknown = {field for field in COUNT_FIELDS if _count(queue, field) is None}
+            if unknown:
+                # No counts to judge by: an open alert stays open, unrefreshed,
+                # rather than turning ok. A queue created moments ago has none
+                # until the broker's next stats collection (seconds), so only
+                # a queue without counts in two polls in a row is reported.
+                uncounted.add(key)
+                if key in self.uncounted:
+                    missing |= unknown
+                if entry is not None:
+                    entry["last_bad"] = now
+                continue
             finding = evaluate(queue, rules, order)
-            entry = self.queues.get(key)
             if finding is not None:
                 if entry is None:
-                    entry = self.queues[key] = {"sent": None, "sent_at": None, "wall": wall_now()}
-                elif self._kind(entry.get("finding")) != self._kind(finding):
-                    entry["wall"] = wall_now()
-                entry.update(finding=finding, queue=queue, last_bad=now)
-            elif entry is not None:
-                entry["queue"] = queue
-        for key in list(self.queues):
-            entry = self.queues[key]
-            recovered = entry["last_bad"] != now and (key not in seen or now - entry["last_bad"] >= self.hold)
-            if recovered:
-                if entry["sent"] is None or await self._send(
-                        build_queue_alert(self.config, key, None, entry["queue"], wall_now())):
-                    del self.queues[key]
-                continue
-            sent_key = self._kind(entry["finding"])
-            if self._due(entry, sent_key, now):
-                alert = build_queue_alert(self.config, key, entry["finding"], entry["queue"], entry["wall"])
-                if await self._send(alert):
-                    entry.update(sent=sent_key, sent_at=now)
+                    entry = self.queues[key] = {"first_seen": wall_now(), "severity": None,
+                                                "sent_at": None}
+                entry["last_bad"] = now
+                sent_at = entry["sent_at"]
+                if entry["severity"] != finding[0] or sent_at is None or now < sent_at or \
+                        now - sent_at >= self.heartbeat:
+                    await self._send(build_queue_alert(self.config, key, finding, queue,
+                                                       entry["first_seen"]))
+                    entry.update(severity=finding[0], sent_at=now)
+            elif entry is not None and now - entry["last_bad"] >= self.hold:
+                await self._send(build_queue_alert(self.config, key, None, queue, wall_now()))
+                del self.queues[key]
+        affected = len(uncounted & self.uncounted)
+        self.uncounted = uncounted
+        stats_key = bool(affected)
+        if (stats_key or self.stats["sent"]) and self._due(self.stats, stats_key, now):
+            await self._send(build_stats_alert(self.config, missing, affected))
+            self.stats.update(sent=stats_key, sent_at=now)
+        self._save()
 
-    @staticmethod
-    def _kind(finding):
-        """What makes a change a transition: the severity and which metrics hit."""
-        if finding is None:
-            return None
-        severity, hits = finding
-        return severity, tuple(hit[0] for hit in hits)
+    def _save(self):
+        if not self.state_path:
+            return
+        state = {"queues": [{"vhost": vhost, "queue": name, "first_seen": entry["first_seen"],
+                             "last_bad": entry["last_bad"]}
+                            for (vhost, name), entry in sorted(self.queues.items())]}
+        if state == self.saved:
+            return
+        try:
+            save_state(self.state_path, state)
+            self.saved = state
+        except OSError as exc:
+            LOG.error("queue state %s not writable: %s", self.state_path, exc)
 
 
 async def in_thread(func, *args):
@@ -501,10 +633,11 @@ async def in_thread(func, *args):
     return await asyncio.get_running_loop().run_in_executor(None, func, *args)
 
 
-async def checker(config: dict, endpoint: Endpoint, stop: asyncio.Event, print_only: bool):
-    rules = compile_rules(config)
+async def checker(config: dict, rules: list, endpoint: Endpoint, stop: asyncio.Event,
+                  print_only: bool):
     interval = float(config["check"]["interval"])
-    tracker = Tracker(config, print_only)
+    path = state_path(config)
+    tracker = Tracker(config, print_only, path + ".queues" if path and not print_only else None)
     next_tick = time.monotonic()
     while not stop.is_set():
         now = time.monotonic()
@@ -516,7 +649,7 @@ async def checker(config: dict, endpoint: Endpoint, stop: asyncio.Event, print_o
         else:
             LOG.debug("fetched %d queues", len(queues))
             await tracker.api_result(None, now)
-            await tracker.queues_result(queues, rules, now)
+            await tracker.queues_result(queues, rules, time.time())
 
         next_tick += interval
         sleep_for = next_tick - time.monotonic()
@@ -552,9 +685,29 @@ def load_state(path: str):
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:
-        LOG.warning("restart state %s unreadable (%s), starting over", path, exc)
+        LOG.warning("state %s unreadable (%s), starting over", path, exc)
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def load_queue_state(path: str) -> dict:
+    """{(vhost, name): entry} of the open queue alerts saved by Tracker; {}
+    when there are none or the file is not what we wrote."""
+    saved = load_state(path) or {}
+    queues = {}
+    try:
+        for item in saved.get("queues", []):
+            key = (item["vhost"], item["queue"])
+            first_seen, last_bad = item["first_seen"], item["last_bad"]
+            if not all(isinstance(value, str) for value in key + (first_seen,)) or \
+                    type(last_bad) not in (int, float) or not math.isfinite(last_bad):
+                raise ValueError("invalid entry {!r}".format(item))
+            queues[key] = {"first_seen": first_seen, "last_bad": last_bad,
+                           "severity": None, "sent_at": None}
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        LOG.warning("queue state %s invalid (%s), starting over", path, exc)
+        return {}
+    return queues
 
 
 def save_state(path: str, state: dict):
@@ -679,9 +832,9 @@ async def run(config: dict, print_only: bool) -> int:
     path = state_path(config)
     restart_state = await track_start(config, path, print_only) if path else None
 
+    rules = validate_config(config)     # a bad config crashes here, counted above
     LOG.info("rabbitmq_check starting: url=%s interval=%.0fs rules=%d",
-             config["rabbitmq"]["url"], float(config["check"]["interval"]),
-             len(config["check"]["rules"]))
+             config["rabbitmq"]["url"], float(config["check"]["interval"]), len(rules))
     endpoint, error = await in_thread(find_endpoint, config)
     if endpoint is None:
         # Alert, then hold off connect_retry before exiting for systemd to
@@ -698,7 +851,7 @@ async def run(config: dict, print_only: bool) -> int:
             return 0
         return 1
     config["rabbitmq"]["endpoint"] = endpoint.url
-    worker = asyncio.create_task(checker(config, endpoint, stop, print_only), name="checker")
+    worker = asyncio.create_task(checker(config, rules, endpoint, stop, print_only), name="checker")
     shutdown = asyncio.create_task(stop.wait(), name="shutdown")
     tasks = [worker, shutdown]
     background = []
@@ -726,8 +879,7 @@ async def run(config: dict, print_only: bool) -> int:
 
 async def once(config: dict) -> int:
     """--once: one fetch, print what would alert, exit 0 (1 on an API error)."""
-    rules = compile_rules(config)
-    order = config["alert"]["severity_order"]
+    rules = validate_config(config)
     endpoint, error = find_endpoint(config)
     try:
         if endpoint is None:
@@ -736,15 +888,9 @@ async def once(config: dict) -> int:
     except ApiError as error:
         print(json.dumps(build_api_alert(config, error, wall_now()), ensure_ascii=False))
         return 1
-    bad = 0
-    for queue in queues:
-        finding = evaluate(queue, rules, order)
-        if finding is not None:
-            bad += 1
-            key = (str(queue.get("vhost", "")), str(queue.get("name", "")))
-            print(json.dumps(build_queue_alert(config, key, finding, queue, wall_now()),
-                             ensure_ascii=False))
-    LOG.info("%d queues, %d would alert", len(queues), bad)
+    tracker = Tracker(config, print_only=True)
+    await tracker.queues_result(queues, rules, time.time())
+    LOG.info("%d queues, %d would alert", len(queues), len(tracker.queues))
     return 0
 
 
@@ -779,7 +925,7 @@ def main() -> int:
     if args.check_config:
         import yaml
 
-        compile_rules(config)
+        validate_config(config)
         print(yaml.safe_dump(sanitized(config), sort_keys=False, default_flow_style=False))
         return 0
     if args.once:

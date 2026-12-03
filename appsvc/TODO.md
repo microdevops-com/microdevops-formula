@@ -374,6 +374,27 @@ under its new unit name, archives re-download into `/var/cache/salt/appsvc`
 (the old `/var/cache/salt/binsvc` is left behind - safe to delete), version
 stamps and venv digests change file names so each re-extracts/rebuilds once.
 
+### [ ] Shared runtime for the checker daemons (redis_check, rabbitmq_check)
+
+Both scripts carry the same notify_devilry transport, restart-loop state and
+healthy/clean-stop handling (copied on purpose, 2026-12). Extract a stdlib-only
+helper deployed next to each script when a third checker appears or that logic
+changes. It must keep event names/state files per checker, standalone running,
+and the missing-PyYAML crash alert.
+
+### [ ] rabbitmq_check: paginate or scope `/api/queues` for large brokers
+
+One unpaginated `GET /api/queues?columns=...` per poll is fine for tens or
+hundreds of queues. For brokers with many thousands, add pagination or a vhost
+scope; reconcile gone queues only after a complete snapshot, so a failed page
+can't clear open alerts.
+
+### [ ] Support RabbitMQ checker alert identities for multiple brokers per host
+
+When multi-broker support is needed, give each checker instance its own
+default alert resource prefix. Cover queue, API, and restart alerts in the
+same-host test case and preserve explicit `alert.resource_prefix` overrides.
+
 ## Resolved / decisions on record (do not relitigate)
 
 - **[x] Scope widened: services AND applications (renamed binsvc -> appsvc).**

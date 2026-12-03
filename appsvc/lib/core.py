@@ -198,8 +198,7 @@ INEFFECTIVE_KEYS = {
 
 
 def check_layer_keys(instances, presets):
-    """Raise ValueError listing every raw pillar layer key that would be ignored
-    (INEFFECTIVE_KEYS), all at once."""
+    """Report ignored keys and pillar references in selectors on raw layers."""
     found = []
     for root, layers in (("appsvc:instances", instances), ("appsvc:presets", presets)):
         for name, conf in (layers or {}).items():
@@ -208,8 +207,16 @@ def check_layer_keys(instances, presets):
             for key, why in INEFFECTIVE_KEYS[root].items():
                 if key in conf:
                     found.append("  - {}:{}: {}: {}".format(root, name, key, why))
+            for key in ("preset", "when_pillar"):
+                if key in INEFFECTIVE_KEYS[root]:
+                    continue
+                value = conf.get(key)
+                values = value if isinstance(value, list) else [value]
+                if any(isinstance(item, str) and PILLAR_REF.search(item) for item in values):
+                    found.append("  - {}:{}: {}: use a literal value without {{pillar:...}} references"
+                                 .format(root, name, key))
     if found:
-        raise ValueError("appsvc: pillar sets keys that would be ignored:\n" + "\n".join(found))
+        raise ValueError("appsvc: invalid settings in pillar layers:\n" + "\n".join(found))
 
 
 # ── merge ─────────────────────────────────────────────────────────────────────

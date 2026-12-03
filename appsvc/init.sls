@@ -85,8 +85,11 @@ gated = {}
 for instance_name, instance in instances.items():
     instance = instance or {}
     preset = load_preset(instance["preset"]) if instance.get("preset") else {}
+    # The instance's own key wins, an explicit null included (turns a preset's
+    # gate off); no settings merge needed for one key.
+    gate = instance["when_pillar"] if "when_pillar" in instance else preset.get("when_pillar")
     try:
-        missing = pillar_gate(merge_settings(preset, instance).get("when_pillar"), pillar_lookup)
+        missing = pillar_gate(gate, pillar_lookup)
     except ValueError as exc:
         raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
     if missing is None:

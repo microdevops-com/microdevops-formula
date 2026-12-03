@@ -2,10 +2,12 @@
 # defaults unless marked "example".
 
 rabbitmq:
-  # auto: on start, use the first of auto_urls that answers HTTP at all (a
-  # 401 counts), TLS verification off; none -> fatal alert, wait
-  # reporting.connect_retry, exit 1 (systemd restarts). Or an explicit URL,
-  # used as is with TLS verified.
+  # auto: on start, use the first candidate whose authenticated /api/overview
+  # response contains management_version, or that refuses the credentials
+  # (401/403: right endpoint, the api alert reports it). HTTPS probes skip TLS
+  # verification.
+  # If all probes fail, send a fatal alert, wait reporting.connect_retry, and
+  # exit 1 for systemd to restart the checker. Explicit HTTPS URLs verify TLS.
   url: "auto"
   auto_urls: ["https://127.0.0.1:15672", "http://127.0.0.1:15672"]
   user: "guest"
@@ -16,8 +18,9 @@ check:
   interval: 60.0                  # seconds between API polls
   # Per queue, the FIRST rule whose vhost and queue regexes match (whole name)
   # applies. Buckets: <metric>_<severity>: N, the suffix being the alerta
-  # severity; null disables a bucket. The most severe bucket met (see
-  # alert.severity_order) sets the alert's severity.
+  # severity. A null disables a bucket. Within each metric, higher severities
+  # must have strictly greater thresholds. The most severe matching bucket
+  # sets the alert's severity according to alert.severity_order.
   #   ready_<sev>         messages_ready >= N
   #   unacked_<sev>       messages_unacknowledged >= N
   #   no_consumers_<sev>  consumers == 0 and messages_ready >= N
@@ -39,6 +42,8 @@ check:
       ready_critical: 100000
 
 reporting:
+  # Queue alerts carry the current counts; their datetime is when the queue
+  # was first seen breaking a rule (kept through severity changes).
   heartbeat_interval: 900.0       # re-send an active alert (and the api ok) this often
   recovery_hold: 300.0            # seconds clean before a queue's ok (anti-flap)
   connect_retry: 300.0            # url: auto found nothing: wait this long, then exit 1
@@ -52,9 +57,10 @@ alert:
   environment: "prod"
   client: null                    # optional, routes to per-client alerta/telegram
   group: null                     # default: this host's fqdn
-  resource_prefix: null           # default: "<fqdn>:rabbitmq" (+ ":<vhost>/<queue>", ":api", ":checker")
+  resource_prefix: null           # default: "<fqdn>:rabbitmq" (+ ":v(<vhost>)/q(<queue>)", ":api", ":checker")
   ok_severity: "ok"
   api_error_severity: "critical"
+  stats_missing_severity: "warning"  # one ":statistics" alert: queues listed without message counts
   connect_severity: "fatal"       # url: auto found no endpoint on start
   timeout: 1800                   # alerta auto-clear; keep > heartbeat_interval
   restart_loop_severity: "critical"
@@ -65,3 +71,5 @@ ops:
   log_file: null                  # null -> stderr (journald under systemd)
   log_level: "INFO"
   state_file: null                # default $STATE_DIRECTORY/restart_state.json
+  # Open queue alerts (vhost, queue, first seen, last bad) are saved next to
+  # it with a .queues suffix.

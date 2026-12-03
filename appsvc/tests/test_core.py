@@ -721,7 +721,7 @@ def test_check_layer_keys_lists_every_ignored_key():
         check_layer_keys({"grafana": {"preset": "grafana", "name": "g2", "resolve_cache_ttl": 0}},
                          {"mine": {"preset": "vmagent", "name": "x"}})
     lines = str(exc.value).splitlines()
-    assert lines[0] == "appsvc: pillar sets keys that would be ignored:"
+    assert lines[0] == "appsvc: invalid settings in pillar layers:"
     assert [line.split(": ")[0] for line in lines[1:]] == [
         "  - appsvc:instances:grafana", "  - appsvc:instances:grafana",
         "  - appsvc:presets:mine", "  - appsvc:presets:mine"]
@@ -729,6 +729,22 @@ def test_check_layer_keys_lists_every_ignored_key():
     assert "grafana: resolve_cache_ttl: not configurable per instance" in lines[2]
     assert "mine: name: the instance key is the name" in lines[3]
     assert "mine: preset: presets don't chain" in lines[4]
+
+
+def test_check_layer_keys_rejects_pillar_references_in_selectors():
+    instances = {
+        "dynamic_preset": {"preset": "{pillar:monitoring:preset}"},
+        "dynamic_gate": {"when_pillar": "{pillar:features:gate}"},
+    }
+    presets = {"shared": {"when_pillar": ["features:enabled", "features:{pillar:features:gate}"]}}
+    with pytest.raises(ValueError) as exc:
+        check_layer_keys(instances, presets)
+    paths = [line.split(": use a literal value")[0].strip() for line in str(exc.value).splitlines()[1:]]
+    assert paths == [
+        "- appsvc:instances:dynamic_preset: preset",
+        "- appsvc:instances:dynamic_gate: when_pillar",
+        "- appsvc:presets:shared: when_pillar",
+    ]
 
 
 def test_first_placeholder():

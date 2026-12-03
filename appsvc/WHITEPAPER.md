@@ -318,9 +318,12 @@ fileserver access, since it uses a different file client.
   pillar is merged, and first, so no later pass can re-expand the value: a
   value with a `{identifier}` token is refused rather than escaped (there is no
   escape syntax). A missing path fails; `when_pillar` is the explicit opt-out,
-  evaluated before merge/expand so a skipped instance never resolves its
-  references. Only `pillar:` for now - another namespace (`grains:`) waits for
-  a second real use.
+  evaluated before settings merge/expand so a skipped instance never resolves
+  its references - the instance's own `when_pillar` key if present (null turns
+  the preset's off), else the preset's. `preset` and `when_pillar` are read
+  before any reference resolves, so both must be literal (`{pillar:...}` in
+  either is refused). Only `pillar:` for now - another namespace (`grains:`)
+  waits for a second real use.
 - **Operator placeholders are `vars`, and only `vars`.** `appsvc:vars` is the
   bottom settings layer, under the preset's and the instance's own `vars`
   (deep merge: the later layer silently wins). Values are strings or numbers

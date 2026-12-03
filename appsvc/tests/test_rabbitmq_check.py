@@ -2,6 +2,7 @@ import asyncio
 import http.server
 import importlib.util
 import json
+import re
 import sys
 import threading
 from pathlib import Path
@@ -73,6 +74,10 @@ def test_unknown_or_null_consumers_never_counts_as_zero(rc):
     ([{"messages_warning": 1}], r"unknown key 'messages_warning'"),
     ([{"ready_warning": "10"}], r"ready_warning: must be a number or null"),
     ([{"ready_warning": True}], r"must be a number or null"),
+    ([{"ready_warning": float("nan")}], r"threshold must be finite"),
+    ([{"ready_warning": 100, "ready_critical": 100}], r"ready_critical: threshold must be greater than ready_warning"),
+    ([{"ready_warning": 100, "ready_critical": 10}], r"ready_critical: threshold must be greater than ready_warning"),
+    ([{"ignore": "false"}], r"check.rules\[0\].ignore: must be a boolean"),
     ([{"ready_bogus": 1}], r"severity 'bogus' is not in alert.severity_order"),
     ([{"queue": "("}], r"check.rules\[0\].queue: bad regex"),
 ])
@@ -87,18 +92,32 @@ def test_null_bucket_is_disabled_and_default_rules_compile(rc):
     assert rc.compile_rules(rc.DEFAULTS)[0]["buckets"]["ready"] == [(100000.0, "critical"), (10000.0, "warning")]
 
 
+def test_custom_severity_order_controls_thresholds_and_winning_metric(rc):
+    order = ["warning", "critical"]
+    config = _config(rc, alert={"severity_order": order}, check={"rules": [
+        {"ready_warning": 100, "unacked_critical": 10, "ready_critical": 10},
+    ]})
+    rules = rc.compile_rules(config)
+    assert rc.evaluate(_q("/", "q", ready=110, unacked=100), rules, order) == (
+        "warning", [("ready", 110, 100, "warning"), ("unacked", 100, 10, "critical")])
+    config["alert"]["severity_order"] = list(reversed(order))
+    with pytest.raises(ValueError, match="ready_critical: threshold must be greater than ready_warning"):
+        rc.compile_rules(config)
+
+
 # ── API ───────────────────────────────────────────────────────────────────────
 
 @pytest.fixture
 def api():
-    state = {"status": 200, "body": b"[]", "auth": None}
+    state = {"status": 200, "body": b"[]", "auth": None, "responses": {}}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             state["auth"], state["path"] = self.headers.get("Authorization"), self.path
-            self.send_response(state["status"])
+            status, body = state["responses"].get(self.path, (state["status"], state["body"]))
+            self.send_response(status)
             self.end_headers()
-            self.wfile.write(state["body"])
+            self.wfile.write(body)
 
         def log_message(self, *args):
             pass
@@ -122,6 +141,7 @@ def test_fetch_queues_sends_basic_auth_and_columns(rc, api):
 @pytest.mark.parametrize("status, body, reason", [
     (401, b"", "auth_error"), (403, b"", "auth_error"), (500, b"", "http_error"),
     (200, b"<html>", "bad_response"), (200, b"{}", "bad_response"),
+    (200, b"[null]", "bad_response"), (200, b'[{"name":"q"}]', "bad_response"),
 ])
 def test_fetch_queues_classifies_failures(rc, api, status, body, reason):
     api["status"], api["body"] = status, body
@@ -160,17 +180,44 @@ def garbage_server():
     server.close()
 
 
-def test_auto_endpoint_skips_unreachable_and_keeps_first_answer(rc, api, garbage_server):
+def test_auto_endpoint_skips_unreachable_and_uses_overview(rc, api, garbage_server):
+    api["body"] = b'{"management_version": "3.12.4"}'
     https_on_plain = api["url"].replace("http:", "https:")       # TLS handshake vs plain HTTP
     config = _config(rc, rabbitmq={"auto_urls": [https_on_plain, garbage_server,
                                                  "http://127.0.0.1:9", api["url"]]})
     endpoint, error = rc.find_endpoint(config)
     assert error is None and endpoint.url == api["url"].rstrip("/") and endpoint.context is None
+    assert api["path"] == "/api/overview" and api["auth"] == "Basic Z3Vlc3Q6Z3Vlc3Q="
 
 
-def test_auto_endpoint_counts_401_as_reachable(rc, api):
-    api["status"] = 401
-    endpoint, error = rc.find_endpoint(_config(rc, rabbitmq={"auto_urls": [api["url"]]}))
+@pytest.mark.parametrize("status, body", [
+    (404, b""), (500, b""), (200, b"<html>"), (200, b"[]"), (200, b"{}"),
+])
+def test_auto_endpoint_skips_candidates_without_valid_overview(rc, api, status, body):
+    api["responses"]["/other/api/overview"] = (status, body)
+    api["responses"]["/api/overview"] = (200, b'{"management_version": "3.12.4"}')
+    auto_urls = [api["url"] + "other", api["url"]]
+    endpoint, error = rc.find_endpoint(_config(rc, rabbitmq={"auto_urls": auto_urls}))
+    assert error is None and endpoint.url == api["url"].rstrip("/")
+
+
+def test_auto_endpoint_reports_failed_overview_probes(rc, api):
+    api["responses"]["/other/api/overview"] = (404, b"")
+    api["responses"]["/api/overview"] = (200, b"{}")
+    auto_urls = [api["url"] + "other", api["url"]]
+    endpoint, error = rc.find_endpoint(_config(rc, rabbitmq={"auto_urls": auto_urls}))
+    assert endpoint is None and error.reason == "connect_error"
+    assert "HTTP 404" in error.tried[0]
+    assert "/api/overview response lacks management_version" in error.tried[1]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_auto_endpoint_refusing_credentials_is_found(rc, api, status):
+    # Wrong credentials are the API alert's business, not "can't connect".
+    api["responses"]["/other/api/overview"] = (404, b"")
+    api["responses"]["/api/overview"] = (status, b"")
+    auto_urls = [api["url"] + "other", api["url"]]
+    endpoint, error = rc.find_endpoint(_config(rc, rabbitmq={"auto_urls": auto_urls}))
     assert error is None and endpoint.url == api["url"].rstrip("/")
 
 
@@ -236,77 +283,178 @@ def _events(alerts):
     return [(a["event"], a["resource"].split(":", 2)[-1], a["severity"]) for a in alerts]
 
 
-def test_tracker_transition_heartbeat_hold_and_ok(rc, sent):
+def test_tracker_live_values_first_seen_heartbeat_hold_and_ok(rc, sent, monkeypatch):
     config = _config(rc, check={"rules": [{"ready_warning": 10, "ready_critical": 100}]},
                      reporting={"heartbeat_interval": 100, "recovery_hold": 30})
     rules, tracker = rc.compile_rules(config), rc.Tracker(config, print_only=False)
     run = lambda queues, now: asyncio.run(tracker.queues_result(queues, rules, now))  # noqa: E731
+    walls = iter("T{}".format(n) for n in range(100))
+    monkeypatch.setattr(rc, "wall_now", lambda: next(walls))
 
     run([_q("v", "a", ready=50), _q("v", "b")], 0)
-    assert _events(sent) == [("rabbitmq_check_queue", "v/a", "warning")]
-    run([_q("v", "a", ready=60)], 10)                        # same kind, no heartbeat yet
+    assert _events(sent) == [("rabbitmq_check_queue", "v(v)/q(a)", "warning")]
+    assert sent[0]["attributes"]["datetime"] == "T0"
+    run([_q("v", "a", ready=60, unacked=5000)], 10)          # same severity: no send yet
     assert len(sent) == 1
-    run([_q("v", "a", ready=500)], 20)                       # severity change: transition
-    assert _events(sent[1:]) == [("rabbitmq_check_queue", "v/a", "critical")]
+    run([_q("v", "a", ready=500)], 20)                       # severity change: at once
+    assert _events(sent[1:]) == [("rabbitmq_check_queue", "v(v)/q(a)", "critical")]
     assert sent[1]["value"] == "ready 500 >= 100"
-    run([_q("v", "a", ready=500)], 121)                      # heartbeat
+    assert sent[1]["attributes"]["datetime"] == "T0"         # first_seen survives
+    run([_q("v", "a", ready=3000000)], 121)                  # heartbeat: live counts
     assert len(sent) == 3
+    assert sent[2]["value"] == "ready 3000000 >= 100"
+    assert sent[2]["attributes"]["messages-ready"] == 3000000
+    assert sent[2]["attributes"]["datetime"] == "T0"
     run([_q("v", "a", ready=0)], 130)                        # clean, within recovery_hold
     run([_q("v", "a", ready=0)], 140)
     assert len(sent) == 3
     run([_q("v", "a", ready=0)], 151)                        # held 30s since last bad (121)
-    assert _events(sent[3:]) == [("rabbitmq_check_queue_ok", "v/a", "ok")]
+    assert _events(sent[3:]) == [("rabbitmq_check_queue_ok", "v(v)/q(a)", "ok")]
+    assert sent[-1]["attributes"]["messages-ready"] == 0
+    assert sent[-1]["attributes"]["violations"] == []
     assert tracker.queues == {}
+    run([_q("v", "a", ready=50)], 160)                       # a new episode: new first_seen
+    assert sent[-1]["attributes"]["datetime"] not in ("T0", "WALL")
 
 
-def test_tracker_gone_queue_oks_at_once_and_failed_send_retries(rc, sent):
+def test_tracker_assumes_delivery(rc, sent):
+    # Delivering is notify_devilry's job: a failed send is not retried and an
+    # ok still closes the queue.
     config = _config(rc, check={"rules": [{"ready_warning": 10}]},
                      reporting={"heartbeat_interval": 1000, "recovery_hold": 300})
     rules, tracker = rc.compile_rules(config), rc.Tracker(config, print_only=False)
     sent.result["ok"] = False
     asyncio.run(tracker.queues_result([_q("v", "a", ready=50)], rules, 0))
-    asyncio.run(tracker.queues_result([_q("v", "a", ready=50)], rules, 1))  # retried, not heartbeat
-    assert len(sent) == 2
-    sent.result["ok"] = True
-    asyncio.run(tracker.queues_result([_q("v", "a", ready=50)], rules, 2))
+    asyncio.run(tracker.queues_result([_q("v", "a", ready=50)], rules, 1))
+    assert len(sent) == 1
     asyncio.run(tracker.queues_result([], rules, 3))                         # queue deleted
-    assert _events(sent)[-1] == ("rabbitmq_check_queue_ok", "v/a", "ok")
+    assert _events(sent)[-1] == ("rabbitmq_check_queue_ok", "v(v)/q(a)", "ok")
+    assert sent[0]["attributes"].keys() == sent[-1]["attributes"].keys()
+    assert sent[-1]["attributes"]["messages-ready"] is None
+    assert sent[-1]["attributes"]["consumers"] is None
     assert tracker.queues == {}
 
 
-def test_tracker_never_sends_ok_for_an_alert_it_never_delivered(rc, sent):
-    config = _config(rc, check={"rules": [{"ready_warning": 10}]}, reporting={"recovery_hold": 0})
-    rules, tracker = rc.compile_rules(config), rc.Tracker(config, print_only=False)
-    sent.result["ok"] = False
-    asyncio.run(tracker.queues_result([_q("v", "a", ready=50)], rules, 0))
-    sent.clear()
-    asyncio.run(tracker.queues_result([_q("v", "a")], rules, 1))
-    assert sent == [] and tracker.queues == {}
+def test_tracker_saves_only_open_alert_identities(rc, sent, tmp_path, monkeypatch):
+    path = tmp_path / "queues.json"
+    monkeypatch.setattr(rc, "wall_now", lambda: "FIRST")
+    config = _config(rc, check={"rules": [{"ready_critical": 10}]},
+                     reporting={"heartbeat_interval": 1000, "recovery_hold": 30})
+    rules = rc.compile_rules(config)
+    tracker = rc.Tracker(config, False, str(path))
+    asyncio.run(tracker.queues_result([_q("v", "a", ready=50), _q("v", "b")], rules, 100.0))
+    assert json.loads(path.read_text()) == {
+        "queues": [{"vhost": "v", "queue": "a", "first_seen": "FIRST", "last_bad": 100.0}]}
+
+    monkeypatch.setattr(rc, "wall_now", lambda: "LATER")
+    tracker = rc.Tracker(config, False, str(path))             # restart: resent at once,
+    asyncio.run(tracker.queues_result([_q("v", "a", ready=70)], rules, 110.0))   # first_seen kept
+    assert [a["attributes"]["datetime"] for a in sent] == ["FIRST", "FIRST"]
+    assert sent[-1]["attributes"]["messages-ready"] == 70
+
+    tracker = rc.Tracker(config, False, str(path))             # restart while clean: hold kept
+    asyncio.run(tracker.queues_result([_q("v", "a")], rules, 120.0))
+    assert len(sent) == 2
+    asyncio.run(tracker.queues_result([_q("v", "a")], rules, 140.0))
+    assert _events(sent)[-1] == ("rabbitmq_check_queue_ok", "v(v)/q(a)", "ok")
+    assert json.loads(path.read_text()) == {"queues": []}
+    assert rc.Tracker(config, False, str(path)).queues == {}
 
 
-def test_api_ok_is_a_heartbeat_and_errors_transition(rc, sent):
-    config = _config(rc, reporting={"heartbeat_interval": 100})
+@pytest.mark.parametrize("content", [
+    "not json", '{"queues": [{"vhost": "v"}]}', '{"queues": [{"vhost": "v", "queue": 1, '
+    '"first_seen": "x", "last_bad": 1}]}', '{"queues": "x"}', '[]',
+])
+def test_tracker_ignores_bad_queue_state(rc, tmp_path, content):
+    path = tmp_path / "queues.json"
+    path.write_text(content)
+    assert rc.Tracker(_config(rc), False, str(path)).queues == {}
+
+
+def test_missing_counts_one_alert_per_checker_and_keep_open_queue_alerts(rc, sent):
+    config = _config(rc, reporting={"recovery_hold": 0, "heartbeat_interval": 5})
     tracker = rc.Tracker(config, print_only=False)
-    error = rc.ApiError("auth_error", "HTTP 401 from the management API")
-    for result, now in ((None, 0), (None, 50), (None, 100), (error, 110), (error, 120), (None, 130)):
-        asyncio.run(tracker.api_result(result, now))
-    assert _events(sent) == [
-        ("rabbitmq_check_api_ok", "api", "ok"), ("rabbitmq_check_api_ok", "api", "ok"),
-        ("rabbitmq_check_api_error", "api", "critical"), ("rabbitmq_check_api_ok", "api", "ok")]
-    assert sent[2]["text"] == "RabbitMQ management API: HTTP 401 from the management API"
+    rules = rc.compile_rules(config)
+    bad = _q("/", "active", ready=12000, consumers=1)
+    incomplete = _q("/", "active", consumers=1)
+    del incomplete["messages_ready"]
+    other = _q("/", "other")
+    other["messages_unacknowledged"] = None
+    no_consumers = _q("/", "stream", consumers=None)               # normal for some queues
+
+    fresh = _q("/", "fresh")
+    del fresh["messages_ready"], fresh["messages_unacknowledged"]
+
+    asyncio.run(tracker.queues_result([bad, no_consumers], rules, 0))
+    assert _events(sent) == [("rabbitmq_check_queue", "v(/)/q(active)", "warning")]
+    asyncio.run(tracker.queues_result([incomplete, other, no_consumers, fresh], rules, 1))
+    assert len(sent) == 1                       # one poll without counts: maybe just created
+    assert ("/", "active") in tracker.queues
+    asyncio.run(tracker.queues_result([incomplete, other, no_consumers], rules, 2))
+    assert _events(sent[1:]) == [("rabbitmq_check_stats_missing", "statistics", "warning")]
+    assert sent[-1]["attributes"]["missing-metrics"] == ["messages_ready", "messages_unacknowledged"]
+    assert sent[-1]["attributes"]["affected-queues"] == 2
+    asyncio.run(tracker.queues_result([incomplete, other, no_consumers], rules, 7))
+    assert [alert["event"] for alert in sent[2:]] == ["rabbitmq_check_stats_missing"]  # heartbeat
+    assert ("/", "active") in tracker.queues                 # the queue alert is still open
+    asyncio.run(tracker.queues_result([_q("/", "active"), _q("/", "other"), no_consumers], rules, 8))
+    assert _events(sent)[-2:] == [
+        ("rabbitmq_check_queue_ok", "v(/)/q(active)", "ok"),
+        ("rabbitmq_check_stats_ok", "statistics", "ok"),
+    ]
+    assert sent[-1]["attributes"]["affected-queues"] == 0
+
+
+@pytest.mark.parametrize("override, message", [
+    ({"check": {"interval": "never"}}, "check.interval: must be a number > 0"),
+    ({"check": {"interval": 0}}, "check.interval: must be a number > 0"),
+    ({"rabbitmq": {"timeout": float("inf")}}, "rabbitmq.timeout: must be a number > 0"),
+    ({"rabbitmq": {"url": "ftp://x"}}, "rabbitmq.url: must be auto or an http(s):// URL"),
+    ({"rabbitmq": {"auto_urls": []}}, "rabbitmq.auto_urls: must be a non-empty list"),
+    ({"rabbitmq": {"password": None}}, "rabbitmq.password: must be a string"),
+    ({"reporting": {"recovery_hold": -1}}, "reporting.recovery_hold: must be a number >= 0"),
+    ({"alert": "x"}, "alert: must be a mapping"),
+    ({"check": {"rules": [{"ready_warnin": 1}]}}, "check.rules[0]"),
+])
+def test_validate_config_rejects_unusable_values(rc, override, message):
+    config = rc.deep_merge(rc.DEFAULTS, override)
+    with pytest.raises(ValueError, match=re.escape(message)):
+        rc.validate_config(config)
+
+
+def test_validate_config_accepts_defaults_and_zero_reporting(rc):
+    config = _config(rc, reporting={"recovery_hold": 0}, rabbitmq={"url": "https://rmq:15672"})
+    assert len(rc.validate_config(config)) == 1
 
 
 def test_queue_alert_shape(rc):
     config = _config(rc, alert={"client": "acme"})
     finding = ("critical", [("no_consumers", 7, 1.0, "critical"), ("ready", 7, 5.0, "warning")])
     alert = rc.build_queue_alert(config, ("shop", "orders"), finding, _q("shop", "orders", ready=7), "WALL")
-    assert alert["resource"] == "host.example:rabbitmq:shop/orders"
+    assert alert["resource"] == "host.example:rabbitmq:v(shop)/q(orders)"
     assert alert["group"] == "host.example" and alert["client"] == "acme"
     assert alert["text"] == "RabbitMQ queue shop/orders: backlog without consumers"
     assert alert["value"] == "ready, no consumers 7 >= 1"
     assert alert["attributes"]["violations"] == [
         "ready, no consumers 7 >= 1 (critical)", "ready 7 >= 5 (warning)"]
     assert alert["correlate"] == ["rabbitmq_check_queue_ok"] and alert["timeout"] == 1800
+
+
+@pytest.mark.parametrize("key, suffix", [
+    (("a/b", "c"), "v(a/b)/q(c)"),
+    (("a", "b/c"), "v(a)/q(b/c)"),
+    (("a)/q(b", "c"), "v(a%29/q%28b)/q(c)"),
+    (("a", "b)/q(c"), "v(a)/q(b%29/q%28c)"),
+    (("a%29", "c"), "v(a%2529)/q(c)"),
+])
+def test_queue_resource_delimits_and_encodes_names(rc, key, suffix):
+    config = _config(rc)
+    queue = _q(*key, ready=12)
+    finding = ("warning", [("ready", 12, 10, "warning")])
+    for state in (finding, None):
+        alert = rc.build_queue_alert(config, key, state, queue, "WALL")
+        assert alert["resource"] == "host.example:rabbitmq:" + suffix
+        assert (alert["attributes"]["vhost"], alert["attributes"]["queue"]) == key
 
 
 def test_check_config_hides_password(rc, tmp_path, monkeypatch, capsys):

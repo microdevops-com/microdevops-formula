@@ -29,6 +29,7 @@ For every entry under `appsvc:instances`:
 0. **Gate** (optional): `when_pillar: <path>` (or a list of paths), set on the
    instance or in its preset, skips the instance unless every `:`-separated
    pillar path exists and is non-empty (not `""`, `0`, `false`, `{}`, `[]`).
+   The instance's own `when_pillar` replaces the preset's; `null` turns it off.
    A skipped instance is treated as if it weren't in pillar: no states, no
    unit-name or scrape participation, and nothing it deployed earlier is
    removed. Use it for an instance that only makes sense next to another
@@ -92,10 +93,10 @@ For every entry under `appsvc:instances`:
    **Pillar references.** `{pillar:a:b:c}` is the pillar value at `a:b:c`
    (`:`-separated, as `pillar.get`), e.g. `vars: {rmq_pass:
    "{pillar:rabbitmq:admin:password}"}` reuses a password another formula's
-   pillar already holds. It works in any settings string, `vars` included, and
-   resolves before everything else, on the merged settings, against the full
-   pillar of the render (unlike `pillar.get` in a pillar file, which only sees
-   the pillar rendered so far). A string that is exactly one reference takes
+   pillar already holds. References in merged settings, including `vars`,
+   resolve against the full pillar before other placeholders. Appsvc reads
+   `preset` and `when_pillar` earlier and requires literal values in both.
+   A string that is exactly one reference takes
    the value's type (a port stays a number). The render fails if the path is
    missing (gate the instance with `when_pillar` instead), if the value is not
    a string or a number, or if it contains a `{identifier}` token that a later

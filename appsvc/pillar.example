@@ -376,9 +376,8 @@ appsvc:
 
     # --- rabbitmq_check: queue backlog alerts from the management API ---
     # The preset reads the API credentials from the rabbitmq formula's pillar
-    # ({pillar:rabbitmq:admin:...}) and gates itself with when_pillar, so the
-    # same instance can be included on every host: it only applies where
-    # rabbitmq:admin:password exists. Rules: rabbitmq_check.yaml.example.
+    # ({pillar:rabbitmq:admin:...}) and applies where both the admin name and
+    # password are set. Rules are in rabbitmq_check.yaml.example.
     rabbitmq_check:
       preset: rabbitmq_check
       config:
