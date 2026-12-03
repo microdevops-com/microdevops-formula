@@ -8,7 +8,7 @@ Salt `cmd.script` in `stateful` mode); nothing is installed on the host. Salt on
 logic is here.
 
     appsvc-unit [--user USER] [--dry-run] mark      UNIT
-    appsvc-unit [--user USER] [--dry-run] reconcile UNIT
+    appsvc-unit [--user USER] [--dry-run] reconcile UNIT [--settle SECONDS]
     appsvc-unit [--user USER] [--dry-run] delete    UNIT --path PATH
     appsvc-unit [--user USER]             status    UNIT
 
@@ -17,6 +17,16 @@ Stdout is Salt stateful output, one JSON object and nothing else:
 (JSON, not the `changed=yes comment=...` line form: Salt splits that form on
 every "=" and takes only the last line, so a multi-line systemctl error or a
 "--machine=u@" in a comment would fail the parse.) Step logs go to stderr. Exit codes: 0 ok, 1 error, 2 unsupported systemd.
+
+`reconcile` fails unless the unit ends up healthy. After its own restart/start
+it watches the unit for --settle seconds (default 5): `failed`, a pending
+auto-restart (`activating`/`auto-restart`, Restart= after a crash) or any
+restart since ours fails at once; at the end it must be `active` (a oneshot
+may have exited successfully). `systemctl start` returns as soon as a
+Type=simple process is forked, so without this a service that dies on start
+reads as a success. Without its own restart/start, a unit found waiting to
+auto-restart (crash loop) fails too. The failure comment carries `systemctl
+status`.
 Standard library only.
 """
 
@@ -36,6 +46,8 @@ MIN_USER_SYSTEMD = 248
 STATIC_STATES = ("static", "indirect", "generated", "transient")
 LIVE_STATES = ("active", "activating", "reloading")
 PROPS = ("LoadState", "ActiveState", "UnitFileState", "NeedDaemonReload")
+HEALTH_PROPS = ("ActiveState", "SubState", "Result", "NRestarts", "Type")
+POLL = 0.5
 
 
 class Failure(Exception):
@@ -79,9 +91,9 @@ class Unit:
             raise Failure("{} exited {}: {}".format(" ".join(cmd), result.returncode, result.stderr.strip()))
         return result
 
-    def query(self):
-        out = self.systemctl("show", "-p", ",".join(PROPS), self.unit).stdout
-        props = dict.fromkeys(PROPS, "")
+    def query(self, names=PROPS):
+        out = self.systemctl("show", "-p", ",".join(names), self.unit).stdout
+        props = dict.fromkeys(names, "")
         for line in out.splitlines():
             key, sep, value = line.partition("=")
             if sep and key in props:
@@ -161,7 +173,46 @@ class Unit:
             os.chmod(marker, 0o644)
             self.did("restart pending")
 
-    def reconcile(self):
+    # -- health --------------------------------------------------------------
+    @staticmethod
+    def problem(props, started):
+        """Why the unit is unhealthy, or None. `started`: we just (re)started
+        it, so NRestarts (reset by a manual start) must still be 0 and it must
+        not have stopped."""
+        active, sub, result = props["ActiveState"], props["SubState"], props["Result"] or "?"
+        if active == "failed":
+            return "failed (result: {})".format(result)
+        if sub == "auto-restart":
+            return "crash loop: exited (result: {}), waiting to auto-restart".format(result)
+        if started and props["NRestarts"] not in ("", "0"):
+            return "restarted {} time(s) since started (result: {})".format(props["NRestarts"], result)
+        if started and active in ("inactive", "deactivating") and \
+                not (props["Type"] == "oneshot" and result == "success"):
+            return "exited after start (result: {})".format(result)
+        return None
+
+    def unhealthy(self, problem):
+        status = self.systemctl("status", "--no-pager", "--lines=10", "--full", self.unit,
+                                expect=range(0, 5)).stdout.strip()
+        return Failure("{} is unhealthy: {}{}".format(self.unit, problem, "\n" + status if status else ""))
+
+    def check_started(self, settle):
+        """Watch the unit we just restarted/started for `settle` seconds."""
+        deadline = time.monotonic() + settle
+        while True:
+            props = self.query(HEALTH_PROPS)
+            problem = self.problem(props, started=True)
+            if problem:
+                raise self.unhealthy(problem)
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(POLL)
+        if props["ActiveState"] not in ("active", "reloading") and \
+                not (props["Type"] == "oneshot" and props["Result"] == "success"):
+            raise self.unhealthy("still {} after {:g}s".format(props["ActiveState"], settle))
+        self.did("healthy after {:g}s".format(settle), changed=False)
+
+    def reconcile(self, settle=5.0):
         if self.user and self.preflight(enable_linger=True) is None and self.dry_run:
             self.did("user {} does not exist yet: would enable linger, then daemon-reload, enable "
                      "and start {}".format(self.user, self.unit))
@@ -184,8 +235,10 @@ class Unit:
                 self.act("reenable", self.unit)
         else:
             self.act("enable", self.unit)
+        started = False
         if marker_exists:
             self.act("restart", self.unit)
+            started = True
             if not self.dry_run:
                 try:
                     os.remove(self.marker())
@@ -193,6 +246,15 @@ class Unit:
                     pass
         elif props["ActiveState"] not in LIVE_STATES:
             self.act("start", self.unit)
+            started = True
+        if self.dry_run:
+            pass
+        elif started:
+            self.check_started(settle)
+        else:
+            problem = self.problem(self.query(HEALTH_PROPS), started=False)
+            if problem:
+                raise self.unhealthy(problem)
         if not self.changed:
             self.did("{}, {}".format(state or "enabled", props["ActiveState"]), changed=False)
 
@@ -247,11 +309,13 @@ def main(argv=None):
     parser.add_argument("command", choices=("mark", "reconcile", "delete", "status"))
     parser.add_argument("unit")
     parser.add_argument("--path")
+    parser.add_argument("--settle", type=float, default=5.0,
+                        help="reconcile: seconds to watch a unit after restarting/starting it")
     args = parser.parse_args(argv)
 
-    def fail(message, code=1, changed=False):
+    def fail(message, code=1, changed=False, done=()):
         print(message, file=sys.stderr)
-        print(stateful(changed, "failed: " + message))
+        print(stateful(changed, "; ".join(list(done) + ["failed: " + message])))
         return code
 
     if not UNIT_RE.fullmatch(args.unit):
@@ -260,6 +324,8 @@ def main(argv=None):
         return fail("invalid user name {!r}".format(args.user))
     if args.command == "delete" and not args.path:
         return fail("delete needs --path")
+    if not 0 <= args.settle <= 300:
+        return fail("--settle must be 0..300 seconds, got {:g}".format(args.settle))
     unit = Unit(args.unit, args.user, args.dry_run)
     try:
         if args.command == "status":
@@ -268,13 +334,13 @@ def main(argv=None):
         if args.command == "mark":
             unit.mark()
         elif args.command == "reconcile":
-            unit.reconcile()
+            unit.reconcile(args.settle)
         else:
             unit.delete(args.path)
     except Failure as err:
-        return fail(str(err), err.code, unit.changed)
+        return fail(str(err), err.code, unit.changed, unit.comments)
     except OSError as err:
-        return fail(str(err), 1, unit.changed)
+        return fail(str(err), 1, unit.changed, unit.comments)
     print(stateful(unit.changed, "; ".join(unit.comments)))
     return 0
 

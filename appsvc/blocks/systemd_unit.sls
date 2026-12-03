@@ -12,7 +12,8 @@ from salt://appsvc/blocks/script.sls import run_script
 # this block only renders the file and hands activation to the appsvc-unit
 # script (files/scripts/appsvc_unit), run straight from salt:// by cmd.script:
 # `mark` records a restart intent, `reconcile` does daemon-reload / enable /
-# restart|start. Nothing is installed on the host.
+# restart|start and fails unless the unit is healthy `settle` seconds later.
+# Nothing is installed on the host.
 # For `delete: true` it stops and removes the unit. Units dropped from pillar
 # are left alone (not managed); deleting one is explicit.
 
@@ -53,7 +54,8 @@ def systemd_unit(prefix, settings, watch=None, require=None):
                 # onchanges_any is not among them, so call each ref ourselves.
                 onchanges_any=[ref() for ref in [File(sid + "_unit")] + list(watch or [])])
 
-        run_script(sid + "_reconcile", SCRIPT, flags + "reconcile " + unit_arg,
+        run_script(sid + "_reconcile", SCRIPT,
+                   "{}reconcile {} --settle {:g}".format(flags, unit_arg, unit["settle"]),
                 # `watch` again here, as plain require: _mark records ANY change
                 # (onchanges_any tolerates a failed sibling), but activation must
                 # wait until every input succeeded - the marker survives until then.

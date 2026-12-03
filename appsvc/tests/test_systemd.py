@@ -84,6 +84,9 @@ def test_systemd_plan_delete_needs_no_execstart():
     ({"main": {"name": "nginx", "delete": True}}, "distro service"),
     ({"main": {"name": "php8.3-fpm.service", "Service": {"ExecStart": "x"}}}, "distro service"),
     ({"main": {"Service": "x"}}, "Service must be a mapping"),
+    ({"main": {"settle": -1, "Service": {"ExecStart": "x"}}}, "`settle` must be 0..300"),
+    ({"main": {"settle": "5", "Service": {"ExecStart": "x"}}}, "`settle` must be 0..300"),
+    ({"main": {"settle": True, "Service": {"ExecStart": "x"}}}, "`settle` must be 0..300"),
     ({"a": {"name": "same", "Service": {"ExecStart": "x"}},
       "b": {"name": "same.service", "delete": True}}, "both name unit same.service"),
     (["main"], "keyed map"),
@@ -167,3 +170,12 @@ def test_check_unit_names_scopes_and_users():
     with pytest.raises(ValueError, match=r"user alice: appsvc_x.service <- b:main, c:main"):
         check_unit_names({"b": [unit("main", "appsvc_x", "user", "alice")],
                           "c": [unit("main", "appsvc_x", "user", "alice")]})
+
+
+def test_settle_defaults_to_5_and_merges_like_other_keys():
+    [unit] = systemd_plan(_sd({"main": {"Service": {"ExecStart": "x"}}}), "crm")
+    assert unit["settle"] == 5 and "settle" not in unit["sections"]
+    plan = systemd_plan(dict(_sd({"a": {"Service": {"ExecStart": "x"}},
+                                  "b": {"settle": 30, "Service": {"ExecStart": "x"}}}),
+                             defaults=dict(SD_DEFAULTS, settle=0)), "crm")
+    assert [unit["settle"] for unit in plan] == [0, 30]

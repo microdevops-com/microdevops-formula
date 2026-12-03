@@ -34,11 +34,17 @@ if verb in state.get("fail", []):
     print("Job for x.service failed.\nSee 'systemctl status x.service' for details.", file=sys.stderr)
     sys.exit(1)
 if verb == "show":
-    u = state["unit"]
-    for k in ("LoadState", "ActiveState", "UnitFileState", "NeedDaemonReload"):
+    u = dict({"SubState": "running", "Result": "success", "NRestarts": "0", "Type": "simple"},
+             **state["unit"])
+    for k in args[args.index("-p") + 1].split(","):
         print("%s=%s" % (k, u[k]))
-    if verb == "show" and state.get("reload_fixes"):
-        pass
+elif verb in ("restart", "start"):
+    # what the unit looks like once started: healthy unless the test says otherwise
+    state["unit"].update(state.get("after_start") or {"ActiveState": "active", "SubState": "running"})
+    json.dump(state, open(os.path.join(base, "state.json"), "w"))
+elif verb == "status":
+    print("* x.service - stub status")
+    sys.exit(3)
 elif verb == "daemon-reload":
     if state.get("reload_fixes"):
         state["unit"]["LoadState"] = "loaded"
@@ -66,11 +72,12 @@ class Env:
         self.state()
 
     def state(self, load="loaded", active="active", ufs="enabled", reload="no", version=252,
-              fail=(), reload_fixes=False):
+              fail=(), reload_fixes=False, after_start=None, **unit):
         (self.base / "state.json").write_text(json.dumps({
             "version": version, "fail": list(fail), "reload_fixes": reload_fixes,
-            "unit": {"LoadState": load, "ActiveState": active, "UnitFileState": ufs,
-                     "NeedDaemonReload": reload}}))
+            "after_start": after_start,
+            "unit": dict({"LoadState": load, "ActiveState": active, "UnitFileState": ufs,
+                          "NeedDaemonReload": reload}, **unit)}))
 
     def marker(self, user=None):
         sub = "user/" + user if user else "system"
@@ -84,7 +91,10 @@ class Env:
     def call(self, *args):
         env = dict(os.environ, PATH="{}:{}".format(self.bin, os.environ["PATH"]), STUB_DIR=str(self.base),
                    APPSVC_UNIT_RUN_DIR=str(self.run), APPSVC_UNIT_LINGER_DIR=str(self.linger))
-        return subprocess.run([sys.executable, SCRIPT] + list(args), capture_output=True, text=True, env=env)
+        args = list(args)
+        if "reconcile" in args and "--settle" not in args:
+            args += ["--settle", "0"]           # the stub settles at once; don't sleep 5s per test
+        return subprocess.run([sys.executable, SCRIPT] + args, capture_output=True, text=True, env=env)
 
     def calls(self):
         log = self.base / "log"
@@ -95,9 +105,18 @@ class Env:
                 if c[0] == "loginctl" or any(v in MUTATING for v in c[1:] if not v.startswith("-"))
                 and c[1:2] != ["--version"]]
 
-    def verbs(self):
-        return [[a for a in c[1:] if not a.startswith("--user") and not a.startswith("--machine")][0]
-                for c in self.calls() if c[0] == "systemctl"]
+    def verbs(self, health=False):
+        """systemctl verbs in order; the health check's own reads (show of
+        the health properties, status) only with health=True."""
+        verbs = []
+        for c in self.calls():
+            if c[0] != "systemctl":
+                continue
+            args = [a for a in c[1:] if not a.startswith("--user") and not a.startswith("--machine")]
+            if not health and (args[0] == "status" or (args[0] == "show" and "SubState" in args[2])):
+                continue
+            verbs.append(args[0])
+        return verbs
 
 
 @pytest.fixture
@@ -160,7 +179,7 @@ def test_reconcile_failed_restart_keeps_marker(env):
     proc = env.call("reconcile", UNIT)
     assert proc.returncode == 1
     changed, comment = result(proc)
-    assert changed is True and comment.startswith("failed:")
+    assert changed is True and comment.startswith("reenable appsvc_x.service; failed: systemctl restart")
     assert env.marker().exists()
 
 
@@ -337,3 +356,95 @@ def test_trailing_dry_run_flag_as_salt_test_name_passes_it(env):
     env.state(load="not-found", ufs="")
     proc = env.call("reconcile", UNIT, "--dry-run")
     assert proc.returncode == 0 and result(proc)[1].startswith("would ") and env.mutating() == []
+
+
+# ── health after reconcile ────────────────────────────────────────────────────
+
+CRASH_LOOP = {"ActiveState": "activating", "SubState": "auto-restart", "Result": "exit-code"}
+
+
+def test_restart_into_crash_loop_fails_with_status(env):
+    env.state(after_start=CRASH_LOOP)
+    env.set_marker()
+    proc = env.call("reconcile", UNIT)
+    changed, comment = result(proc)
+    assert proc.returncode == 1 and changed
+    assert comment.startswith("reenable appsvc_x.service; restart appsvc_x.service; "
+                              "failed: appsvc_x.service is unhealthy: crash loop: exited (result: exit-code)")
+    assert "stub status" in comment
+    assert env.verbs() == ["show", "reenable", "restart"]
+    assert not env.marker().exists()            # the restart happened; the next apply checks again
+
+
+@pytest.mark.parametrize("after, problem", [
+    ({"ActiveState": "failed", "Result": "exit-code"}, "failed (result: exit-code)"),
+    ({"ActiveState": "inactive", "SubState": "dead", "Result": "exit-code"},
+     "exited after start (result: exit-code)"),
+    ({"ActiveState": "inactive", "SubState": "dead", "Result": "success"}, "exited after start"),
+    ({"ActiveState": "active", "NRestarts": "2"}, "restarted 2 time(s) since started"),
+    ({"ActiveState": "activating", "SubState": "start"}, "still activating after 0s"),
+])
+def test_start_of_inactive_unit_checks_health(env, after, problem):
+    env.state(active="inactive", after_start=after)
+    proc = env.call("reconcile", UNIT)
+    assert proc.returncode == 1
+    assert problem in result(proc)[1]
+
+
+def test_oneshot_that_exited_successfully_is_healthy(env):
+    env.state(active="inactive", Type="oneshot",
+              after_start={"ActiveState": "inactive", "SubState": "dead", "Result": "success"})
+    proc = env.call("reconcile", UNIT)
+    assert proc.returncode == 0
+    assert result(proc) == (True, "start appsvc_x.service; healthy after 0s")
+
+
+def test_healthy_restart_comment(env):
+    env.set_marker()
+    proc = env.call("reconcile", UNIT)
+    assert result(proc) == (True, "reenable appsvc_x.service; restart appsvc_x.service; healthy after 0s")
+
+
+def test_settle_watches_the_unit_for_that_long(env):
+    import time
+    env.state(active="inactive")
+    started = time.monotonic()
+    proc = env.call("reconcile", UNIT, "--settle", "1")
+    assert proc.returncode == 0 and time.monotonic() - started >= 1
+    assert env.verbs(health=True).count("show") >= 3        # polled, not one look
+
+
+def test_crash_loop_without_marker_fails_without_acting(env):
+    env.state(**CRASH_LOOP)
+    proc = env.call("reconcile", UNIT)
+    assert proc.returncode == 1
+    assert result(proc) == (False, result(proc)[1])
+    assert "crash loop" in result(proc)[1]
+    assert env.mutating() == []
+
+
+def test_failed_unit_without_marker_is_started_and_checked(env):
+    env.state(active="failed", Result="exit-code")
+    proc = env.call("reconcile", UNIT)
+    assert proc.returncode == 0
+    assert result(proc) == (True, "start appsvc_x.service; healthy after 0s")
+
+
+def test_running_unit_with_past_restarts_is_healthy(env):
+    env.state(NRestarts="7")                    # restarted long ago, running now: not ours to judge
+    proc = env.call("reconcile", UNIT)
+    assert result(proc) == (False, "enabled, active")
+
+
+def test_dry_run_skips_health(env):
+    env.state(**CRASH_LOOP)
+    env.set_marker()
+    proc = env.call("--dry-run", "reconcile", UNIT)
+    assert proc.returncode == 0
+    assert env.verbs(health=True) == ["show"]
+
+
+@pytest.mark.parametrize("value", ["-1", "301"])
+def test_settle_out_of_range_fails(env, value):
+    proc = env.call("reconcile", UNIT, "--settle", value)
+    assert proc.returncode == 1 and "--settle must be 0..300" in result(proc)[1]

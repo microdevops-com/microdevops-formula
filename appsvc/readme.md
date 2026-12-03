@@ -256,7 +256,7 @@ with the rendered shebang. Each managed unit has three states:
 | --- | --- |
 | `_unit` | the unit file (`File.managed`) |
 | `_mark` | `appsvc-unit mark`: records "restart pending" in `/run/appsvc/...` when the unit file or any watched input changed (`onchanges_any`) |
-| `_reconcile` | `appsvc-unit reconcile`: daemon-reload if needed, enable (or `reenable` when a restart is pending, so a changed `WantedBy=` gets its symlink), then `restart` (marker present, removed on success; a failed restart keeps it, so the next run retries) or `start` when inactive. Requires every preparation state |
+| `_reconcile` | `appsvc-unit reconcile`: daemon-reload if needed, enable (or `reenable` when a restart is pending, so a changed `WantedBy=` gets its symlink), then `restart` (marker present, removed on success; a failed restart keeps it, so the next run retries) or `start` when inactive. After its own restart/start it watches the unit for `settle` seconds (`systemd.units.<key>.settle`, default 5 from `systemd.defaults`, 0..300) and **fails** if the unit failed, exited, restarted or is waiting to auto-restart, or is not `active` at the end (a oneshot may have exited successfully); the comment carries `systemctl status`. A unit found waiting to auto-restart (crash loop) fails without being touched. A service that dies later than `settle` is not caught. Requires every preparation state |
 
 `delete: true` is one state, `_delete` (`appsvc-unit delete`: disable --now, remove the
 file and marker, daemon-reload; nothing when the file is already gone). A masked unit

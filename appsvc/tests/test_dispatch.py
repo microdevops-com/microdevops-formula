@@ -177,9 +177,9 @@ def test_systemd_and_post_commands_require_successful_preparation():
     assert mark["template"] == "jinja"
     assert mark["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_app_consumer.service"
     assert mark["stateful"] == [{"test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_app_consumer.service --dry-run"}]
-    assert reconcile["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_app_consumer.service"
+    assert reconcile["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_app_consumer.service --settle 5"
     assert reconcile["stateful"] == [{"test_name":
-        "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_app_consumer.service --dry-run"}]
+        "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_app_consumer.service --settle 5 --dry-run"}]
     assert reconcile["require"][:2] == [unit_ref, fake_pyobjects.Ref("cmd", prefix + "_mark")]
     assert fake_pyobjects.Ref("cmd", "appsvc_app_cmd_composer_install") in reconcile["require"]
     assert fake_pyobjects.Ref("user", "appsvc_app_user") in reconcile["require"]
@@ -201,7 +201,7 @@ def test_user_scope_unit_flags_and_ownership():
     _, reconcile = states["cmd", "appsvc_vm_systemd_main_reconcile"]
     assert mark["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm mark appsvc_vm.service"
     assert mark["stateful"][0]["test_name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm mark appsvc_vm.service --dry-run"
-    assert reconcile["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm reconcile appsvc_vm.service"
+    assert reconcile["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm reconcile appsvc_vm.service --settle 5"
     assert reconcile["stateful"][0]["test_name"] == reconcile["name"] + " --dry-run"
     assert fake_pyobjects.dangling() == []
 

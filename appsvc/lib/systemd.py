@@ -22,8 +22,8 @@ from salt://appsvc/lib/core.py import _check_unknown_keys, check_map_key, deep_f
 
 SYSTEMD_KEYS = ("manage", "defaults", "units")
 SYSTEMD_SECTIONS = ("Unit", "Service", "Install")
-SYSTEMD_DEFAULTS_KEYS = ("name", "scope") + SYSTEMD_SECTIONS
-SYSTEMD_UNIT_KEYS = ("name", "scope", "delete") + SYSTEMD_SECTIONS
+SYSTEMD_DEFAULTS_KEYS = ("name", "scope", "settle") + SYSTEMD_SECTIONS
+SYSTEMD_UNIT_KEYS = ("name", "scope", "delete", "settle") + SYSTEMD_SECTIONS
 SYSTEMD_UNIT_DIR = "/etc/systemd/system"
 SYSTEMD_SCOPES = ("system", "user")
 _UNIT_NAME_RE = re.compile(r"^[A-Za-z0-9:_.-]+$")
@@ -91,6 +91,9 @@ def systemd_plan(systemd, instance_name, user=None):
         if not isinstance(delete, bool):
             raise ValueError("{}: `delete` must be true or false, got {!r}".format(where, delete))
         merged = merge(defaults, unit)
+        settle = merged.get("settle", 5)
+        if isinstance(settle, bool) or not isinstance(settle, (int, float)) or not 0 <= settle <= 300:
+            raise ValueError("{}: `settle` must be 0..300 seconds, got {!r}".format(where, settle))
         scope = merged.get("scope", "system")
         if scope not in SYSTEMD_SCOPES:
             raise ValueError("{}: `scope` must be \"system\" or \"user\", got {!r}".format(where, scope))
@@ -132,7 +135,7 @@ def systemd_plan(systemd, instance_name, user=None):
                                  "`delete: true`, or set systemd.manage: false".format(where))
         unit_dir = "{}/.config/systemd/user".format(user_home(user)) if scope == "user" else SYSTEMD_UNIT_DIR
         result.append({"key": key, "name": name, "scope": scope, "user": user_name, "delete": delete,
-                       "sections": sections, "path": "{}/{}.service".format(unit_dir, name)})
+                       "settle": settle, "sections": sections, "path": "{}/{}.service".format(unit_dir, name)})
     return result
 
 

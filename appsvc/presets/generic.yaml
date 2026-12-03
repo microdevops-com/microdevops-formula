@@ -434,6 +434,9 @@ user:
 #                                        # the host (checked across instances), no
 #                                        # other suffix, no `@`, no distro names
 #                                        # (nginx, php*-fpm, redis-server, ...).
+#       settle: 5                        # seconds to watch the unit after appsvc
+#                                        # restarts/starts it; the state fails if it
+#                                        # crashes meanwhile (default 5, in defaults)
 #       Unit:
 #         After:
 #           - network.target

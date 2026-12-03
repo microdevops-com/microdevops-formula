@@ -74,6 +74,10 @@ systemd:
   # name. Bundled presets pin name: "appsvc_{name}" on their `main` unit.
   defaults:
     name: "appsvc_{name}_{unit}"
+    # After appsvc restarts/starts a unit it watches it this many seconds and
+    # fails the state if the unit failed, exited or is waiting to auto-restart
+    # (a crash on start). 0: check once, right after the restart.
+    settle: 5
     Unit:
       Description: "appsvc: {type} ({name})"
       After: network.target

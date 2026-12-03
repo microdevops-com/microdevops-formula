@@ -20,6 +20,12 @@ recognises the old shape itself, which says more than a version number could.
   change any `require: cmd: appsvc_<x>_systemd_main_running` from outside to
   `..._systemd_main_reconcile`. A restart intent now survives a failed sibling
   state, a changed `WantedBy=` is applied, and `test=True` shows what would run.
+- `_reconcile` fails when the unit is not healthy: after a restart/start it is
+  watched for `systemd.units.<key>.settle` seconds (additive, default 5) and a
+  unit that failed, exited or waits to auto-restart fails the state, with
+  `systemctl status` in the comment. Before, `systemctl start` returning (it
+  does as soon as a Type=simple process is forked) counted as success, and a
+  crash-looping unit (`activating`) counted as running.
 - `redis_check` restarts forever (`StartLimitIntervalSec=0`) and detects its own
   crash loop instead: more than `reporting.restart_loop_max` (5) unclean restarts
   within `restart_loop_window` (15m) send a `redis_check_restart_loop` alert
