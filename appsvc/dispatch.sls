@@ -10,11 +10,10 @@ from salt://appsvc/lib/core.py import BLOCKS
 from salt://appsvc/lib/runtimes.py import runtime_plans
 from salt://appsvc/lib/web.py import web_plan
 
-from salt://appsvc/blocks/install_dir.sls import install_dir
 from salt://appsvc/blocks/fetch.sls import fetch_source
 from salt://appsvc/blocks/venv.sls import python_venv
 from salt://appsvc/blocks/user_ssh.sls import user_and_ssh
-from salt://appsvc/blocks/dirs.sls import dirs
+from salt://appsvc/blocks/dirs.sls import install_dir, dirs, log_dirs
 from salt://appsvc/blocks/runtime.sls import install_runtime
 from salt://appsvc/blocks/tools.sls import tools
 from salt://appsvc/blocks/env_sh.sls import env_sh
@@ -75,8 +74,13 @@ def dispatch(prefix, settings, blocks=None, web=None):
 
     if web is None:
         web = web_plan(settings, prefix[-1], blocks)
+    log_refs = []
+    if on("php_fpm") or on("nginx"):
+        # The pools'/vhosts' own prerequisite, so it follows them (not `dirs`)
+        # in a filtered apply: `block: nginx` alone must not fail `nginx -t`.
+        log_refs = log_dirs(prefix, settings, web["log_dirs"], source_refs, explicit=on("dirs"))
     if on("php_fpm"):
-        php_fpm(prefix, web["pools"])
+        php_fpm(prefix, web["pools"], require=log_refs)
 
     refs = {"sources": source_refs}
     running = None
@@ -92,6 +96,6 @@ def dispatch(prefix, settings, blocks=None, web=None):
         cron(prefix, settings)
     if on("nginx"):
         sockets = {pool["key"]: pool["listen"] for pool in web["pools"]}
-        nginx_vhost(prefix, web["vhosts"], sockets)
+        nginx_vhost(prefix, web["vhosts"], sockets, require=log_refs)
     if on("logrotate"):
         logrotate(prefix, web["rotation"])

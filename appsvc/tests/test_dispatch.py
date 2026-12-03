@@ -86,7 +86,7 @@ def _emit_instances(blocks, instances):
 # Which block emitted a state, from its ID (appsvc_<instance>_<part>...).
 ID_BLOCKS = [
     ("*_user*", "user"), ("*_ssh_*", "user"), ("*_install_dir", "install_dir"),
-    ("*_data_dir_*", "svc"), ("*_dir_*", "dirs"),
+    ("*_data_dir_*", "svc"), ("*_log_dir_*", "log_dirs"), ("*_dir_*", "dirs"),
     ("*_pyenv_*", "pyenv"), ("*_nvm_*", "nvm"), ("*_tool_*", "tools"), ("*_tools_*", "tools"),
     ("*_env_sh*", "shell_env"), ("*_source_*", "sources"), ("*_config_*", "config"),
     ("*_venv*", "venv"), ("*_php_fpm_*", "php_fpm"), ("*_cmd_*", "commands"),
@@ -104,7 +104,8 @@ def _block_of(state_id):
 
 def test_full_dispatch_covers_every_block():
     emitted = {_block_of(state_id) for _, state_id in _emit(None)}
-    assert emitted == set(BLOCKS) - {"pyenv", "venv"}  # not used by either instance
+    # not used by either instance; APP's log dirs are all explicit `dirs`
+    assert emitted == set(BLOCKS) - {"pyenv", "venv"}
 
 
 @pytest.mark.parametrize("blocks", [None] + [{b} for b in BLOCKS] + [
@@ -115,7 +116,11 @@ def test_filtered_dispatch_has_no_dangling_requisites(blocks):
     states = _emit(blocks)
     assert fake_pyobjects.dangling() == []
     if blocks is not None:
-        assert {_block_of(state_id) for _, state_id in states} <= blocks
+        emitted = {_block_of(state_id) for _, state_id in states}
+        if "log_dirs" in emitted:           # the web blocks' own prerequisite
+            assert blocks & {"php_fpm", "nginx"}
+            emitted.remove("log_dirs")
+        assert emitted <= blocks
 
 
 def test_skipped_sources_drop_onchanges_command_and_config_require():
@@ -135,8 +140,12 @@ def test_nginx_alone_still_gets_php_sockets():
     full = _emit(None)
     alone = _emit({"nginx"})
     key = ("file", "appsvc_app_nginx_back_vhost")
-    assert alone[key] == full[key]
+    without_require = lambda state: {k: v for k, v in state[1].items() if k != "require"}  # noqa: E731
+    assert without_require(alone[key]) == without_require(full[key])
     assert alone[key][1]["context"]["php_fpm_sockets"] == {"back": "/run/php/php8.3-fpm-app_back.sock"}
+    # alone, the `dirs` block doesn't run: the vhost waits for its own log dir
+    assert fake_pyobjects.Ref("file", "appsvc_app_log_dir_/var/www/helium/crm/log/nginx") \
+        in alone[key][1]["require"]
 
 
 def test_systemd_alone_restarts_only_on_unit_file():
@@ -265,3 +274,53 @@ def test_exporter_ping_uses_release_stamp_and_recovers_missing_binary(tmp_path):
 
     (tmp_path / ".appsvc_version").write_text("older-release\n")
     assert subprocess.run(["bash", "-c", guard]).returncode != 0
+
+
+# ── log directories ───────────────────────────────────────────────────────────
+
+def _log_dir_states(states):
+    return {state_id: kwargs for (kind, state_id), (_, kwargs) in states.items()
+            if kind == "file" and "_log_dir_" in state_id}
+
+
+def test_log_dirs_created_if_missing_unless_dirs_declares_them():
+    full = _emit(None)
+    assert _log_dir_states(full) == {}                  # APP declares both in `dirs`
+    without_dirs = dict(APP, dirs={})
+    states = _emit_instances(None, [("app", without_dirs)])
+    dirs = _log_dir_states(states)
+    assert list(dirs) == ["appsvc_app_log_dir_/var/www/helium/crm/log/php",
+                          "appsvc_app_log_dir_/var/www/helium/crm/log/nginx"]
+    php = dirs["appsvc_app_log_dir_/var/www/helium/crm/log/php"]
+    assert php == {"name": "/var/www/helium/crm/log/php", "user": "helium", "group": "helium",
+                   "mode": "755", "makedirs": True,
+                   "unless": "test -d /var/www/helium/crm/log/php"}
+    refs = [fake_pyobjects.Ref("file", state_id) for state_id in dirs]
+    assert states[("file", "appsvc_app_php_fpm_back")][1]["require"] == refs
+    assert states[("file", "appsvc_app_nginx_back_vhost")][1]["require"][:2] == refs
+    assert fake_pyobjects.dangling() == []
+
+
+def test_log_dirs_follow_the_web_blocks_in_a_filtered_apply():
+    # `block: nginx` alone must still create the vhost's log dir, even when
+    # `dirs` declares it (the dirs block doesn't run).
+    states = _emit({"nginx"})
+    assert list(_log_dir_states(states)) == ["appsvc_app_log_dir_/var/www/helium/crm/log/nginx"]
+    states = _emit({"php_fpm"})
+    assert list(_log_dir_states(states)) == ["appsvc_app_log_dir_/var/www/helium/crm/log/php"]
+    assert _log_dir_states(_emit({"dirs", "sources", "config"})) == {}
+    assert fake_pyobjects.dangling() == []
+
+
+def test_log_dir_in_a_checkout_waits_for_the_clone_and_distro_dirs_are_shared():
+    app = dict(APP, dirs={}, php_fpm={"pools": {"back": {
+        "version": "8.3", "log": {"error": "/var/www/helium/crm/back/var/log/php.error.log"}}}},
+        nginx={"manage": True, "vhosts": {"back": {"names": ["app.example.com"],
+                                                   "upstream": "http://127.0.0.1:8000"}}})
+    states = _emit_instances(None, [("app", app)])
+    dirs = _log_dir_states(states)
+    inside = dirs["appsvc_app_log_dir_/var/www/helium/crm/back/var/log"]
+    assert inside["require"] == [fake_pyobjects.Ref("git", "appsvc_app_source_back")]
+    # default vhost logs live in /var/log/nginx: create-if-missing leaves it alone
+    assert dirs["appsvc_app_log_dir_/var/log/nginx"]["unless"] == "test -d /var/log/nginx"
+    assert "require" not in dirs["appsvc_app_log_dir_/var/log/nginx"]

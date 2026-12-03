@@ -464,9 +464,8 @@ appsvc:
         group: helium
         shell: /bin/bash
         home: {name: /var/www/helium, group: www-data, mode: "750"}
-      dirs:
-        nginx_log: "{install_dir}/log/nginx/mt-back"
-        php_log: "{install_dir}/log/php/mt-back"
+      # No `dirs` for the log paths below: a missing log dir is created by
+      # the php_fpm/nginx steps (an explicit `dirs` entry still wins).
       sources:
         mt-front: {git: "git@gitlab.example.com:group/front.git", target: "{install_dir}/mt-front", once: true}
         mt-back: {git: "git@gitlab.example.com:group/back.git", target: "{install_dir}/mt-back", once: true}

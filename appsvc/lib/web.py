@@ -448,11 +448,30 @@ def render_logrotate(plan, instance_name):
         ]
     return "\n".join(lines) + "\n"
 
+def log_dirs(pools, vhosts):
+    """Parent directories of the php-fpm pools' and nginx vhosts' logs, in
+    declaration order, each once. php-fpm and nginx refuse to start (`nginx -t`,
+    the pool config test) when a log's directory is missing - for every site
+    on the host - so blocks/dirs.sls:log_dirs creates the missing ones."""
+    result = []
+    paths = [path for pool in pools for path in (pool["error_log"], pool.get("slow_log"))]
+    paths += [path for vhost in vhosts for path in (vhost["access_log"], vhost["error_log"])]
+    for path in paths:
+        if not path:
+            continue
+        if not isinstance(path, str) or not path.startswith("/"):
+            raise ValueError("log path {!r} must be absolute".format(path))
+        directory = posixpath.dirname(posixpath.normpath(path))
+        if directory not in result:
+            result.append(directory)
+    return result
+
+
 def web_plan(settings, instance_name, blocks=None):
     """Normalize the web resources needed by the selected blocks."""
     enabled = {"nginx", "php_fpm", "logrotate"} if blocks is None else blocks
     if not enabled & {"nginx", "php_fpm", "logrotate"}:
-        return {"vhosts": [], "pools": [], "rotation": None}
+        return {"vhosts": [], "pools": [], "rotation": None, "log_dirs": []}
     rotation = settings.get("logrotate") or {} if "logrotate" in enabled else {}
     rotate = "logrotate" in enabled and rotation.get("manage", True)
     nginx = settings.get("nginx") or {} if "nginx" in enabled or rotate else {}
@@ -472,6 +491,9 @@ def web_plan(settings, instance_name, blocks=None):
         "vhosts": vhosts,
         "pools": pools,
         "rotation": logrotate_plan(rotation, pools, vhosts, name, group) if rotate else None,
+        # only the logs of the blocks that write them in this run
+        "log_dirs": log_dirs(pools if "php_fpm" in enabled else [],
+                             vhosts if "nginx" in enabled else []),
     }
 
 

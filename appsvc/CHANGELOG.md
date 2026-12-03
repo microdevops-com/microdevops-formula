@@ -20,6 +20,12 @@ recognises the old shape itself, which says more than a version number could.
   change any `require: cmd: appsvc_<x>_systemd_main_running` from outside to
   `..._systemd_main_reconcile`. A restart intent now survives a failed sibling
   state, a changed `WantedBy=` is applied, and `test=True` shows what would run.
+- The directory of every php-fpm pool and nginx vhost log is created when
+  missing (instance user, `755`), before the pools and vhosts that need it, so
+  `dirs` entries just for log dirs can go. An existing directory is never
+  touched; an explicit `dirs` entry for the same path wins. State IDs:
+  `<prefix>_log_dir_<path>`. `blocks/install_dir.sls` moved into
+  `blocks/dirs.sls` (state ID and filter name `install_dir` unchanged).
 - `_reconcile` fails when the unit is not healthy: after a restart/start it is
   watched for `systemd.units.<key>.settle` seconds (additive, default 5) and a
   unit that failed, exited or waits to auto-restart fails the state, with

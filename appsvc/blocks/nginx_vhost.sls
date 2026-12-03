@@ -27,8 +27,9 @@ Webutil = StateFactory("webutil")
 #           - {username: admin, password: "..."}
 
 
-def nginx_vhost(prefix, vhosts, php_sockets):
-    """Render and enable vhosts, then reload nginx after their states change."""
+def nginx_vhost(prefix, vhosts, php_sockets, require=None):
+    """Render and enable vhosts, then reload nginx after their states change.
+    `require`: the log directories (blocks/dirs.sls:log_dirs)."""
     if not vhosts:
         return
     sid = "_".join(prefix + ["nginx"])
@@ -42,7 +43,7 @@ def nginx_vhost(prefix, vhosts, php_sockets):
         vhost_path = "/etc/nginx/sites-available/{}.conf".format(vhost["name"])
         enabled_path = "/etc/nginx/sites-enabled/{}.conf".format(vhost["name"])
 
-        vhost_requires = []
+        vhost_requires = list(require or [])
         for auth in vhost["auth_basic"]:
             auth_id = vid + "_basic_auth_" + auth["username"]
             Webutil.user_exists(auth_id,

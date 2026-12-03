@@ -104,7 +104,7 @@ For every entry under `appsvc:instances`:
    with `mode: "0600"` it stays private; in a command it shows in state output.
 4. **Dispatch** the building blocks that apply, in a fixed order:
    `user_ssh` -> `install_dir` -> `dirs` -> `pyenv` -> `nvm` -> `tools` -> `env_sh` ->
-   `sources` -> `config_file` -> `fetch` -> `venv` -> `php_fpm` -> `commands(pre)` -> `systemd_unit` ->
+   `sources` -> `config_file` -> `fetch` -> `venv` -> log dirs -> `php_fpm` -> `commands(pre)` -> `systemd_unit` ->
    `commands(post)` -> `cron` -> `nginx_vhost` (which receives `php_fpm`'s
    `{pool_key: socket}` map) -> `logrotate`.
    `install_dir` runs ahead of `config_file` on purpose: a config entry with
@@ -116,7 +116,8 @@ For every entry under `appsvc:instances`:
    instead of leaving a makedirs-created target behind, and a `dirs` entry inside a
    source target fails loud at render. `venv` runs after `fetch`: its
    `venv.requirements_files` may point at a `requirements.txt` that arrives
-   inside the fetched archive.
+   inside the fetched archive. All three directory steps (`install_dir`,
+   `dirs`, log dirs) live in `blocks/dirs.sls`.
    An optional `appsvc:filter` (usually typed on the CLI, e.g.
    `pillar='{appsvc: {filter: "name: vm* *gra*; preset: exporter*"}}'`) scopes
    the apply to a subset: semicolon-separated `name`/`preset` glob clauses, union
@@ -220,6 +221,7 @@ Without a mapping, appsvc leaves the directory mode unmanaged.
 | `user_ssh` | `user`, `ssh` | system user/group + `.ssh` (keys, authorized_keys, config, known_hosts) - no-op unless `user.manage`. `user.home` may be `{name, group, mode}` (name optional = default home): a `File.directory` on the home itself, after the user |
 | `config_file` | `config` | render named config file(s) from `contents` using optional `format: yaml\|ini\|json` (default yaml), or `source`+`template` |
 | `dirs` | `dirs` | create writable/working directories from a keyed map (string shorthand = path; `user`/`group` default to the instance user, `mode` default `"755"`, `makedirs` default true, `recurse: true` -> ownership only). Does not replace `svc.data_dirs` |
+| log dirs | `php_fpm` / `nginx` logs | the directory of every php pool `log.error`/`log.slow` and vhost `log.access`/`log.error` is created **if missing** (instance user, `755`, parents too; an existing one is never touched, so `/var/log/nginx` stays the distro's) - no `dirs` entry needed for logs. A missing log dir fails `nginx -t` / the php-fpm config test for every site on the host, so pools and vhosts `require` theirs. Runs with `php_fpm`/`nginx` (also in a filtered apply), after `sources` (a log dir inside a checkout waits for its clone). A path a `dirs` entry declares is left to `dirs` (owner/mode enforced) |
 | `pyenv` | `pyenv` | pyenv from git at `rev` + each `versions` entry built (`pyenv install -s`) and the first set as `pyenv global`; build packages from `pyenv.build_pkgs` (defaults.yaml). Per-user under `{home}/.pyenv` for a non-root user, `/usr/local/pyenv` for root (`pyenv.root` overrides). `versions` is a list of **quoted** strings (`3.10` unquoted is the float 3.1). No-op without `versions`. Refs join `changed` |
 | `nvm` | `nvm` | Packages from `nvm.build_pkgs` (defaults.yaml: git, curl; `[]` skips), then nvm from git at `rev` + each `versions` entry installed and the first set as the `default` alias. `{home}/.nvm` for a non-root user, `/usr/local/nvm` for root (`nvm.dir` overrides). `versions` is a list of quoted strings. No-op without `versions`. Refs join `changed` |
 | `tools` | `tools` | single-file downloads (composer & co.) from a keyed map: `source`, optional `source_hash` (else no verification), `target` (default `{tools_dir}/<key>`), `mode` (quoted string, default `"755"`). Owned by the instance user. Refs join `changed` |
