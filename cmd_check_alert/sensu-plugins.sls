@@ -151,13 +151,17 @@ sensu-plugins_repo:
       {%- set source_rvm = "" %}
     {%- endif %}
 
-    # GCC 15 on resolute defaults to C23 and errors on old C code, so native extensions of old gems
-    # (ffi 1.15.5, json) fail to build; then sensu-install pulls the latest ffi which requires Ruby >= 3.0
-    # Embedded Ruby takes CC from ENV, so build them as gnu17 with those errors relaxed
-    {%- if grains["oscodename"] in ["resolute"] %}
-      {%- set gem_cc = "gcc -std=gnu17 -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=int-conversion" %}
-    {%- else %}
-      {%- set gem_cc = "" %}
+    # GCC 15 on resolute defaults to C23, where Ruby 2.4 headers' VALUE(*)(ANYARGS) means "no arguments",
+    # so native extensions of old gems (ffi, oj, json) fail with incompatible-pointer-types,
+    # then sensu-install pulls the latest ffi which requires Ruby >= 3.0
+    # Embedded Ruby ignores CC from ENV, so set the C standard in its rbconfig.rb used by mkmf for all gem builds
+    {%- if grains["oscodename"] in ["resolute"] and grains["osarch"] not in ["arm64"] %}
+sensu-plugins_rbconfig_gnu17:
+  file.replace:
+    - name: /opt/sensu-plugins-ruby/embedded/lib/ruby/2.4.0/x86_64-linux/rbconfig.rb
+    - pattern: '^(\s*CONFIG\["CC"\] = )"gcc"$'
+    - repl: '\1"gcc -std=gnu17 -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=int-conversion"'
+
     {%- endif %}
 
 # On plugins like sensu-plugins-http we have error "oj requires Ruby version >= 2.7."
@@ -173,10 +177,6 @@ sensu-plugins_fix_oj_gem:
           {{ ruby_bin_path }}/gem install oj -v 3.13.9
         fi
     - shell: /bin/bash
-    {%- if gem_cc %}
-    - env:
-        - CC: "{{ gem_cc }}"
-    {%- endif %}
 
 # The same with ffi gem
 sensu-plugins_fix_ffi_gem:
@@ -189,10 +189,6 @@ sensu-plugins_fix_ffi_gem:
           {{ ruby_bin_path }}/gem install ffi -v 1.15.5
         fi
     - shell: /bin/bash
-    {%- if gem_cc %}
-    - env:
-        - CC: "{{ gem_cc }}"
-    {%- endif %}
 
 # The same with domain_name gem
 sensu-plugins_fix_domain_name_gem:
@@ -205,10 +201,6 @@ sensu-plugins_fix_domain_name_gem:
           {{ ruby_bin_path }}/gem install domain_name -v 0.5.20190701
         fi
     - shell: /bin/bash
-    {%- if gem_cc %}
-    - env:
-        - CC: "{{ gem_cc }}"
-    {%- endif %}
 
 # The same with aws-eventstream gem
 sensu-plugins_fix_aws-eventstream_gem:
@@ -221,10 +213,6 @@ sensu-plugins_fix_aws-eventstream_gem:
           {{ ruby_bin_path }}/gem install aws-eventstream -v 1.2.0
         fi
     - shell: /bin/bash
-    {%- if gem_cc %}
-    - env:
-        - CC: "{{ gem_cc }}"
-    {%- endif %}
 
 # The same with aws-sigv4 gem
 sensu-plugins_fix_aws-sigv4_gem:
@@ -237,10 +225,6 @@ sensu-plugins_fix_aws-sigv4_gem:
           {{ ruby_bin_path }}/gem install aws-sigv4 -v 1.6.0
         fi
     - shell: /bin/bash
-    {%- if gem_cc %}
-    - env:
-        - CC: "{{ gem_cc }}"
-    {%- endif %}
 
 # The same with mime-types
 sensu-plugins_fix_mime-types_gem:
@@ -253,20 +237,12 @@ sensu-plugins_fix_mime-types_gem:
           {{ ruby_bin_path }}/gem install mime-types -v 3.5.2
         fi
     - shell: /bin/bash
-    {%- if gem_cc %}
-    - env:
-        - CC: "{{ gem_cc }}"
-    {%- endif %}
 
     {%- for plugin in sensu_plugins_needed %}
 sensu-plugins_install_{{ loop.index }}:
   cmd.run:
     - name: {% if grains["osarch"] in ["arm64"] %}source /usr/local/rvm/scripts/rvm && /usr/local/rvm/gems/ruby-2.4.10/bin/{% endif %}sensu-install -p {{ plugin }}
     - shell: /bin/bash
-    {%- if gem_cc %}
-    - env:
-        - CC: "{{ gem_cc }}"
-    {%- endif %}
 
       {%- if plugin == "raid-checks" %}
 sensu-plugins_install_{{ loop.index }}_patch_raid_1:
