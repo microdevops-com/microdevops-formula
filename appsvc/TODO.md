@@ -411,6 +411,10 @@ Plan and decisions: [todos/2026-12-04-docker-block.md](todos/2026-12-04-docker-b
 
 Plan and decisions: [todos/2026-12-04-systemd-timers.md](todos/2026-12-04-systemd-timers.md).
 
+### [ ] `auth_basic`: hash at render (`$6$`), manage the whole htpasswd file
+
+Plan, decisions and tested code: [todos/2026-12-04-htpasswd-render-hashing.md](todos/2026-12-04-htpasswd-render-hashing.md).
+
 ## Resolved / decisions on record (do not relitigate)
 
 - **[x] Scope widened: services AND applications (renamed binsvc -> appsvc).**
