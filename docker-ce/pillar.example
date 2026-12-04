@@ -21,3 +21,29 @@ docker-ce:
   #compose-plugin: True # optional, add compose as plugin
   #buildx: True # optional, add buildx plugin
   #daily_image_prune: True # optional, runs docker image prune -a --force daily
+
+# --- rootless Docker: add "rootless" to the docker-ce block above (commented out, so the file stays valid YAML) ---
+# Rootless Docker for selected users (docker-ce/rootless.sls): each user runs its own dockerd as a
+# systemd user service (linger), containers run under the user's subuid range, nobody needs group docker.
+# Without "version" above no system daemon is installed: docker.service, docker.socket and containerd.service
+# are masked and packages are installed without recommends (no apparmor package inside LXD/LXC containers).
+# With "version" the system daemon stays and only the rootless packages are added
+# (docker-ce-rootless-extras follows "version").
+# Published ports of rootless containers are ordinary listeners of the user: the host firewall applies to them.
+#docker-ce:
+#  rootless:
+#    #crun: # optional, pinned crun in /usr/local/lib/crun/crun (off PATH), used as the default runtime of every rootless user
+#    #  version: "1.31"   # e.g. where runc can not start containers (runc 1.3+ under the AppArmor profile of LXD 4.0)
+#    #  source_hash: sha256=8cacae171bb0e5f9e275adac2eeb2c6ec8c69fdedff7b008eadd8cdd25b0d349
+#    users:
+#      app1: # must exist (when the state is rendered) and have /etc/subuid and /etc/subgid ranges
+#        #daemon_json: | # optional, ~app1/.config/docker/daemon.json (default with crun: just the crun runtime)
+#        #  {
+#        #    "runtimes": { "crun": { "path": "/usr/local/lib/crun/crun" } },
+#        #    "default-runtime": "crun",
+#        #    "log-driver": "json-file",
+#        #    "log-opts": { "max-size": "100m", "max-file": "3" }
+#        #  }
+#      # result: ~app1/.config/systemd/user/docker.service, socket /run/user/<uid>/docker.sock,
+#      # DOCKER_HOST for login shells from /etc/profile.d/docker-rootless.sh (only users with a rootless socket).
+#      # Pairs with a userspace runner of gitlab-runner (runners: <name>: user: app1)
