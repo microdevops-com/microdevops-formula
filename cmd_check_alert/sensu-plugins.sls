@@ -33,7 +33,7 @@ sensu-plugins_mkdir_fix:
 
     {%- endif %}
 
-    {%- if grains["os_family"] == "Debian" and grains["oscodename"] not in ["buster", "bullseye", "jammy", "bookworm", "noble", "plucky", "resolute"] and grains["osarch"] not in ["arm64"] %}
+    {%- if grains["os_family"] == "Debian" and grains["oscodename"] not in ["buster", "bullseye", "jammy", "bookworm", "noble", "plucky"] and grains["osarch"] not in ["arm64"] %}
 sensu-plugins_repo:
   pkgrepo.managed:
     - humanname: Sensu Plugins
@@ -61,8 +61,8 @@ sensu-plugins_repo:
     - key_url: https://packagecloud.io/sensu/community/gpgkey
     - clean_file: True
 
-    {%- elif grains["os_family"] == "Debian" and grains["oscodename"] in ["plucky", "resolute"] and grains["osarch"] not in ["arm64"] %}
-# Plucky and newer require signedby:
+    {%- elif grains["os_family"] == "Debian" and grains["oscodename"] in ["plucky"] and grains["osarch"] not in ["arm64"] %}
+# Plucky requires signedby:
 # Failed to configure repo 'deb https://packagecloud.io/sensu/community/ubuntu/ focal main': missing 'signedby' option when apt-key is missing
 sensu-plugins_repo:
   pkgrepo.managed:
@@ -149,19 +149,6 @@ sensu-plugins_repo:
     {%- else %}
       {%- set ruby_bin_path = "/opt/sensu-plugins-ruby/embedded/bin" %}
       {%- set source_rvm = "" %}
-    {%- endif %}
-
-    # GCC 15 on resolute defaults to C23, where Ruby 2.4 headers' VALUE(*)(ANYARGS) means "no arguments",
-    # so native extensions of old gems (ffi, oj, json) fail with incompatible-pointer-types,
-    # then sensu-install pulls the latest ffi which requires Ruby >= 3.0
-    # Embedded Ruby ignores CC from ENV, so set the C standard in its rbconfig.rb used by mkmf for all gem builds
-    {%- if grains["oscodename"] in ["resolute"] and grains["osarch"] not in ["arm64"] %}
-sensu-plugins_rbconfig_gnu17:
-  file.replace:
-    - name: /opt/sensu-plugins-ruby/embedded/lib/ruby/2.4.0/x86_64-linux/rbconfig.rb
-    - pattern: '^(\s*CONFIG\["CC"\] = )"gcc"$'
-    - repl: '\1"gcc -std=gnu17 -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=int-conversion"'
-
     {%- endif %}
 
 # On plugins like sensu-plugins-http we have error "oj requires Ruby version >= 2.7."
