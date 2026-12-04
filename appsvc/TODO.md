@@ -403,6 +403,14 @@ Plan and decisions: [todos/2026-12-03-mysql-rabbitmq-minion_target.md](todos/202
 
 Plan and decisions: [todos/2026-12-04-add-astral-uv.md](todos/2026-12-04-add-astral-uv.md).
 
+### [ ] `docker` block: containers per instance
+
+Plan and decisions: [todos/2026-12-04-docker-block.md](todos/2026-12-04-docker-block.md).
+
+### [ ] `systemd.jobs`: timer-driven services
+
+Plan and decisions: [todos/2026-12-04-systemd-timers.md](todos/2026-12-04-systemd-timers.md).
+
 ## Resolved / decisions on record (do not relitigate)
 
 - **[x] Scope widened: services AND applications (renamed binsvc -> appsvc).**
