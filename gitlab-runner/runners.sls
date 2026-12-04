@@ -26,12 +26,12 @@ gitlab-runner_pkg:
     - refresh: True
     - pkgs:
       - gitlab-runner
-      - jq
       - curl
     - require:
       - pkgrepo: gitlab-runner_repo
 
-  {%- if system_runners.values() | selectattr("docker_group", "defined") | selectattr("docker_group") | list %}
+  {%- if gr.get("docker_group") %}
+# All system runners share user gitlab-runner, so this gives every one of them docker (root-equivalent)
 gitlab-runner_add_docker:
   user.present:
     - name: gitlab-runner
@@ -49,10 +49,10 @@ gitlab-runner_bash_issue_fix:
 
   {%- for name, runner in system_runners.items() %}
 # Registered once: to change register options, unregister the runner by hand and apply again
-gitlab-runner_register_{{ loop.index }}:
+gitlab-runner_register_{{ name }}:
   cmd.run:
     - name: |
-        gitlab-runner register \
+        /usr/bin/gitlab-runner register \
           --non-interactive \
           --url "{{ runner.get("url", gr.get("url")) }}" \
           --executor "{{ runner["executor"] }}" \
@@ -85,30 +85,44 @@ gitlab-runner_config_listen_address:
 
 gitlab-runner_service_restart:
   cmd.run:
-    - name: gitlab-runner restart
+    - name: /usr/bin/gitlab-runner restart
     - onchanges:
       - file: gitlab-runner_config_concurrency
       {%- if "listen_address" in gr %}
       - file: gitlab-runner_config_listen_address
       {%- endif %}
       {%- for name in system_runners %}
-      - cmd: gitlab-runner_register_{{ loop.index }}
+      - cmd: gitlab-runner_register_{{ name }}
       {%- endfor %}
+
+  {% include "gitlab-runner/_home.sls" with context %}
 {%- endif %}
 
 {%- if user_runners %}
-# Userspace runners: a pinned binary, no system service; each user runs its own
+# Userspace runners: a pinned binary off the default PATH (so it never shadows the package's
+# /usr/bin/gitlab-runner), no system service; each user runs its own
 # "gitlab-runner run" as a systemd user service (linger) with ~/.gitlab-runner/config.toml
   {%- set binary = gr["binary"] %}
+  {%- set user_bin = "/usr/local/lib/gitlab-runner/gitlab-runner" %}
   {%- set arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(grains["cpuarch"], grains["osarch"]) %}
 gitlab-runner_userspace_binary:
   file.managed:
-    - name: /usr/local/bin/gitlab-runner
+    - name: {{ user_bin }}
     - source: {{ binary.get("source", "https://gitlab-runner-downloads.s3.amazonaws.com/v" ~ binary["version"] ~ "/binaries/gitlab-runner-linux-" ~ arch) }}
     - source_hash: {{ binary["source_hash"] }}
     - user: root
     - group: root
     - mode: 755
+    - makedirs: True
+
+# The gitlab-runner deb pulls these in for system runners, the bare binary does not
+gitlab-runner_userspace_pkgs:
+  pkg.installed:
+    - pkgs:
+      - git
+      - curl
+      - tar
+      - ca-certificates
 
   {%- for user, runners in user_runners.items() %}
     {%- set uinfo = salt["user.info"](user) %}
@@ -134,10 +148,10 @@ gitlab-runner_user_{{ user }}_bash_issue_fix:
 
       {%- for name, runner in runners.items() %}
 # Registered once: to change register options, unregister the runner by hand and apply again
-gitlab-runner_user_{{ user }}_register_{{ loop.index }}:
+gitlab-runner_user_{{ user }}_register_{{ name }}:
   cmd.run:
     - name: |
-        /usr/local/bin/gitlab-runner register \
+        {{ user_bin }} register \
           --non-interactive \
           --config "{{ conf }}" \
           --url "{{ runner.get("url", gr.get("url")) }}" \
@@ -151,6 +165,7 @@ gitlab-runner_user_{{ user }}_register_{{ loop.index }}:
     - unless: grep -qF 'name = "{{ name }}"' "{{ conf }}"
     - require:
       - file: gitlab-runner_userspace_binary
+      - pkg: gitlab-runner_userspace_pkgs
       {%- endfor %}
 
       {%- set concurrency = runners.values() | map(attribute="concurrency") | select("defined") | list %}
@@ -163,7 +178,7 @@ gitlab-runner_user_{{ user }}_concurrency:
     - backup: False
     - require:
       {%- for name in runners %}
-      - cmd: gitlab-runner_user_{{ user }}_register_{{ loop.index }}
+      - cmd: gitlab-runner_user_{{ user }}_register_{{ name }}
       {%- endfor %}
 
 gitlab-runner_user_{{ user }}_unit:
@@ -179,9 +194,12 @@ gitlab-runner_user_{{ user }}_unit:
         After=docker.service
 
         [Service]
-        ExecStart=/usr/local/bin/gitlab-runner run --working-directory %h --config %h/.gitlab-runner/config.toml
+        ExecStart={{ user_bin }} run --working-directory %h --config %h/.gitlab-runner/config.toml
         Restart=always
         RestartSec=10
+        # graceful stop: let running jobs finish, but do not hang forever
+        KillSignal=SIGQUIT
+        TimeoutStopSec=1h
 
         [Install]
         WantedBy=default.target
@@ -194,6 +212,8 @@ gitlab-runner_user_{{ user }}_unit_enable:
     - group: {{ group }}
     - makedirs: True
 
+# Only the binary and the unit need a restart: gitlab-runner reloads config.toml by itself.
+# The restart waits for running jobs to finish (up to TimeoutStopSec).
 gitlab-runner_user_{{ user }}_restart:
   cmd.run:
     - name: systemctl --user daemon-reload && systemctl --user restart gitlab-runner.service
@@ -203,11 +223,7 @@ gitlab-runner_user_{{ user }}_restart:
       - cmd: gitlab-runner_user_{{ user }}_linger
     - onchanges:
       - file: gitlab-runner_userspace_binary
-      - file: gitlab-runner_user_{{ user }}_concurrency
       - file: gitlab-runner_user_{{ user }}_unit
-      {%- for name in runners %}
-      - cmd: gitlab-runner_user_{{ user }}_register_{{ loop.index }}
-      {%- endfor %}
 
 gitlab-runner_user_{{ user }}_running:
   cmd.run:
