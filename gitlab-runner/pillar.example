@@ -71,3 +71,36 @@ gitlab-runner:
   #  minute: 10
   #  hour: 4
 
+
+# --- OR, several runners on one host, system-wide and/or userspace (new flow tokens only) ---
+# Commented out so the file stays valid YAML (one "gitlab-runner" key); uncomment instead of the block above.
+# If "runners" is defined, the single-runner keys above are ignored, except "keys" and "docker_clean_cron" (system runners).
+# Runners are registered once (skipped while their name is in config.toml):
+# to change register options, unregister the runner by hand and apply again.
+# A userspace runner's user must exist when the state is rendered: on a fresh host apply the state
+# that creates the user first (or apply twice), otherwise its runner fails with "user ... does not exist".
+#gitlab-runner:
+#  url: https://gitlab.example.com/ # default for all runners, a runner may set its own "url"
+#  concurrency: 10 # system runners: "concurrent" in /etc/gitlab-runner/config.toml
+#  #listen_address: "0.0.0.0:8093" # optional, system runners only
+#  #docker_group: True # optional, system runners only: add user gitlab-runner to group docker (root-equivalent);
+#  #                   # all system runners share this user, so all of them get docker. Use userspace runners with rootless Docker for isolation
+#  #keys: # optional, system runners only: put keys into /home/gitlab-runner/.ssh, same format as above
+#  #docker_clean_cron: # optional, system runners only: cron for /home/gitlab-runner/docker-clean.sh, same format as above
+#  binary: # required if any runner has "user": pinned binary in /usr/local/lib/gitlab-runner/gitlab-runner (off PATH), keep it on the GitLab server major.minor
+#    version: 19.5.4
+#    source_hash: sha256=d5967b20369d11c22981cf866afc388dc40d237acb17c9607db4b465b54e4702 # from https://gitlab-runner-downloads.s3.amazonaws.com/v19.5.4/release.sha256
+#    #source: https://... # optional, default is the official download for this version and cpu arch
+#  runners:
+#    some-runner1.example.com: # system runner: gitlab-runner package and system service, jobs run as user gitlab-runner
+#      authentication_token: glrt-xxxxxxxxxxxxxxxxxxxx
+#      executor: shell
+#    some-runner1.example.com-app1: # userspace runner: runs as "user" (must exist), no root daemon, no system service
+#      user: app1
+#      authentication_token: glrt-yyyyyyyyyyyyyyyyyyyy
+#      executor: shell
+#      concurrency: 1 # optional, "concurrent" in ~app1/.gitlab-runner/config.toml (max over runners of this user), default 1
+#      register_opts: '--env "DOCKER_HOST=unix:///run/user/1001/docker.sock"' # optional, e.g. rootless Docker socket of this user
+#      # resulting systemd user unit: ~app1/.config/systemd/user/gitlab-runner.service (linger enabled)
+#      # binary or unit changes restart it gracefully: running jobs finish first (up to 1h)
+#      # check as app1: XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user status gitlab-runner
