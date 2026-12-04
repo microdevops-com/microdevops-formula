@@ -13,8 +13,8 @@
   {%- endfor %}
 
   {%- if sensu_plugins_needed|length > 0 %}
-    {#- Ruby gem API dir per release: noble ships ruby 3.2, trixie ruby 3.3. KeyError on unknown release is intentional. #}
-    {%- set ruby_gem_api = {"noble": "3.2.0", "trixie": "3.3.0"}[grains["oscodename"]] %}
+    {#- Ruby gem API dir per release: noble ships ruby 3.2, trixie and resolute ruby 3.3. KeyError on unknown release is intentional. #}
+    {%- set ruby_gem_api = {"noble": "3.2.0", "trixie": "3.3.0", "resolute": "3.3.0"}[grains["oscodename"]] %}
 sensu-plugins_ruby_dependencies_1:
   pkg.installed:
     - pkgs:

@@ -6,7 +6,7 @@ test_resolv:
         ping -c 1 google.com && \
         ping -c 1 cloudflare.com
 {% else %}
-    {%- if grains["oscodename"] in ["bionic", "focal", "jammy", "bookworm", "noble", "trixie"] %}
+    {%- if grains["oscodename"] in ["bionic", "focal", "jammy", "bookworm", "noble", "trixie", "resolute"] %}
     - name: |
         grep "nameserver 8.8.8.8" /run/systemd/resolve/resolv.conf && \
         grep "nameserver 8.8.4.4" /run/systemd/resolve/resolv.conf && \
