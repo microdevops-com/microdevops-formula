@@ -6,7 +6,7 @@ import json
 
 import yaml
 
-from salt://appsvc/lib/core.py import absolute_path, check_map_key, deep_format, path_inside, sources_containing
+from salt://appsvc/lib/core.py import _check_unknown_keys, absolute_path, check_map_key, deep_format, path_inside, sources_containing
 
 # Renders the instance's config file(s) from `settings["config"]`, a dict of
 # named entries each describing one file. The entry's key is available as
@@ -73,6 +73,23 @@ def _render_ini(contents):
     return buf.getvalue()
 
 
+CONFIG_KEYS = ("name", "contents", "format", "source", "template", "user", "group", "mode", "makedirs")
+
+
+def check_config(key, item):
+    """Raise ValueError unless `config:<key>` is a well-formed entry: a
+    mapping with `name` and exactly one of `contents` / `source`, and no
+    unknown key. A malformed one must never just vanish from the apply."""
+    check_map_key("config", key)   # {confname} in file paths
+    if not isinstance(item, dict):
+        raise ValueError("config:{}: must be a mapping with `name`, got {!r}".format(key, item))
+    _check_unknown_keys("config", key, item, CONFIG_KEYS)
+    if "name" not in item:
+        raise ValueError("config:{}: `name` is required".format(key))
+    if ("contents" in item) == ("source" in item):
+        raise ValueError("config:{}: set exactly one of `contents` and `source`".format(key))
+
+
 def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
     """Render the instance's config file(s). Returns the list of refs that should trigger a restart when they change.
 
@@ -94,9 +111,7 @@ def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
     changed = []
 
     for key, item in config.items():
-        check_map_key("config", key)   # {confname} in file paths
-        if not isinstance(item, dict) or "name" not in item:
-            continue
+        check_config(key, item)
 
         # {confname} = this entry's key; narrow late expansion (like fetch's
         # {file}), so the filename lives in one place. Other
@@ -114,7 +129,7 @@ def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
         if "source" in item:
             kwargs["source"] = item["source"]
             kwargs["template"] = item.get("template", "jinja")
-        elif "contents" in item:
+        else:
             contents = item["contents"]
             if isinstance(contents, (dict, list)):
                 contents = render_config(contents, item.get("format", "yaml"))

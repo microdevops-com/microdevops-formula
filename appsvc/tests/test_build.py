@@ -97,6 +97,15 @@ def test_errors_name_the_instance():
         _build({"instances": {"bad": {"cron": {}}}})
 
 
+@pytest.mark.parametrize("section, entry, error", [
+    ("commands", {"cmd": "migrate", "phase": "before"}, "commands:e: `phase` must be pre or post"),
+    ("config", {"contents": "x"}, "config:e: `name` is required"),
+])
+def test_block_errors_name_the_instance_and_entry(section, entry, error):
+    with pytest.raises(ValueError, match="appsvc:instances:x: " + error):
+        _build({"instances": {"x": dict(PLAIN, **{section: {"e": entry}})}})
+
+
 def test_missing_subtree_is_an_empty_plan():
     assert _build({}) == []
     assert build_plan({"appsvc": None, "pillar_lookup": lambda path: PILLAR_MISSING, "grains": GRAINS,

@@ -264,6 +264,10 @@ def build_plan(ctx):
             jobs = collect_scrape_jobs(expanded, instance_name)
             append_at_path(settings, settings["scrape_collect"], jobs, unique_key="job_name")
 
-        dispatch(plan, ["appsvc", instance_name], settings, blocks, web_plans.get(instance_name))
+        try:
+            dispatch(plan, ["appsvc", instance_name], settings, blocks, web_plans.get(instance_name))
+        except ValueError as exc:
+            # A block's diagnostic names the entry (commands:<key>: ...); add the instance.
+            raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
 
     return plan.states

@@ -1,21 +1,41 @@
 # vim: set ft=python:
 
-from salt://appsvc/lib/core.py import check_map_key
+from salt://appsvc/lib/core.py import _check_unknown_keys, check_map_key
 
 # Pure selection logic for the commands block (`commands`, `onchanges`).
+
+
+COMMAND_KEYS = ("cmd", "phase", "when_set", "onchanges", "cwd", "runas", "unless", "onlyif",
+                "stdin", "env", "output_loglevel")
+PHASES = ("pre", "post")
+
+
+def check_command(name, item):
+    """Raise ValueError unless `commands:<name>` is a well-formed entry. A
+    malformed one must never just vanish from the apply: a typo in `phase`
+    matched neither pass, and one in `unless` dropped the guard."""
+    check_map_key("commands", name)   # part of the state ID
+    if not isinstance(item, dict):
+        raise ValueError("commands:{}: must be a mapping with `cmd`, got {!r}".format(name, item))
+    _check_unknown_keys("commands", name, item, COMMAND_KEYS)
+    cmd = item.get("cmd")
+    if not isinstance(cmd, str) or not cmd.strip():
+        raise ValueError("commands:{}: `cmd` must be a non-empty string, got {!r}".format(name, cmd))
+    if item.get("phase", "post") not in PHASES:
+        raise ValueError("commands:{}: `phase` must be pre or post, got {!r}".format(name, item["phase"]))
 
 
 def select_commands(commands, phase, settings):
     """Pick command entries for `phase`, preserving declaration order.
 
-    Skips malformed entries, entries for another phase (default: post), and
-    entries gated by `when_set` when the named var (`vars.<name>`) is absent/falsy.
+    Every entry is validated first (check_command), whatever its phase or
+    gate. Skips entries for another phase (default: post) and entries gated
+    by `when_set` when the named var (`vars.<name>`) is absent/falsy.
     """
+    for name, item in (commands or {}).items():
+        check_command(name, item)
     selected = []
     for name, item in (commands or {}).items():
-        check_map_key("commands", name)   # part of the state ID
-        if not isinstance(item, dict) or "cmd" not in item:
-            continue
         if item.get("phase", "post") != phase:
             continue
         when = item.get("when_set")

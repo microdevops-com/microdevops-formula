@@ -4,6 +4,8 @@ import pytest
 import yaml
 
 from appsvc_blocks.config_file import (
+    check_config,
+    config_files,
     render_config,
 )
 
@@ -54,3 +56,25 @@ def test_render_config_unknown_format_raises():
 
 def test_render_config_defaults_to_yaml():
     assert render_config({"a": 1}) == render_config({"a": 1}, "yaml")
+
+
+# --- entry shape --------------------------------------------------------------
+
+@pytest.mark.parametrize("item,error", [
+    (None, "config:app.yml: must be a mapping"),
+    ({"contents": "x"}, "config:app.yml: `name` is required"),
+    ({"name": "/etc/app.yml"}, "config:app.yml: set exactly one of `contents` and `source`"),
+    ({"name": "/etc/app.yml", "contents": "x", "source": "salt://x"}, "exactly one"),
+    ({"name": "/etc/app.yml", "contens": "x"}, "config:app.yml: unknown key\\(s\\) contens"),
+])
+def test_malformed_config_entry_fails_loud(item, error):
+    from appsvc_lib.plan import Plan
+    with pytest.raises(ValueError, match=error):
+        config_files(Plan(), ["appsvc", "i"], {"config": {"app.yml": item}})
+
+
+def test_config_entry_forms_that_stay_valid():
+    check_config("a", {"name": "/a", "contents": ""})          # an explicitly empty file
+    check_config("b", {"name": "/b", "source": "salt://b", "template": "jinja", "user": "u", "group": "g",
+                       "mode": "640", "makedirs": False})
+    check_config("c", {"name": "/c", "contents": {"k": 1}, "format": "json"})

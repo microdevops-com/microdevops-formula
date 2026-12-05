@@ -114,6 +114,14 @@ recognises the old shape itself, which says more than a version number could.
   returned, so a unit that then failed `settle` was only checked, not
   restarted, by the next apply. `appsvc-unit` runs from `salt://`, so the
   update itself restarts nothing.
+- Malformed `commands` and `config` entries fail the render, naming the
+  instance and the entry (`appsvc:instances:<name>: commands:<key>: ...`).
+  Before, they silently vanished from a successful apply: a command without
+  `cmd` or with a `phase` other than `pre`/`post`, a config entry without
+  `name`, and any unknown key (a typo such as `unles:` dropped the guard). A
+  config entry now needs exactly one of `contents` and `source`; a `null`
+  entry is rejected too. Every entry is checked, whatever its phase,
+  `when_set` gate or `onchanges`. Errors from any block now name the instance.
 - `venv`: switching `venv.python` to another build of the same release (same
   `python -V`, e.g. the system 3.12.4 and a pyenv 3.12.4) rebuilds the venv.
   Before, the venv stayed on the old interpreter. The resolved base

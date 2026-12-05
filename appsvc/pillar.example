@@ -310,7 +310,8 @@ appsvc:
       #   deps:
       #     cmd: "composer install --no-dev"   # required
       #     phase: post         # optional, default post (after the units are healthy);
-      #                         # pre: before the units start
+      #                         # pre: before the units start; anything else fails
+      #                         # (as does a missing cmd or an unknown key)
       #     runas: "{user_name}"   # optional, default: the instance user; root for root
       #     cwd: "{install_dir}/backend"   # optional
       #     onchanges: [sources:backend]   # optional: run only when these sources changed

@@ -3,6 +3,7 @@ from collections import OrderedDict
 import pytest
 
 from appsvc_blocks.commands import (
+    check_command,
     parse_onchanges,
     resolve_onchanges,
     select_commands,
@@ -29,13 +30,34 @@ def test_select_commands_when_set_skips_missing_or_falsy_and_includes_truthy():
     assert select_commands(commands, "post", {"admin_password": "secret"}) == []
 
 
-def test_select_commands_skips_malformed_entries():
-    commands = OrderedDict([
-        ("bad_scalar", "echo bad"),
-        ("bad_missing_cmd", {"phase": "post"}),
-        ("good", {"cmd": "echo good"}),
-    ])
-    assert select_commands(commands, "post", {}) == [("good", commands["good"])]
+@pytest.mark.parametrize("item,error", [
+    ("echo bad", "commands:x: must be a mapping"),
+    (None, "commands:x: must be a mapping"),
+    ({"phase": "post"}, "commands:x: `cmd` must be a non-empty string"),
+    ({"cmd": "  "}, "commands:x: `cmd` must be a non-empty string"),
+    ({"cmd": "migrate", "phase": "before"}, "commands:x: `phase` must be pre or post, got 'before'"),
+    ({"cmd": "migrate", "unles": "test -f x"}, "commands:x: unknown key\\(s\\) unles"),
+])
+def test_malformed_command_fails_loud_in_either_pass(item, error):
+    # Before, each of these silently vanished from the apply.
+    commands = OrderedDict([("good", {"cmd": "echo good"}), ("x", item)])
+    for phase in ("pre", "post"):
+        with pytest.raises(ValueError, match=error):
+            select_commands(commands, phase, {})
+
+
+def test_gated_command_is_validated_but_not_selected():
+    gated = {"cmd": "seed", "when_set": "seed_enabled"}
+    assert select_commands({"seed": gated}, "post", {}) == []
+    with pytest.raises(ValueError, match="phase"):
+        select_commands({"seed": dict(gated, phase="later")}, "post", {})
+    assert select_commands({}, "post", {}) == [] and select_commands(None, "pre", {}) == []
+
+
+def test_every_documented_command_key_is_accepted():
+    check_command("x", {"cmd": "c", "phase": "pre", "when_set": "v", "onchanges": ["sources"], "cwd": "/",
+                        "runas": "root", "unless": "u", "onlyif": "o", "stdin": "s", "env": [],
+                        "output_loglevel": "quiet"})
 
 
 def test_select_commands_preserves_declaration_order():
