@@ -31,7 +31,7 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import parse_qsl, urlencode, urlparse
 
 
 ORIGIN = "redis_check.py"
@@ -153,15 +153,27 @@ def parse_thresholds(probe_cfg: dict):
 
 
 def sanitize_uri(uri: str) -> str:
-    """Return the uri with any password replaced by ***."""
+    """A label for logs, alerts and --check-config, built from an allowlist:
+    scheme, username, *** for a password, host (IPv6 keeps its brackets), port,
+    path and the `db` query option. Every other query option and the fragment
+    are dropped: redis-py also reads credentials from the query
+    (`?password=`), and masking a known list would miss the next one."""
     parsed = urlparse(uri)
-    if parsed.password is None:
-        return uri
     userinfo = parsed.username or ""
-    netloc = f"{userinfo}:***@{parsed.hostname or ''}"
-    if parsed.port:
-        netloc += f":{parsed.port}"
-    return urlunparse(parsed._replace(netloc=netloc))
+    if parsed.password is not None:
+        userinfo += ":***"
+    netloc = userinfo + "@" if userinfo else ""
+    host = parsed.hostname or ""
+    netloc += f"[{host}]" if ":" in host else host
+    try:
+        port = parsed.port
+    except ValueError:   # a label must not crash the caller; redis reports it
+        port = None
+    if port:
+        netloc += f":{port}"
+    db = [value for key, value in parse_qsl(parsed.query) if key == "db"]
+    query = "?" + urlencode([("db", db[-1])]) if db else ""
+    return f"{parsed.scheme}://{netloc}{parsed.path}{query}"
 
 
 def wall_now() -> str:

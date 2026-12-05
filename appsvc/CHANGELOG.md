@@ -44,6 +44,12 @@ recognises the old shape itself, which says more than a version number could.
   (`file.absent`). Duplicate usernames, `:` or a newline in a username, and an
   empty or non-string password fail the render. No client used `auth_basic`
   with appsvc at the time of the change.
+- `redis_check` shows `redis.uri` in its startup log, the alert's `redis-uri`
+  attribute and `--check-config` as a label built from an allowlist: scheme,
+  username, `***` for a password, host, port, path and the `db` query option.
+  Before, only a password in `user:pass@` was masked, so `?password=` (the
+  only way to pass one for `unix://`) leaked, and an IPv6 host lost its
+  brackets. The script changes, so the first apply restarts `redis_check`.
 - Units are activated by the `appsvc-unit` script, run from `salt://` by
   `cmd.script` (nothing installed on the host). Per unit the states are now `<prefix>_systemd_<key>_unit`,
   `_mark` and `_reconcile` (`_delete` for `delete: true`). The old

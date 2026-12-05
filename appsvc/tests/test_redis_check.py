@@ -196,3 +196,30 @@ def test_unreadable_config_still_counts_the_crash(plain, sent, tmp_path, monkeyp
     with pytest.raises(Exception):
         plain.main()
     assert len(plain.load_state(str(tmp_path / plain.STATE_NAME))["crashes"]) == 1
+
+
+# ── sanitize_uri: allowlisted label, no secrets (stdlib only) ─────────────────
+
+@pytest.mark.parametrize("uri, label", [
+    ("redis://127.0.0.1:6379/0", "redis://127.0.0.1:6379/0"),
+    ("redis://localhost/0?password=s3cret", "redis://localhost/0"),
+    ("redis://localhost/0?username=u&password=s3cret&socket_timeout=5",
+     "redis://localhost/0"),
+    ("rediss://u:s3cret@h:6380/1", "rediss://u:***@h:6380/1"),
+    ("redis://:s3cret@h/0", "redis://:***@h/0"),
+    ("redis://:s3cret@[::1]:6379/0", "redis://:***@[::1]:6379/0"),
+    ("redis://[::1]/0", "redis://[::1]/0"),
+    ("unix:///run/redis.sock?db=2&password=s3cret", "unix:///run/redis.sock?db=2"),
+    ("unix://:s3cret@/run/redis.sock", "unix://:***@/run/redis.sock"),
+    ("redis://h/0#s3cret", "redis://h/0"),
+])
+def test_sanitize_uri_is_an_allowlisted_label(plain, uri, label):
+    assert plain.sanitize_uri(uri) == label
+    assert "s3cret" not in plain.sanitize_uri(uri)
+
+
+def test_alert_carries_the_sanitized_uri(plain):
+    config = plain.deep_merge(plain.DEFAULTS, {"redis": {"uri": "redis://h:6380/0?password=s3cret"}})
+    alert = plain.build_alert(config, "error", "critical", "timeout", 1.0, "now")
+    assert alert["attributes"]["redis-uri"] == "redis://h:6380/0"
+    assert "s3cret" not in repr(alert)
