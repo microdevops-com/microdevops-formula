@@ -35,9 +35,12 @@ def normalize_cron(cron, instance_name, default_user):
     `(key, function_name, kwargs)` for Cron.present / Cron.absent.
 
     `cmd` and `schedule` are required unless `absent: true`, which only needs
-    the user and identifier. An absent entry can narrow the removal with its
-    schedule. Without one, cover both regular and special jobs. `disabled: true` -> commented=True. Raises ValueError on a
-    bad key, unknown keys, or missing cmd/schedule."""
+    the user and identifier. An absent entry's schedule selects only the kind
+    of job: an @special removes just that special job, five fields remove the
+    ordinary job by identifier whatever its time fields (cron.absent does not
+    match times). Without a schedule, cover both ordinary and special jobs.
+    `disabled: true` -> commented=True. Raises ValueError on a bad key,
+    unknown keys, or missing cmd/schedule."""
     if not cron:
         return []
     if not isinstance(cron, dict):

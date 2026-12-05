@@ -357,7 +357,10 @@ appsvc:
       #     comment: ""         # optional
       #     disabled: false     # optional, default false: kept, commented out
       #     absent: false       # optional, default false: true removes it (dropping a
-      #                         # key from pillar leaves it in the crontab)
+      #                         # key from pillar leaves it in the crontab). With
+      #                         # absent, `schedule` is optional and selects only the
+      #                         # kind: an @special removes that special job, five
+      #                         # fields remove the ordinary job at any time
 
       # ── nginx vhosts (nginx itself is installed elsewhere) ────────────────────
       # nginx:
