@@ -301,6 +301,10 @@ def build_alert(config: dict, state: str, severity: str, reason: str,
         "datetime": event_wall,  # when the sample occurred, not when built
         "redis-uri": sanitize_uri(config["redis"]["uri"]),
         "thresholds-ms": thresholds,
+        # Both on every alert, null on ok: Alerta merges attributes on
+        # correlation, so a key only the error sets would outlive the recovery.
+        "reason": None,
+        "rtt-ms": None,
     }
 
     alert = {

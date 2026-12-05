@@ -223,3 +223,14 @@ def test_alert_carries_the_sanitized_uri(plain):
     alert = plain.build_alert(config, "error", "critical", "timeout", 1.0, "now")
     assert alert["attributes"]["redis-uri"] == "redis://h:6380/0"
     assert "s3cret" not in repr(alert)
+
+
+def test_ok_alert_clears_the_incident_attributes(plain):
+    # Alerta merges attributes on correlation: a key the ok alert lacks keeps
+    # the failure's value on the recovered alert.
+    config = plain.deep_merge(plain.DEFAULTS, {})
+    bad = plain.build_alert(config, "bad", "critical", "timeout", 1503.24, "then")
+    ok = plain.build_alert(config, "ok", config["alert"]["ok_severity"], None, 0.0, "now")
+    assert set(ok["attributes"]) == set(bad["attributes"])
+    assert (bad["attributes"]["reason"], bad["attributes"]["rtt-ms"]) == ("timeout", 1503.2)
+    assert (ok["attributes"]["reason"], ok["attributes"]["rtt-ms"]) == (None, None)

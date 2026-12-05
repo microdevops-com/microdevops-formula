@@ -114,6 +114,9 @@ recognises the old shape itself, which says more than a version number could.
   returned, so a unit that then failed `settle` was only checked, not
   restarted, by the next apply. `appsvc-unit` runs from `salt://`, so the
   update itself restarts nothing.
+- `redis_check` sets the `reason` and `rtt-ms` attributes on every alert,
+  `null` on ok. Before, only the error alert had them, and Alerta's attribute
+  merge on correlation kept the failure's values on the recovered alert.
 - Malformed `commands` and `config` entries fail the render, naming the
   instance and the entry (`appsvc:instances:<name>: commands:<key>: ...`).
   Before, they silently vanished from a successful apply: a command without
