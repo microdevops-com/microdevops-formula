@@ -99,6 +99,12 @@ recognises the old shape itself, which says more than a version number could.
   `require`s the fetch states: an archive that ships a file appsvc also
   manages can no longer overwrite the managed copy after it was written. The
   first apply only changes the order; nothing is re-extracted.
+- `rabbitmq_check` judges a queue with some counts missing by the counts it
+  has: a breach they show is alerted (and heartbeated) as usual. Partial
+  counts never recover an open alert or lower its severity; it keeps its
+  heartbeat with the last alert sent, so Alerta no longer expires it while
+  the statistics are incomplete. Before, any missing count skipped the queue.
+  The script changes, so the first apply restarts `rabbitmq_check`.
 - Units are activated by the `appsvc-unit` script, run from `salt://` by
   `cmd.script` (nothing installed on the host). Per unit the states are now `<prefix>_systemd_<key>_unit`,
   `_mark` and `_reconcile` (`_delete` for `delete: true`). The old

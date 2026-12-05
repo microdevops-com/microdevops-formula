@@ -539,7 +539,7 @@ class Tracker:
         self.heartbeat = float(config["reporting"]["heartbeat_interval"])
         self.hold = float(config["reporting"]["recovery_hold"])
         self.state_path = state_path
-        # (vhost, name) -> {"first_seen", "last_bad", "severity", "sent_at"};
+        # (vhost, name) -> {"first_seen", "last_bad", "severity", "sent_at", "alert"};
         # severity/sent_at: what was last sent (None after a restart).
         self.queues = load_queue_state(state_path) if state_path else {}
         self.saved = None
@@ -549,6 +549,10 @@ class Tracker:
 
     async def _send(self, alert):
         await send_alert(self.config, alert, self.print_only)
+
+    def _heartbeat_due(self, entry, now):
+        sent_at = entry["sent_at"]
+        return sent_at is None or now < sent_at or now - sent_at >= self.heartbeat
 
     def _due(self, entry, sent_key, now):
         sent_at = entry["sent_at"]
@@ -577,30 +581,37 @@ class Tracker:
                 await self._send(build_queue_alert(self.config, key, None, {}, wall_now()))
                 del self.queues[key]
                 continue
+            finding = evaluate(queue, rules, order)
             unknown = {field for field in COUNT_FIELDS if _count(queue, field) is None}
             if unknown:
-                # No counts to judge by: an open alert stays open, unrefreshed,
-                # rather than turning ok. A queue created moments ago has none
-                # until the broker's next stats collection (seconds), so only
-                # a queue without counts in two polls in a row is reported.
+                # A queue created moments ago has no counts until the broker's
+                # next stats collection (seconds), so only a queue without
+                # counts in two polls in a row joins the stats alert.
                 uncounted.add(key)
                 if key in self.uncounted:
                     missing |= unknown
-                if entry is not None:
+                # Partial counts: a breach they show is real, but they can't
+                # prove a recovery or a lower severity. An open alert stays
+                # open and keeps its heartbeat with the last alert sent.
+                if entry is not None and (finding is None or (
+                        entry["severity"] is not None
+                        and order.index(finding[0]) > order.index(entry["severity"]))):
                     entry["last_bad"] = now
-                continue
-            finding = evaluate(queue, rules, order)
+                    if entry.get("alert") is not None and self._heartbeat_due(entry, now):
+                        await self._send(entry["alert"])
+                        entry["sent_at"] = now
+                    continue
+                if finding is None:
+                    continue
             if finding is not None:
                 if entry is None:
                     entry = self.queues[key] = {"first_seen": wall_now(), "severity": None,
                                                 "sent_at": None}
                 entry["last_bad"] = now
-                sent_at = entry["sent_at"]
-                if entry["severity"] != finding[0] or sent_at is None or now < sent_at or \
-                        now - sent_at >= self.heartbeat:
-                    await self._send(build_queue_alert(self.config, key, finding, queue,
-                                                       entry["first_seen"]))
-                    entry.update(severity=finding[0], sent_at=now)
+                if entry["severity"] != finding[0] or self._heartbeat_due(entry, now):
+                    alert = build_queue_alert(self.config, key, finding, queue, entry["first_seen"])
+                    await self._send(alert)
+                    entry.update(severity=finding[0], sent_at=now, alert=alert)
             elif entry is not None and now - entry["last_bad"] >= self.hold:
                 await self._send(build_queue_alert(self.config, key, None, queue, wall_now()))
                 del self.queues[key]

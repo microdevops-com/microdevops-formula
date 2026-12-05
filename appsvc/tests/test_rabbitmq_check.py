@@ -395,7 +395,10 @@ def test_missing_counts_one_alert_per_checker_and_keep_open_queue_alerts(rc, sen
     assert sent[-1]["attributes"]["missing-metrics"] == ["messages_ready", "messages_unacknowledged"]
     assert sent[-1]["attributes"]["affected-queues"] == 2
     asyncio.run(tracker.queues_result([incomplete, other, no_consumers], rules, 7))
-    assert [alert["event"] for alert in sent[2:]] == ["rabbitmq_check_stats_missing"]  # heartbeat
+    # heartbeats: the open queue alert is re-sent as it was (no counts can't
+    # prove a recovery), so Alerta doesn't expire it; and the stats alert
+    assert [alert["event"] for alert in sent[2:]] == ["rabbitmq_check_queue", "rabbitmq_check_stats_missing"]
+    assert sent[2] == sent[0]
     assert ("/", "active") in tracker.queues                 # the queue alert is still open
     asyncio.run(tracker.queues_result([_q("/", "active"), _q("/", "other"), no_consumers], rules, 8))
     assert _events(sent)[-2:] == [
@@ -403,6 +406,50 @@ def test_missing_counts_one_alert_per_checker_and_keep_open_queue_alerts(rc, sen
         ("rabbitmq_check_stats_ok", "statistics", "ok"),
     ]
     assert sent[-1]["attributes"]["affected-queues"] == 0
+
+
+def _queue_alerts(alerts):
+    return [a for a in alerts if a["event"].startswith("rabbitmq_check_queue")]
+
+
+def _partial(queue, *fields):
+    for field in fields:
+        del queue[field]
+    return queue
+
+
+def test_partial_counts_still_report_a_known_breach_with_heartbeats(rc, sent):
+    config = _config(rc, check={"rules": [{"ready_warning": 10, "ready_critical": 100}]},
+                     reporting={"heartbeat_interval": 5, "recovery_hold": 0})
+    rules, tracker = rc.compile_rules(config), rc.Tracker(config, print_only=False)
+    run = lambda queues, now: asyncio.run(tracker.queues_result(queues, rules, now))  # noqa: E731
+    over = lambda: _partial(_q("/", "q", ready=500, consumers=1), "messages_unacknowledged")  # noqa: E731
+    run([over()], 0)
+    assert _events(_queue_alerts(sent)) == [("rabbitmq_check_queue", "v(/)/q(q)", "critical")]
+    run([over()], 3)
+    assert len(_queue_alerts(sent)) == 1                    # not due yet
+    run([over()], 5)
+    assert _events(_queue_alerts(sent)) == [("rabbitmq_check_queue", "v(/)/q(q)", "critical")] * 2
+
+
+def test_partial_counts_never_downgrade_or_recover_an_open_alert(rc, sent):
+    config = _config(rc, check={"rules": [{"ready_warning": 10, "ready_critical": 100,
+                                           "unacked_warning": 10, "unacked_critical": 100}]},
+                     reporting={"heartbeat_interval": 5, "recovery_hold": 0})
+    rules, tracker = rc.compile_rules(config), rc.Tracker(config, print_only=False)
+    run = lambda queues, now: asyncio.run(tracker.queues_result(queues, rules, now))  # noqa: E731
+    run([_q("/", "q", ready=20, unacked=500, consumers=1)], 0)          # critical from unacked
+    assert _events(sent) == [("rabbitmq_check_queue", "v(/)/q(q)", "critical")]
+    first = sent[0]
+    # unacked missing; ready alone says warning: no downgrade, heartbeat the critical
+    run([_partial(_q("/", "q", ready=20, consumers=1), "messages_unacknowledged")], 5)
+    assert _queue_alerts(sent) == [first, first]
+    # ready missing; unacked alone says fine: no recovery, heartbeat again
+    run([_partial(_q("/", "q", unacked=0, consumers=1), "messages_ready")], 10)
+    assert _queue_alerts(sent) == [first] * 3 and ("/", "q") in tracker.queues
+    # a complete healthy sample recovers as before
+    run([_q("/", "q", consumers=1)], 11)
+    assert _queue_alerts(sent)[-1]["event"] == "rabbitmq_check_queue_ok"
 
 
 @pytest.mark.parametrize("override, message", [
