@@ -373,7 +373,22 @@ def test_restart_into_crash_loop_fails_with_status(env):
                               "failed: appsvc_x.service is unhealthy: crash loop: exited (result: exit-code)")
     assert "stub status" in comment
     assert env.verbs() == ["show", "reenable", "restart"]
-    assert not env.marker().exists()            # the restart happened; the next apply checks again
+    assert env.marker().exists()                # the requested restart is still pending
+
+
+def test_restart_that_fails_to_settle_is_retried_until_healthy(env):
+    env.state(after_start=CRASH_LOOP)
+    env.set_marker()
+    assert env.call("reconcile", UNIT).returncode == 1
+    # second apply, nothing changed: the restart is retried, not just checked
+    proc = env.call("reconcile", UNIT)
+    assert proc.returncode == 1 and "restart appsvc_x.service" in result(proc)[1]
+    assert env.verbs().count("restart") == 2 and env.marker().exists()
+    # fixed: the next restart settles healthy, and only then the marker goes
+    env.state(after_start={"ActiveState": "active", "SubState": "running"})
+    proc = env.call("reconcile", UNIT)
+    assert proc.returncode == 0 and result(proc)[0] is True
+    assert not env.marker().exists()
 
 
 @pytest.mark.parametrize("after, problem", [

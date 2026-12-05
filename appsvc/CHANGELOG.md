@@ -109,6 +109,11 @@ recognises the old shape itself, which says more than a version number could.
   first poll in which every queue has its counts. A statistics warning left
   open in Alerta by an earlier run is cleared, instead of staying until it
   expires.
+- `appsvc-unit reconcile` removes the restart marker only after the unit
+  settled healthy. Before, it was removed right after `systemctl restart`
+  returned, so a unit that then failed `settle` was only checked, not
+  restarted, by the next apply. `appsvc-unit` runs from `salt://`, so the
+  update itself restarts nothing.
 - Units are activated by the `appsvc-unit` script, run from `salt://` by
   `cmd.script` (nothing installed on the host). Per unit the states are now `<prefix>_systemd_<key>_unit`,
   `_mark` and `_reconcile` (`_delete` for `delete: true`). The old

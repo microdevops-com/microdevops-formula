@@ -26,7 +26,8 @@ may have exited successfully). `systemctl start` returns as soon as a
 Type=simple process is forked, so without this a service that dies on start
 reads as a success. Without its own restart/start, a unit found waiting to
 auto-restart (crash loop) fails too. The failure comment carries `systemctl
-status`.
+status`. The restart marker is removed only once the unit settled healthy, so
+a restart that fails or doesn't settle is retried by the next reconcile.
 Standard library only.
 """
 
@@ -239,11 +240,6 @@ class Unit:
         if marker_exists:
             self.act("restart", self.unit)
             started = True
-            if not self.dry_run:
-                try:
-                    os.remove(self.marker())
-                except FileNotFoundError:
-                    pass
         elif props["ActiveState"] not in LIVE_STATES:
             self.act("start", self.unit)
             started = True
@@ -251,6 +247,13 @@ class Unit:
             pass
         elif started:
             self.check_started(settle)
+            # Only now: a restart whose unit fails to settle stays pending,
+            # and the next reconcile restarts it again.
+            if marker_exists:
+                try:
+                    os.remove(self.marker())
+                except FileNotFoundError:
+                    pass
         else:
             problem = self.problem(self.query(HEALTH_PROPS), started=False)
             if problem:
