@@ -376,14 +376,9 @@ def logrotate_plan(conf, php_pools, nginx_vhosts, user_name, user_group):
     }
 
 
-def log_dirs(pools, vhosts):
-    """Parent directories of the php-fpm pools' and nginx vhosts' logs, in
-    declaration order, each once. php-fpm and nginx refuse to start (`nginx -t`,
-    the pool config test) when a log's directory is missing - for every site
-    on the host - so blocks/dirs.py:log_dirs creates the missing ones."""
+def _dirs_of(paths):
+    """The parent directory of each log path, in order, each once."""
     result = []
-    paths = [path for pool in pools for path in (pool["error_log"], pool.get("slow_log"))]
-    paths += [path for vhost in vhosts for path in (vhost["access_log"], vhost["error_log"])]
     for path in paths:
         if not path:
             continue
@@ -393,6 +388,26 @@ def log_dirs(pools, vhosts):
         if directory not in result:
             result.append(directory)
     return result
+
+
+def pool_log_dirs(pool):
+    """The directories a php-fpm pool writes its logs to."""
+    return _dirs_of([pool["error_log"], pool.get("slow_log")])
+
+
+def vhost_log_dirs(vhost):
+    """The directories an nginx vhost writes its logs to."""
+    return _dirs_of([vhost["access_log"], vhost["error_log"]])
+
+
+def log_dirs(pools, vhosts):
+    """Parent directories of the php-fpm pools' and nginx vhosts' logs, in
+    declaration order, each once. php-fpm and nginx refuse to start (`nginx -t`,
+    the pool config test) when a log's directory is missing - for every site
+    on the host - so blocks/dirs.py:log_dirs creates the missing ones."""
+    paths = [path for pool in pools for path in (pool["error_log"], pool.get("slow_log"))]
+    paths += [path for vhost in vhosts for path in (vhost["access_log"], vhost["error_log"])]
+    return _dirs_of(paths)
 
 
 def web_plan(settings, instance_name, blocks=None):

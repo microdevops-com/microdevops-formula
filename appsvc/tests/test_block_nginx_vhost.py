@@ -41,7 +41,8 @@ def test_nginx_template_context_empty_strings_without_tls_and_reserved_clash():
 def test_vhost_is_staged_and_activated_with_link():
     [v] = _norm({"w": _vh(acme_account="acc", auth_basic=[{"username": "u", "password": "p"}])})
     plan = Plan()
-    nginx_vhost(plan, ["app"], [v], {}, require=[("file", "app_logs")])
+    log_refs = {"/var/log/nginx": ("file", "app_logs"), "/l/php": ("file", "app_php_logs")}
+    nginx_vhost(plan, ["app"], [v], {}, log_refs=log_refs)
     states = {(e["state"], e["id"]): e["kwargs"] for e in plan.states}
     assert not [k for k in states if k[1].endswith(("_reload", "_enabled"))]
     staged = states[("file.managed", "app_nginx_w_vhost")]

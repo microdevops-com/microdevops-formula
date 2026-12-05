@@ -556,6 +556,9 @@
      "file": "appsvc_app_nginx_back_vhost"
     },
     {
+     "file": "appsvc_app_dir_nginx_log"
+    },
+    {
      "cmd": "appsvc_app_nginx_back_acme"
     }
    ]

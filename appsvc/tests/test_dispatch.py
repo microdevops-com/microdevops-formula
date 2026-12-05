@@ -320,9 +320,32 @@ def test_log_dirs_created_if_missing_unless_dirs_declares_them():
     assert php == {"name": "/var/www/helium/crm/log/php", "user": "helium", "group": "helium",
                    "mode": "755", "makedirs": True,
                    "unless": "test -d /var/www/helium/crm/log/php"}
-    refs = [("file", state_id) for state_id in dirs]
-    assert states[("cmd", "appsvc_app_php_fpm_back_activate")][1]["require"][1:] == refs
-    assert states[("cmd", "appsvc_app_nginx_back_activate")][1]["require"][1:3] == refs
+    # each consumer requires the directories of its own logs, not every one
+    php_ref, nginx_ref = [("file", state_id) for state_id in dirs]
+    assert states[("cmd", "appsvc_app_php_fpm_back_activate")][1]["require"][1:] == [php_ref]
+    assert states[("cmd", "appsvc_app_nginx_back_activate")][1]["require"][1:2] == [nginx_ref]
+    assert nginx_ref not in states[("cmd", "appsvc_app_php_fpm_back_activate")][1]["require"]
+    assert php_ref not in states[("cmd", "appsvc_app_nginx_back_activate")][1]["require"]
+    assert dangling(states) == []
+
+
+def test_log_dir_declared_in_dirs_is_the_consumers_requisite():
+    states = _emit(None)
+    assert _log_dir_states(states) == {}
+    php = states[("cmd", "appsvc_app_php_fpm_back_activate")][1]["require"]
+    nginx = states[("cmd", "appsvc_app_nginx_back_activate")][1]["require"]
+    assert php[1:] == [("file", "appsvc_app_dir_php_log")]
+    assert nginx[1:2] == [("file", "appsvc_app_dir_nginx_log")]
+    assert ("file", "appsvc_app_dir_php_log") not in nginx
+    assert dangling(states) == []
+
+
+def test_log_dir_created_under_a_declared_parent_waits_for_it():
+    app = dict(APP, dirs={"log": "/var/www/helium/crm/log"})
+    states = _emit_instances(None, [("app", app)])
+    dirs = _log_dir_states(states)
+    for path in ("/var/www/helium/crm/log/php", "/var/www/helium/crm/log/nginx"):
+        assert dirs["appsvc_app_log_dir_" + path]["require"] == [("file", "appsvc_app_dir_log")]
     assert dangling(states) == []
 
 

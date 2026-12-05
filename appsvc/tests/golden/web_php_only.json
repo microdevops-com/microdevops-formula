@@ -42,9 +42,6 @@
    "require": [
     {
      "file": "appsvc_w_php_fpm_one"
-    },
-    {
-     "file": "appsvc_w_log_dir_/var/www/w"
     }
    ]
   }
@@ -116,9 +113,6 @@
    "require": [
     {
      "file": "appsvc_w_php_fpm_three"
-    },
-    {
-     "file": "appsvc_w_log_dir_/var/www/w"
     }
    ]
   }

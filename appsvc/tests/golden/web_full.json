@@ -114,12 +114,6 @@
    "require": [
     {
      "file": "appsvc_w_php_fpm_one"
-    },
-    {
-     "file": "appsvc_w_log_dir_/var/www/w"
-    },
-    {
-     "file": "appsvc_w_log_dir_/var/log/nginx"
     }
    ]
   }
@@ -157,9 +151,6 @@
     },
     {
      "file": "appsvc_w_log_dir_/var/www/w"
-    },
-    {
-     "file": "appsvc_w_log_dir_/var/log/nginx"
     }
    ]
   }
@@ -194,12 +185,6 @@
    "require": [
     {
      "file": "appsvc_w_php_fpm_three"
-    },
-    {
-     "file": "appsvc_w_log_dir_/var/www/w"
-    },
-    {
-     "file": "appsvc_w_log_dir_/var/log/nginx"
     }
    ]
   }
@@ -306,9 +291,6 @@
      "file": "appsvc_w_nginx_proxy_vhost"
     },
     {
-     "file": "appsvc_w_log_dir_/var/www/w"
-    },
-    {
      "file": "appsvc_w_log_dir_/var/log/nginx"
     },
     {
@@ -382,9 +364,6 @@
      "file": "appsvc_w_nginx_tls_vhost"
     },
     {
-     "file": "appsvc_w_log_dir_/var/www/w"
-    },
-    {
      "file": "appsvc_w_log_dir_/var/log/nginx"
     }
    ]
@@ -450,9 +429,6 @@
    "require": [
     {
      "file": "appsvc_w_nginx_plain_vhost"
-    },
-    {
-     "file": "appsvc_w_log_dir_/var/www/w"
     },
     {
      "file": "appsvc_w_log_dir_/var/log/nginx"

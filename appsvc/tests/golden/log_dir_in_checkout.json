@@ -310,9 +310,6 @@
     },
     {
      "file": "appsvc_app_log_dir_/var/www/helium/crm/back/var/log"
-    },
-    {
-     "file": "appsvc_app_log_dir_/var/log/nginx"
     }
    ]
   }
@@ -577,9 +574,6 @@
    "require": [
     {
      "file": "appsvc_app_nginx_back_vhost"
-    },
-    {
-     "file": "appsvc_app_log_dir_/var/www/helium/crm/back/var/log"
     },
     {
      "file": "appsvc_app_log_dir_/var/log/nginx"

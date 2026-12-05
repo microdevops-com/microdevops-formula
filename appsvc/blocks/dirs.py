@@ -3,7 +3,7 @@
 import posixpath
 import shlex
 
-from salt://appsvc/lib/core.py import _check_unknown_keys, check_map_key, dir_perms, sources_containing
+from salt://appsvc/lib/core.py import _check_unknown_keys, check_map_key, dir_perms, path_inside, sources_containing
 
 
 DIR_KEYS = ("name", "user", "group", "mode", "makedirs", "recurse")
@@ -101,7 +101,8 @@ def _owner(settings):
 def dirs(plan, prefix, settings):
     """Create the writable/working directories in `settings["dirs"]` (a keyed
     map; string shorthand = path). Does not replace `svc.data_dirs`. Raises if a
-    dir lies inside a `sources` target. Returns preparation requisites."""
+    dir lies inside a `sources` target. Returns {normalized path: ref}: the
+    preparation requisites, and what log_dirs needs to find a declared one."""
     user_name, user_group = _owner(settings)
     sid = "_".join(prefix + ["dir"])
 
@@ -109,40 +110,41 @@ def dirs(plan, prefix, settings):
     # dirs run before sources: one inside a checkout would block the clone.
     check_dirs_outside_sources(entries, settings.get("sources"))
 
-    refs = []
+    refs = {}
     for key, kwargs in entries:
         state_id = sid + "_" + key
-        refs.append(plan.add("file.directory", state_id, **kwargs))
+        refs[posixpath.normpath(kwargs["name"])] = plan.add("file.directory", state_id, **kwargs)
     return refs
 
 
-def log_dirs(plan, prefix, settings, paths, source_refs=None, explicit=True):
-    """Create each directory in `paths` (lib/web.py:log_dirs) that is missing,
-    as the instance user, mode 755, parents included. An existing directory is
-    never touched (`unless: test -d`), so a log in /var/log/nginx leaves the
-    distro's directory alone. With `explicit` (the dirs block runs too), a path
-    the `dirs` map already declares is left to it. A directory inside a source
-    checkout waits for that source (`source_refs`: {key: ref}), so it can't
-    block the clone. Returns requisites for the pools and vhosts."""
+def log_dirs(plan, prefix, settings, paths, source_refs=None, dir_refs=None):
+    """The directory of each log in `paths` (lib/web.py:log_dirs), as
+    {path: ref} for the pools and vhosts, which each require only their own.
+    A path the `dirs` block declares in this run (`dir_refs`, from dirs())
+    maps to that state, which enforces owner and mode. Any other one is
+    created if missing, as the instance user, mode 755, parents included; an
+    existing directory is never touched (`unless: test -d`), so a log in
+    /var/log/nginx leaves the distro's directory alone. A created one waits
+    for the `dirs` entries above it and, inside a source checkout, for that
+    source (`source_refs`: {key: ref}), so it can't block the clone."""
     user_name, user_group = _owner(settings)
-    skip = set()
-    if explicit:
-        skip = {posixpath.normpath(kwargs["name"])
-                for _, kwargs in normalize_dirs(settings.get("dirs"), user_name, user_group)}
+    dir_refs = dir_refs or {}
+    source_refs = source_refs or {}
     targets = [(key, posixpath.normpath(source["target"]))
                for key, source in (settings.get("sources") or {}).items()
-               if isinstance(source, dict) and source.get("target")]
+               if isinstance(source, dict) and source.get("target") and key in source_refs]
 
-    refs = []
+    refs = {}
     for path in paths:
-        if path in skip:
+        if path in dir_refs:
+            refs[path] = dir_refs[path]
             continue
         state_id = "_".join(prefix + ["log_dir", path])
         kwargs = dict(name=path, user=user_name, group=user_group, mode="755", makedirs=True,
                       unless="test -d " + shlex.quote(path))
-        require = [(source_refs or {})[key] for key, target in targets
-                   if key in (source_refs or {}) and (path == target or path.startswith(target + "/"))]
+        require = [ref for parent, ref in dir_refs.items() if path_inside(path, parent)]
+        require += [source_refs[key] for key, target in targets if path_inside(path, target)]
         if require:
             kwargs["require"] = require
-        refs.append(plan.add("file.directory", state_id, **kwargs))
+        refs[path] = plan.add("file.directory", state_id, **kwargs)
     return refs

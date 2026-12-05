@@ -1,6 +1,7 @@
 # vim: set ft=python:
 
 from salt://appsvc/blocks/script.py import activate_staged, staged_path
+from salt://appsvc/lib/web.py import pool_log_dirs
 
 def render_php_pool(pool):
     """Render one normalized pool to a pool.d file body (same shape as
@@ -48,11 +49,12 @@ def render_php_pool(pool):
 #           pm.max_children = 20
 
 
-def php_fpm(plan, prefix, pools, require=None):
+def php_fpm(plan, prefix, pools, log_refs=None):
     """Render the planned pool files to the staging dir, then activate each:
     live file, `php-fpm<v> -t`, reload, rollback on failure (ADR 0025).
     `reload: false` keeps the test but reloads nothing.
-    `require`: the log directories (blocks/dirs.py:log_dirs)."""
+    `log_refs`: {dir: ref} from blocks/dirs.py:log_dirs; a pool requires the
+    directories of its own logs."""
     sid = "_".join(prefix + ["php_fpm"])
     for pool in pools:
         file_id = "{}_{}".format(sid, pool["key"])
@@ -64,6 +66,7 @@ def php_fpm(plan, prefix, pools, require=None):
                  mode="644",
                  makedirs=True,
                  contents=render_php_pool(pool))
+        logs = [log_refs[d] for d in pool_log_dirs(pool)] if log_refs is not None else []
         reload_cmd = "systemctl reload php{}-fpm".format(version) if pool["reload"] else "true"
         activate_staged(plan, file_id + "_activate", pool["path"], "php-fpm{} -t".format(version), reload_cmd,
-                        require=[("file", file_id)] + list(require or []))
+                        require=[("file", file_id)] + logs)

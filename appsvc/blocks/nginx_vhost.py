@@ -3,6 +3,7 @@
 import hashlib
 
 from salt://appsvc/blocks/script.py import activate_staged, staged_path
+from salt://appsvc/lib/web.py import vhost_log_dirs
 
 # SHA-512-crypt ($6$), pure Python (ADR 0024). nginx hands any hash it does not
 # implement itself to the system crypt(), which knows $6$.
@@ -113,10 +114,11 @@ def nginx_template_context(vhost, php_sockets=None):
 #           - {username: admin, password: "..."}
 
 
-def nginx_vhost(plan, prefix, vhosts, php_sockets, require=None):
+def nginx_vhost(plan, prefix, vhosts, php_sockets, log_refs=None):
     """Render vhosts to the staging dir, then activate each one: live file,
     sites-enabled link, `nginx -t`, reload, rollback on failure (ADR 0025).
-    `require`: the log directories (blocks/dirs.py:log_dirs)."""
+    `log_refs`: {dir: ref} from blocks/dirs.py:log_dirs; a vhost requires the
+    directories of its own logs."""
     if not vhosts:
         return
     sid = "_".join(prefix + ["nginx"])
@@ -129,7 +131,7 @@ def nginx_vhost(plan, prefix, vhosts, php_sockets, require=None):
         vhost_path = "/etc/nginx/sites-available/{}.conf".format(vhost["name"])
         enabled_path = "/etc/nginx/sites-enabled/{}.conf".format(vhost["name"])
 
-        vhost_requires = list(require or [])
+        vhost_requires = [log_refs[d] for d in vhost_log_dirs(vhost)] if log_refs is not None else []
         if vhost["auth_basic"]:
             # The file holds exactly the listed users. nginx reads it on every
             # request, so no reload: not in `changed`.

@@ -45,8 +45,10 @@ def dispatch(plan, prefix, settings, blocks=None, web=None):
         prepared += user_and_ssh(plan, prefix, settings) or []
     if on("install_dir"):
         prepared += install_dir(plan, prefix, settings) or []
+    dir_refs = {}
     if on("dirs"):
-        prepared += dirs(plan, prefix, settings)
+        dir_refs = dirs(plan, prefix, settings)
+        prepared += list(dir_refs.values())
 
     changed = []
     if blocks is None or blocks & {"pyenv", "nvm", "tools", "shell_env"}:
@@ -76,13 +78,14 @@ def dispatch(plan, prefix, settings, blocks=None, web=None):
 
     if web is None:
         web = web_plan(settings, prefix[-1], blocks)
-    log_refs = []
+    log_refs = {}
     if on("php_fpm") or on("nginx"):
         # The pools'/vhosts' own prerequisite, so it follows them (not `dirs`)
         # in a filtered apply: `block: nginx` alone must not fail `nginx -t`.
-        log_refs = log_dirs(plan, prefix, settings, web["log_dirs"], source_refs, explicit=on("dirs"))
+        # {dir: ref}: each pool and vhost requires the directories of its own logs.
+        log_refs = log_dirs(plan, prefix, settings, web["log_dirs"], source_refs, dir_refs)
     if on("php_fpm"):
-        php_fpm(plan, prefix, web["pools"], require=log_refs)
+        php_fpm(plan, prefix, web["pools"], log_refs=log_refs)
 
     refs = {"sources": source_refs}
     running = None
@@ -103,6 +106,6 @@ def dispatch(plan, prefix, settings, blocks=None, web=None):
         cron(plan, prefix, settings)
     if on("nginx"):
         sockets = {pool["key"]: pool["listen"] for pool in web["pools"]}
-        nginx_vhost(plan, prefix, web["vhosts"], sockets, require=log_refs)
+        nginx_vhost(plan, prefix, web["vhosts"], sockets, log_refs=log_refs)
     if on("logrotate"):
         logrotate(plan, prefix, web["rotation"])

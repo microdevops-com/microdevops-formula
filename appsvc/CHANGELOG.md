@@ -114,6 +114,12 @@ recognises the old shape itself, which says more than a version number could.
   returned, so a unit that then failed `settle` was only checked, not
   restarted, by the next apply. `appsvc-unit` runs from `salt://`, so the
   update itself restarts nothing.
+- Each php-fpm pool and nginx vhost requires the directories of its own logs,
+  and only those. Before, every pool and vhost of an instance required every
+  implicitly created log directory (a failed nginx one blocked the php pools),
+  and a log directory declared in `dirs` was no requisite at all. A log
+  directory created under a `dirs` entry now waits for that entry. Requisites
+  only: no state is added or removed.
 - `appsvc-unit delete` of a user unit acts on whether the user manager is
   running (`systemctl is-active user@<uid>.service`), not on the linger file.
   Before, linger off meant "manager not running": the unit file was removed

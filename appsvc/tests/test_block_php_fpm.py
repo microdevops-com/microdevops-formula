@@ -21,15 +21,18 @@ def test_render_php_pool_with_and_without_error_log():
     assert "error_log" not in out and out.endswith("listen.mode = 0660\n\npm = static\n")
 
 
-def _states(pools, require=None):
+def _states(pools, log_refs=None):
     plan = Plan()
-    php_fpm(plan, ["inst"], _pools(pools), require=require)
+    php_fpm(plan, ["inst"], _pools(pools), log_refs=log_refs)
     return {(e["state"], e["id"]): e["kwargs"] for e in plan.states}
 
 
 def test_pool_is_staged_and_activated():
-    logs = [("file", "inst_dirs_log")]
-    states = _states({"a": {"version": "8.3"}}, require=logs)
+    # the pool requires the directories of its own logs, not every log dir
+    logs = [("file", "inst_dir_err"), ("file", "inst_log_dir_slow")]
+    log_refs = {"/l/err": logs[0], "/l/slow": logs[1], "/var/log/nginx": ("file", "inst_log_dir_nginx")}
+    states = _states({"a": {"version": "8.3", "log": {"error": "/l/err/a.log", "slow": "/l/slow/a.log"}}},
+                     log_refs=log_refs)
     assert set(states) == {("file.managed", "inst_php_fpm_a"), ("cmd.script", "inst_php_fpm_a_activate")}
     staged = states[("file.managed", "inst_php_fpm_a")]
     assert staged["name"] == "/etc/appsvc/staged/etc/php/8.3/fpm/pool.d/inst_a.conf"

@@ -306,6 +306,9 @@
    "require": [
     {
      "file": "appsvc_app_php_fpm_back"
+    },
+    {
+     "file": "appsvc_app_dir_php_log"
     }
    ]
   }
@@ -588,6 +591,9 @@
    "require": [
     {
      "file": "appsvc_app_nginx_back_vhost"
+    },
+    {
+     "file": "appsvc_app_dir_nginx_log"
     },
     {
      "cmd": "appsvc_app_nginx_back_acme"
