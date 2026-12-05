@@ -418,9 +418,10 @@ def web_plan(settings, instance_name, blocks=None):
         return {"vhosts": [], "pools": [], "rotation": None, "log_dirs": []}
     rotation = settings.get("logrotate") or {} if "logrotate" in enabled else {}
     rotate = "logrotate" in enabled and rotation.get("manage", True)
+    # Empty unless nginx or rotation is selected, so `manage` alone decides.
     nginx = settings.get("nginx") or {} if "nginx" in enabled or rotate else {}
     vhosts = []
-    if nginx.get("manage") and ("nginx" in enabled or rotate):
+    if nginx.get("manage"):
         vhosts = normalize_nginx_vhosts(nginx, instance_name)
 
     user = settings.get("user") or {}

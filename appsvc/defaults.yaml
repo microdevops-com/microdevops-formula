@@ -55,8 +55,10 @@ php_fpm:
       slow_trace_depth: 0
 
 # One /etc/logrotate.d/appsvc-<instance> composed from the declared php pool
-# logs (log.error, log.slow) and nginx vhost logs (blocks/logrotate.py). Inert until one of
-# those exists outside `skip`.
+# logs (log.error, log.slow) and nginx vhost logs (blocks/logrotate.py). With
+# none of those outside `skip`, every instance still gets a file.absent state
+# that removes a stale /etc/logrotate.d/appsvc-<instance>; manage: false
+# drops both.
 logrotate:
   manage: true
   rotate: 31
