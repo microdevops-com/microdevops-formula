@@ -5,18 +5,39 @@
 # the logic between - merging, expanding, checking, dispatching blocks - is
 # plain Python that never touches Salt: lib/build.py:build_plan returns the
 # ordered state list (see lib/plan.py), emit() below hands it to pyobjects.
-# Besides this file only utils.sls knows Salt.
+# This is the only file that knows Salt.
 
 import logging
+import salt.utils.files as saltfls
+from salt.fileclient import get_file_client
 from salt.utils.data import traverse_dict_and_list
 from salt.utils.pyobjects import StateFactory
 
 from salt://appsvc/lib/build.py import build_plan
 from salt://appsvc/lib/core.py import PILLAR_MISSING
 from salt://appsvc/lib/plan.py import REQUISITE_KEYS, requisite_value
-from salt://appsvc/utils.sls import get_salt_file
 
 log = logging.getLogger(__name__)
+
+
+saltenv = config("saltenv")
+if saltenv is None:
+    saltenv = "base"
+
+
+def get_salt_file(name, missing_ok=False):
+    """Contents of a salt:// file. A missing file raises ImportError, unless
+    `missing_ok`, which returns None instead (for optional files such as a
+    preset that exists only as a pillar override). Uses salt.fileclient
+    directly: it works under salt-ssh, __salt__["cp.get_file_str"] does not."""
+    with get_file_client(__opts__) as client:
+        state_file = client.cache_file(name, saltenv)
+        if not state_file:
+            if missing_ok:
+                return None
+            raise ImportError(f"Could not find the file '{name}'")
+        with saltfls.fopen(state_file) as f:
+            return f.read()
 
 
 def pillar_lookup(path):
@@ -47,8 +68,6 @@ def emit(states):
         getattr(factory, function)(entry["id"], **kwargs)
 
 
-# get_salt_file (appsvc/utils.sls) uses salt.fileclient directly and works
-# under salt-ssh. __salt__["cp.get_file_str"] does not work there.
 emit(build_plan({
     # The renderer's pillar mapping, not pillar.get: Salt 3008's pillar.get
     # masks values when called from Pyobjects.

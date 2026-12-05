@@ -18,8 +18,8 @@ Don't read every document up front. Open the one the task needs.
 ## Rules
 
 - `lib/` and `blocks/` never import Salt. Blocks take `plan` first, add states
-  with `plan.add(...)`, return `(module, id)` refs. Only `init.sls` and
-  `utils.sls` touch Salt (ADR 0001).
+  with `plan.add(...)`, return `(module, id)` refs. Only `init.sls` touches
+  Salt (ADR 0001).
 - A helper used by one block lives in that block, not in `lib/` (ADR 0022).
 - `from salt://appsvc/... import` lines stay on one line (pyobjects parses them
   with a regex).

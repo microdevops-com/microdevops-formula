@@ -19,6 +19,8 @@ recognises the old shape itself, which says more than a version number could.
   (ids, kwargs, requisites, order) are identical.
 - Helpers used by a single block moved from `lib/` into that block
   (`lib/app.py` is gone), with their tests. No pillar or behaviour change.
+- `utils.sls` is merged into `init.sls`, its only user; `salt://appsvc/utils.sls`
+  no longer exists. No pillar or behaviour change.
 
 ### Reference
 

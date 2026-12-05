@@ -29,7 +29,7 @@ blocks, their inputs, and their change triggers.
 ## 3. Core decision: logic is plain Python, Salt is a thin edge
 
 ```
-init.sls (#!pyobjects, the only Salt-aware code besides utils.sls)
+init.sls (#!pyobjects, the only Salt-aware code)
   IN:   ctx = {appsvc pillar subtree, pillar_lookup, grains, load_file, log}
   RUN:  states = build_plan(ctx)        # pure Python (lib/build.py)
   OUT:  emit(states)                    # StateFactory(module).function(id, **kwargs)
@@ -37,7 +37,7 @@ init.sls (#!pyobjects, the only Salt-aware code besides utils.sls)
 
 **`lib/` and `blocks/` never import Salt.** The blocks do not call pyobjects
 factories: they add entries to a `Plan` (`lib/plan.py`) and return refs. Only
-`init.sls` (the emitter) and `utils.sls` (`get_salt_file`, salt.fileclient) know
+`init.sls` (the emitter, plus `get_salt_file` on salt.fileclient) knows
 Salt, so everything else is importable and pytest-able as plain Python, and the
 whole render (`build_plan`) can be run in a test with a fake ctx.
 
@@ -91,7 +91,7 @@ area. `tests/conftest.py` serves the same files to pytest as the packages
 injection (generic name → cross-formula collision risk). (Recorded when the per-file imports replaced the injection, 2026-06-09.)
 
 `DEFAULTS` and presets load via `get_salt_file("salt://appsvc/...")` — a helper
-in `appsvc/utils.sls` using `salt.fileclient` directly. This works under
+in `init.sls` using `salt.fileclient` directly. This works under
 salt-ssh; `__salt__["cp.get_file_str"]` does **not** (different fileclient
 plumbing in the salt-ssh render context).
 
