@@ -173,3 +173,29 @@ def test_explicit_web_names_reject_dot_dot(section, name):
 def test_dotted_keys_stay_valid():
     _build({"instances": {"a.b-c_1": dict(PLAIN, config={"x.yaml": {"name": "/srv/x/{confname}",
                                                                      "contents": "x"}})}})
+
+
+# ── cron identifiers across instances ─────────────────────────────────────────
+
+JOB = {"schedule": "@daily", "cmd": "true"}
+
+
+def test_cron_identifier_collision_across_instances_fails():
+    # appsvc_a_b_c twice in root's crontab
+    with pytest.raises(ValueError, match=r"appsvc_a_b_c for user root: a \(cron:b_c\) and a_b \(cron:c\)"):
+        _build({"instances": {"a": dict(PLAIN, cron={"b_c": JOB}), "a_b": dict(PLAIN, cron={"c": JOB})}})
+
+
+def test_cron_identifier_collision_with_a_filtered_out_instance_fails():
+    with pytest.raises(ValueError, match="appsvc_a_b_c"):
+        _build({"filter": "name: a", "instances": {"a": dict(PLAIN, cron={"b_c": JOB}),
+                                                   "a_b": dict(PLAIN, cron={"c": JOB})}})
+
+
+def test_same_cron_identifier_in_separate_crontabs_is_fine():
+    _build({"instances": {"a": dict(PLAIN, cron={"b_c": dict(JOB, user="one")}),
+                          "a_b": dict(PLAIN, cron={"c": dict(JOB, user="two")})}})
+
+
+def test_absent_entry_with_every_special_is_one_owner():
+    _build({"instances": {"a": dict(PLAIN, cron={"old": {"absent": True}, "new": JOB})}})

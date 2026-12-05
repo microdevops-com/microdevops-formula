@@ -74,6 +74,28 @@ def normalize_cron(cron, instance_name, default_user):
     return result
 
 
+def check_cron_identifiers(instances):
+    """Fail when two entries of different instances get one Salt cron
+    `identifier` in one crontab (same user): instance `a_b` entry `c` and
+    instance `a` entry `b_c` are both appsvc_a_b_c, so each apply would rewrite,
+    and `absent: true` remove, the other's job. `instances` is {name: expanded
+    settings}, all of them: a filtered-out instance shares the host. The
+    identifier format stays: existing crontab lines carry it."""
+    owners = {}
+    for instance, settings in instances.items():
+        user_name = (settings.get("user") or {}).get("name", "root")
+        for key, _, kwargs in normalize_cron(settings.get("cron"), instance, user_name):
+            entry = "{} (cron:{})".format(instance, key.split("@")[0])   # absent: one key, many specials
+            who = owners.setdefault((kwargs["user"], kwargs["identifier"]), [])
+            if entry not in who:
+                who.append(entry)
+    clashes = sorted((ident, who) for ident, who in owners.items() if len(who) > 1)
+    if clashes:
+        raise ValueError("cron identifiers used by more than one instance: " + "; ".join(
+            "{} for user {}: {} - rename one entry".format(ident, user, " and ".join(who))
+            for (user, ident), who in clashes))
+
+
 def cron(plan, prefix, settings):
     """Manage crontab entries from `settings["cron"]` (a keyed map). Entries
     are tagged with a Salt `identifier` (appsvc_<instance>_<key>). Removing an

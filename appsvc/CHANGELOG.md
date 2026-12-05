@@ -114,6 +114,11 @@ recognises the old shape itself, which says more than a version number could.
   returned, so a unit that then failed `settle` was only checked, not
   restarted, by the next apply. `appsvc-unit` runs from `salt://`, so the
   update itself restarts nothing.
+- Two instances whose cron entries get the same Salt `identifier` in one
+  crontab fail the render, naming both (instance `a_b` entry `c` and instance
+  `a` entry `b_c` are both `appsvc_a_b_c`; each apply would rewrite, and
+  `absent: true` remove, the other's job). Checked across all instances,
+  filtered-out ones included. Identifiers are unchanged.
 - `install_dir` and the `dirs` entries require the managed user (and its
   home); `sources` checkouts require the user and its SSH identity (`.ssh`,
   private keys, `ssh.config`, `known_hosts`). Before, they ran on declaration

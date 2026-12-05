@@ -24,6 +24,7 @@ from salt://appsvc/lib/runtimes.py import RUNTIME_PLACEHOLDERS, runtime_paths
 from salt://appsvc/lib/systemd.py import check_unit_names, systemd_plan
 from salt://appsvc/lib/web.py import check_web_ownership, web_plan
 from salt://appsvc/lib/dispatch.py import dispatch
+from salt://appsvc/blocks/cron.py import check_cron_identifiers
 from salt://appsvc/lib/plan.py import Plan
 
 # Phase-1 placeholders (see the main loop).
@@ -246,6 +247,8 @@ def build_plan(ctx):
     unit_plans = {instance_name: systemd_plan(settings.get("systemd"), instance_name, settings.get("user"))
                   for instance_name, settings in expanded.items()}
     check_unit_names(unit_plans)
+    # Cron identifiers share a user's crontab across instances: same rule.
+    check_cron_identifiers(expanded)
     # A user in the group that guards another instance's 750 home/install_dir
     # (typically www-data) could read it.
     check_dir_isolation(expanded)
