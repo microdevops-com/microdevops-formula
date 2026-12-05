@@ -199,3 +199,26 @@ def test_same_cron_identifier_in_separate_crontabs_is_fine():
 
 def test_absent_entry_with_every_special_is_one_owner():
     _build({"instances": {"a": dict(PLAIN, cron={"old": {"absent": True}, "new": JOB})}})
+
+
+
+# ── numeric keys (YAML scalars) ───────────────────────────────────────────────
+
+PRESET_OVERRIDE = {"config": {"app.yml": {"name": "/srv/x/app.yml", "contents": "x"}}}
+
+
+def test_quoted_numeric_preset_override_applies():
+    states = _build({"instances": {"i": dict(PLAIN, preset="123")}, "presets": {"123": PRESET_OVERRIDE}})
+    assert "appsvc_i_config_app.yml" in str(states)
+
+
+@pytest.mark.parametrize("key", [123, 1.1, True])
+def test_unquoted_preset_override_key_fails_with_a_hint(key):
+    # Before, `presets: {123: ...}` never matched `preset: "123"`: silently dropped.
+    with pytest.raises(ValueError, match=r"appsvc:presets: invalid key .*, a YAML \w+ - quote it"):
+        _build({"instances": {"i": dict(PLAIN, preset=str(key))}, "presets": {key: PRESET_OVERRIDE}})
+
+
+def test_unquoted_numeric_instance_key_fails_with_a_hint():
+    with pytest.raises(ValueError, match=r'appsvc:instances: invalid key 123, a YAML int - quote it \("123"\)'):
+        _build({"instances": {123: PLAIN}})

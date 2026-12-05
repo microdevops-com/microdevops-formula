@@ -640,7 +640,12 @@ def is_safe_key(key):
 
 
 def check_map_key(what, key):
-    """Raise ValueError unless `key` is_safe_key."""
+    """Raise ValueError unless `key` is_safe_key. A non-string key is YAML's
+    reading of an unquoted 123 / 1.10 / true: say to quote it, since a
+    string lookup would never find it."""
+    if isinstance(key, (bool, int, float)):
+        raise ValueError("{}: invalid key {!r}, a YAML {} - quote it (\"{}\") so it is a "
+                         "name".format(what, key, type(key).__name__, key))
     if not is_safe_key(key):
         raise ValueError("{}: invalid key {!r} - keys become part of state IDs and file "
                          "paths: allowed characters are [A-Za-z0-9_.-], not \".\" or \"..\""

@@ -114,6 +114,11 @@ recognises the old shape itself, which says more than a version number could.
   returned, so a unit that then failed `settle` was only checked, not
   restarted, by the next apply. `appsvc-unit` runs from `salt://`, so the
   update itself restarts nothing.
+- The keys of `appsvc:presets` are checked like instance keys. An unquoted
+  numeric override key (`123:`, a YAML number) never matched `preset: "123"`
+  and its override was silently skipped; it now fails the render with a hint
+  to quote it. A number or boolean anywhere a keyed-map name is expected
+  gets the same hint.
 - Two instances whose cron entries get the same Salt `identifier` in one
   crontab fail the render, naming both (instance `a_b` entry `c` and instance
   `a` entry `b_c` are both `appsvc_a_b_c`; each apply would rewrite, and

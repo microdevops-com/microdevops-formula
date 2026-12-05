@@ -115,6 +115,11 @@ def build_plan(ctx):
     # (install_dir, logrotate, vhost/pool names) and the preset key is {type}.
     for instance_name, instance in instances.items():
         check_map_key("appsvc:instances", instance_name)
+    # Override keys too: they are looked up by the instance's `preset` string,
+    # so an unquoted `123:` (a YAML number) would silently never apply.
+    for preset_name in cfg("presets", {}) or {}:
+        check_map_key("appsvc:presets", preset_name)
+    for instance_name, instance in instances.items():
         if (instance or {}).get("preset") is not None:
             check_map_key("appsvc:instances:{}: preset".format(instance_name), instance["preset"])
 
