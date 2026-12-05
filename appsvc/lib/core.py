@@ -544,20 +544,24 @@ def check_no_install_dir_used(settings, instance_name, units):
 
 
 def check_dir_isolation(expanded):
-    """A locked directory (mode with no `x` for others, group other than its
-    owner's own) relies on nobody else being in that group. Raise if any
-    instance's managed user has it as primary group or in user.groups - with
-    www-data that user could read every site locked this way. Only users appsvc
-    manages are seen; members added elsewhere are not."""
+    """A locked directory (mode with no `x` for others) relies on nobody but
+    its owner and its instance's user being in its group (`750 root:svc` is
+    meant for svc). Raise if any other managed user is in that group: as
+    primary group (user.group, or user.gid when set) or in user.groups - with
+    www-data that user could read every site locked this way. A numeric user.gid raises: it can't be matched to a group
+    name without asking the target.
+
+    Only memberships declared in pillar are seen. Not seen, so only verifiable
+    on the target: the primary group an existing account keeps when user.gid
+    is omitted, and memberships added by other states or by hand."""
     locks = {}
     for instance_name, settings in expanded.items():
-        user = settings.get("user") or {}
-        own_group = user.get("group", user.get("name", "root"))
+        instance_user = (settings.get("user") or {}).get("name", "root")
         for which, entry in dir_perms(settings).items():
             mode = entry.get("mode")
-            if mode and mode[-1] in "0246" and entry["group"] != own_group:
+            if mode and mode[-1] in "0246":
                 locks.setdefault(entry["group"], []).append(
-                    (instance_name, which, entry["name"], entry["user"]))
+                    (instance_name, which, entry["name"], {entry["user"], instance_user}))
 
     problems = []
     for instance_name, settings in sorted(expanded.items()):
@@ -566,12 +570,19 @@ def check_dir_isolation(expanded):
             continue
         name = user.get("name", "root")
         member_of = {user.get("group", name)} | set(user.get("groups") or [])
+        if "gid" in user:
+            gid = user["gid"]
+            if not isinstance(gid, str) or gid.isdigit():
+                raise ValueError("appsvc: {}: user.gid {!r} must be a group name, not a number: "
+                                 "directory isolation is checked by name".format(instance_name, gid))
+            member_of.add(gid)
         for group in sorted(member_of & set(locks)):
             others = ["{} {} ({})".format(lock_instance, which, path)
-                      for lock_instance, which, path, owner in locks[group] if owner != name]
+                      for lock_instance, which, path, meant_for in locks[group]
+                      if name not in meant_for]
             if others:
                 problems.append("{}: user {} is in group {}, which guards {} - it could read "
-                                "them; drop {} from user.group/user.groups".format(
+                                "them; drop {} from user.group/user.gid/user.groups".format(
                                     instance_name, name, group, ", ".join(others), group))
     if problems:
         raise ValueError("appsvc: directory isolation broken:\n  " + "\n  ".join(problems))

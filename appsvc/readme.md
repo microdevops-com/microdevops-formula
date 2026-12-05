@@ -232,9 +232,12 @@ user: {home: {group: www-data, mode: "750"}}     user: {home: "/var/www/{name}"}
 
 What still breaks it, so check:
 
-- **A site user in `www-data`** (`user.group` or `user.groups`): it can read
-  every directory locked that way. The render fails for managed users; users
-  added to the group outside appsvc are not seen.
+- **A site user in `www-data`** (`user.group`, `user.gid` or `user.groups`):
+  it can read every directory locked that way. The render fails for managed
+  users, unless the lock belongs to their own instance. `user.gid` must be a
+  group name, not a number. Not seen, so check on the host: users added to
+  the group outside appsvc, and the primary group an existing account keeps
+  when `user.gid` is omitted.
 - **Anything running as www-data** reads every site: the distro's default
   php-fpm `www` pool, or a pool whose `user` is www-data.
 - **nginx's path**: every directory down to a vhost's `root` must let www-data

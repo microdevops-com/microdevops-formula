@@ -50,6 +50,11 @@ recognises the old shape itself, which says more than a version number could.
   Before, only a password in `user:pass@` was masked, so `?password=` (the
   only way to pass one for `unix://`) leaked, and an IPv6 host lost its
   brackets. The script changes, so the first apply restarts `redis_check`.
+- The directory isolation check also counts `user.gid` (which must now be a
+  group name; a number fails the render), and no longer skips a lock whose
+  group is the instance's default group: two users sharing primary group
+  `www-data` with `750` directories now fail the render. A lock is still
+  allowed for its owner and for its own instance's user (`750 root:svc`).
 - Units are activated by the `appsvc-unit` script, run from `salt://` by
   `cmd.script` (nothing installed on the host). Per unit the states are now `<prefix>_systemd_<key>_unit`,
   `_mark` and `_reconcile` (`_delete` for `delete: true`). The old

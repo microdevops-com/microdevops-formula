@@ -612,6 +612,40 @@ def test_check_dir_isolation_primary_group():
         check_dir_isolation({"a": a, "c": c})
 
 
+def test_check_dir_isolation_gid():
+    a = _site("a", install_dir=dict(LOCK, name="/var/www/a"))
+    c = split_dir_perms({"user": {"manage": True, "name": "c", "gid": "www-data"}})
+    with pytest.raises(ValueError, match="c: user c is in group www-data, which guards a install_dir"):
+        check_dir_isolation({"a": a, "c": c})
+    for gid in (33, "33"):
+        numeric = split_dir_perms({"user": {"manage": True, "name": "c", "gid": gid}})
+        with pytest.raises(ValueError, match="c: user.gid .* must be a group name"):
+            check_dir_isolation({"c": numeric})
+
+
+def test_check_dir_isolation_shared_primary_group():
+    # Two users whose own group is www-data: each one's lock guards the other.
+    a = split_dir_perms({"user": {"manage": True, "name": "a", "group": "www-data"},
+                         "install_dir": {"name": "/var/www/a", "mode": "750"}})
+    b = split_dir_perms({"user": {"manage": True, "name": "b", "group": "www-data"},
+                         "install_dir": {"name": "/var/www/b", "mode": "750"}})
+    with pytest.raises(ValueError, match="a: user a is in group www-data, which guards b install_dir"):
+        check_dir_isolation({"a": a, "b": b})
+    # Alone, an owner in its own lock group is fine.
+    check_dir_isolation({"a": a})
+    own = split_dir_perms({"user": {"manage": True, "name": "s"},
+                           "install_dir": {"name": "/var/www/s", "mode": "750"}})
+    check_dir_isolation({"s": own, "a": a})
+    # A root-owned lock in the instance user's group is meant for that user...
+    svc = split_dir_perms({"user": {"manage": True, "name": "svc"},
+                           "install_dir": {"name": "/opt/svc", "user": "root", "mode": "750"}})
+    check_dir_isolation({"svc": svc})
+    # ...but not for another user in that group.
+    other = split_dir_perms({"user": {"manage": True, "name": "o", "groups": ["svc"]}})
+    with pytest.raises(ValueError, match="o: user o is in group svc, which guards svc install_dir"):
+        check_dir_isolation({"svc": svc, "o": other})
+
+
 def _svc_site(install_dir, home=None, user="svc", manage=True, svc=None):
     settings = _site(user, home=home, install_dir=install_dir, manage=manage)
     settings["svc"] = {"source": "https://x/a.tar.gz"} if svc is None else svc
