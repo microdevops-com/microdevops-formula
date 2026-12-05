@@ -133,8 +133,9 @@ For every entry under `appsvc:instances`:
    (anything else fails loud). A skipped block contributes no requisites, so the
    rest still renders: `changed` holds only what this run applies (`block:
    systemd` restarts on a unit-file change or retries a pending restart), nginx gets the php-fpm
-   sockets computed from pillar, a config entry inside a skipped source drops its
-   `require` (the checkout is assumed to exist), and a command whose `onchanges`
+   sockets computed from pillar, a config entry or log dir inside a skipped source drops its
+   `require` (the checkout is assumed to exist, ADR 0026: deploy an instance unfiltered
+   first), and a command whose `onchanges`
    only watches skipped sources is not run at all - it has nothing to react to.
    `tests/test_dispatch.py` renders every single-block selection against fake
    states and checks that no requisite points at a missing state.

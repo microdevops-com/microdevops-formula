@@ -317,6 +317,7 @@ for the area you are changing; open items live in `TODO.md`.
 - [0023](docs/decisions/0023-root-never-runs-user-controlled-files.md): Root never runs, or writes into, what a service user controls.
 - [0024](docs/decisions/0024-htpasswd-hashed-at-render.md): `auth_basic` manages the whole htpasswd file, hashed (`$6$`) at render.
 - [0025](docs/decisions/0025-web-configs-staged-and-rolled-back.md): nginx vhosts and php-fpm pools are staged, swapped in, tested and rolled back on failure.
+- [0026](docs/decisions/0026-filtered-apply-assumes-the-checkout-exists.md): a filtered apply assumes the checkout exists; writes inside a skipped source are not guarded (won't fix, for now).
 
 ## 11. Where to look for what
 
