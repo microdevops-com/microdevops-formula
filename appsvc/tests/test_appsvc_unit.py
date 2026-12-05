@@ -352,7 +352,7 @@ def test_status_is_read_only(env):
 
 
 def test_trailing_dry_run_flag_as_salt_test_name_passes_it(env):
-    # blocks/script.sls appends --dry-run after the command's own arguments.
+    # blocks/script.py appends --dry-run after the command's own arguments.
     env.state(load="not-found", ufs="")
     proc = env.call("reconcile", UNIT, "--dry-run")
     assert proc.returncode == 0 and result(proc)[1].startswith("would ") and env.mutating() == []

@@ -1,4 +1,3 @@
-#!pyobjects
 # vim: set ft=python:
 
 from salt://appsvc/lib/core.py import deep_format
@@ -23,9 +22,8 @@ from salt://appsvc/lib/app.py import absolute_path, render_config, sources_conta
 # common case of explicitly named files per instance.
 
 
-def config_files(prefix, settings, source_refs=None):
-    """Render the instance's config file(s). Returns the list of pyobjects
-    requisite references that should trigger a restart when they change.
+def config_files(plan, prefix, settings, source_refs=None):
+    """Render the instance's config file(s). Returns the list of refs that should trigger a restart when they change.
 
     An entry whose `name` lies inside a `sources` target requires that
     source's state (`source_refs`, {key: ref}): otherwise a failed clone still
@@ -70,7 +68,6 @@ def config_files(prefix, settings, source_refs=None):
         if needs:
             kwargs["require"] = needs
 
-        File.managed(item_id, **kwargs)
-        changed.append(File(item_id))
+        changed.append(plan.add("file.managed", item_id, **kwargs))
 
     return changed

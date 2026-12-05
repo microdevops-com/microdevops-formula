@@ -5,9 +5,9 @@ import subprocess
 import pytest
 import yaml
 
-import fake_pyobjects
 from appsvc_lib.core import BLOCKS, expand, lift_dir_specs, merge, split_dir_perms
-from appsvc_sls.dispatch import dispatch
+from appsvc_lib.dispatch import dispatch
+from appsvc_lib.plan import REQUISITE_KEYS, Plan
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 
@@ -69,18 +69,43 @@ def _settings(name, instance):
     return expand(settings, dict(SCOPE, name=name))
 
 
+def _states(plan):
+    """The plan as {(module, id): (function, kwargs)}, in emission order."""
+    states = {}
+    for entry in plan.states:
+        module, function = entry["state"].split(".", 1)
+        states[module, entry["id"]] = (function, entry["kwargs"])
+    return states
+
+
+def dangling(states):
+    """['<state> <requisite> -> <missing ref>', ...] for every requisite that
+    names a state not emitted in this run, or is not a (module, id) ref - the
+    thing Salt fails an apply on ("requisite not found")."""
+    problems = []
+    for (module, state_id), (_, kwargs) in states.items():
+        for requisite in REQUISITE_KEYS:
+            for ref in kwargs.get(requisite) or []:
+                if not (isinstance(ref, tuple) and len(ref) == 2):
+                    problems.append("{}.{} {} holds {!r}, not a (module, id) ref".format(module, state_id, requisite, ref))
+                elif ref not in states:
+                    problems.append("{}.{} {} -> {!r}".format(module, state_id, requisite, ref))
+    return problems
+
+
+def _emit_plan(instances, blocks):
+    plan = Plan()
+    for name, instance in instances:
+        dispatch(plan, ["appsvc", name], _settings(name, instance), blocks)
+    return plan
+
+
 def _emit(blocks):
-    fake_pyobjects.reset()
-    for name, instance in (("app", APP), ("vm", VM)):
-        dispatch(["appsvc", name], _settings(name, instance), blocks)
-    return dict(fake_pyobjects.STATES)
+    return _states(_emit_plan((("app", APP), ("vm", VM)), blocks))
 
 
 def _emit_instances(blocks, instances):
-    fake_pyobjects.reset()
-    for name, instance in instances:
-        dispatch(["appsvc", name], _settings(name, instance), blocks)
-    return dict(fake_pyobjects.STATES)
+    return _states(_emit_plan(instances, blocks))
 
 
 # Which block emitted a state, from its ID (appsvc_<instance>_<part>...).
@@ -114,7 +139,7 @@ def test_full_dispatch_covers_every_block():
 ])
 def test_filtered_dispatch_has_no_dangling_requisites(blocks):
     states = _emit(blocks)
-    assert fake_pyobjects.dangling() == []
+    assert dangling(states) == []
     if blocks is not None:
         emitted = {_block_of(state_id) for _, state_id in states}
         if "log_dirs" in emitted:           # the web blocks' own prerequisite
@@ -131,9 +156,9 @@ def test_skipped_sources_drop_onchanges_command_and_config_require():
     assert "require" not in kwargs
     with_sources = _emit({"sources", "config", "commands"})
     assert with_sources[("cmd", "appsvc_app_cmd_composer_install")][1]["onchanges"] == [
-        fake_pyobjects.Ref("git", "appsvc_app_source_back")]
+        ("git", "appsvc_app_source_back")]
     assert with_sources[("file", "appsvc_app_config_env_local")][1]["require"] == [
-        fake_pyobjects.Ref("git", "appsvc_app_source_back")]
+        ("git", "appsvc_app_source_back")]
 
 
 def test_nginx_alone_still_gets_php_sockets():
@@ -144,13 +169,13 @@ def test_nginx_alone_still_gets_php_sockets():
     assert without_require(alone[key]) == without_require(full[key])
     assert alone[key][1]["context"]["php_fpm_sockets"] == {"back": "/run/php/php8.3-fpm-app_back.sock"}
     # alone, the `dirs` block doesn't run: the vhost waits for its own log dir
-    assert fake_pyobjects.Ref("file", "appsvc_app_log_dir_/var/www/helium/crm/log/nginx") \
+    assert ("file", "appsvc_app_log_dir_/var/www/helium/crm/log/nginx") \
         in alone[key][1]["require"]
 
 
 def test_systemd_alone_restarts_only_on_unit_file():
     _, kwargs = _emit({"systemd"})[("cmd", "appsvc_app_systemd_consumer_mark")]
-    assert kwargs["onchanges_any"] == [{"file": "appsvc_app_systemd_consumer_unit"}]
+    assert kwargs["onchanges_any"] == [("file", "appsvc_app_systemd_consumer_unit")]
 
 
 def test_home_and_install_dir_permissions():
@@ -159,7 +184,7 @@ def test_home_and_install_dir_permissions():
     assert function == "directory"
     assert (home["name"], home["user"], home["group"], home["mode"]) == \
         ("/var/www/helium", "helium", "www-data", "750")
-    assert home["require"] == [fake_pyobjects.Ref("user", "appsvc_app_user")]
+    assert home["require"] == [("user", "appsvc_app_user")]
     _, app = states[("file", "appsvc_app_install_dir")]
     assert (app["group"], app["mode"]) == ("www-data", "750")
     _, vm = states[("file", "appsvc_vm_install_dir")]
@@ -178,9 +203,9 @@ def test_systemd_and_post_commands_require_successful_preparation():
         assert not [k for k in states if k[1] == prefix + gone]
 
     assert (unit["user"], unit["group"]) == ("root", "root")
-    unit_ref = fake_pyobjects.Ref("file", prefix + "_unit")
-    assert unit_ref() in mark["onchanges_any"]
-    assert {"file": "appsvc_app_config_env_local"} in mark["onchanges_any"]
+    unit_ref = ("file", prefix + "_unit")
+    assert unit_ref in mark["onchanges_any"]
+    assert ("file", "appsvc_app_config_env_local") in mark["onchanges_any"]
     assert "require" not in mark
     assert mark["source"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py"
     assert mark["template"] == "jinja"
@@ -189,12 +214,12 @@ def test_systemd_and_post_commands_require_successful_preparation():
     assert reconcile["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_app_consumer.service --settle 5"
     assert reconcile["stateful"] == [{"test_name":
         "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_app_consumer.service --settle 5 --dry-run"}]
-    assert reconcile["require"][:2] == [unit_ref, fake_pyobjects.Ref("cmd", prefix + "_mark")]
-    assert fake_pyobjects.Ref("cmd", "appsvc_app_cmd_composer_install") in reconcile["require"]
-    assert fake_pyobjects.Ref("user", "appsvc_app_user") in reconcile["require"]
+    assert reconcile["require"][:2] == [unit_ref, ("cmd", prefix + "_mark")]
+    assert ("cmd", "appsvc_app_cmd_composer_install") in reconcile["require"]
+    assert ("user", "appsvc_app_user") in reconcile["require"]
     # activation waits for every watched input too, not only for the marker
-    assert fake_pyobjects.Ref("file", "appsvc_app_config_env_local") in reconcile["require"]
-    assert post["require"] == [fake_pyobjects.Ref("cmd", prefix + "_reconcile")]
+    assert ("file", "appsvc_app_config_env_local") in reconcile["require"]
+    assert post["require"] == [("cmd", prefix + "_reconcile")]
 
 
 def test_user_scope_unit_flags_and_ownership():
@@ -212,7 +237,7 @@ def test_user_scope_unit_flags_and_ownership():
     assert mark["stateful"][0]["test_name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm mark appsvc_vm.service --dry-run"
     assert reconcile["name"] == "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm reconcile appsvc_vm.service --settle 5"
     assert reconcile["stateful"][0]["test_name"] == reconcile["name"] + " --dry-run"
-    assert fake_pyobjects.dangling() == []
+    assert dangling(states) == []
 
 
 def test_delete_unit_is_one_state():
@@ -224,22 +249,20 @@ def test_delete_unit_is_one_state():
                               "--path /etc/systemd/system/appsvc_vm_old.service")
     assert delete["stateful"][0]["test_name"] == delete["name"] + " --dry-run" and "onlyif" not in delete
     assert delete["cwd"] == "/var/tmp" and "require" not in delete
-    assert fake_pyobjects.dangling() == []
+    assert dangling(states) == []
 
 
 def test_venv_and_archive_stamp_depend_on_finalized_install():
     from appsvc_lib.core import merge
 
-    fake_pyobjects.reset()
-    settings = _settings("vm", merge(VM, {"svc": {"version_stamp": True}, "venv": {
+    instance = merge(VM, {"svc": {"version_stamp": True}, "venv": {
         "manage": True, "requirements_files": ["/opt/vm/requirements.txt"],
-    }}))
-    dispatch(["appsvc", "vm"], settings, {"svc", "venv", "systemd"})
-    states = fake_pyobjects.STATES
-    extract = fake_pyobjects.Ref("cmd", "appsvc_vm_extract")
-    move = fake_pyobjects.Ref("file", "appsvc_vm_move")
-    executable = fake_pyobjects.Ref("file", "appsvc_vm_executable")
-    stamp = fake_pyobjects.Ref("file", "appsvc_vm_version_stamp")
+    }})
+    states = _emit_instances({"svc", "venv", "systemd"}, [("vm", instance)])
+    extract = ("cmd", "appsvc_vm_extract")
+    move = ("file", "appsvc_vm_move")
+    executable = ("file", "appsvc_vm_executable")
+    stamp = ("file", "appsvc_vm_version_stamp")
     assert states["file", "appsvc_vm_version_stamp"][1]["require"] == [executable]
     assert states["file", "appsvc_vm_version_stamp"][1]["onchanges"] == [extract]
     assert states["cmd", "appsvc_vm_venv"][1]["require"][:4] == [extract, move, executable, stamp]
@@ -250,16 +273,16 @@ def test_venv_and_archive_stamp_depend_on_finalized_install():
     assert venv["name"].startswith(script + " ensure --dir /opt/vm/venv --python /usr/bin/python3 --stamp ")
     assert "--requirement /opt/vm/requirements.txt" in venv["name"]
     assert venv["stateful"] == [{"test_name": venv["name"] + " --dry-run"}]
-    assert fake_pyobjects.dangling() == []
+    assert dangling(states) == []
 
 
 def test_exporter_ping_uses_release_stamp_and_recovers_missing_binary(tmp_path):
-    fake_pyobjects.reset()
     settings = _settings("exporter_ping", {"preset": "exporter_ping", "install_dir": str(tmp_path)})
     settings["svc"].update(exec=str(tmp_path / "ping_exporter"), tag="v1.3.2")
-    dispatch(["appsvc", "exporter_ping"], settings, {"svc"})
+    plan = Plan()
+    dispatch(plan, ["appsvc", "exporter_ping"], settings, {"svc"})
 
-    states = fake_pyobjects.STATES
+    states = _states(plan)
     _, extract = states["cmd", "appsvc_exporter_ping_extract"]
     _, stamp = states["file", "appsvc_exporter_ping_version_stamp"]
     guard = extract["unless"][0]
@@ -295,10 +318,10 @@ def test_log_dirs_created_if_missing_unless_dirs_declares_them():
     assert php == {"name": "/var/www/helium/crm/log/php", "user": "helium", "group": "helium",
                    "mode": "755", "makedirs": True,
                    "unless": "test -d /var/www/helium/crm/log/php"}
-    refs = [fake_pyobjects.Ref("file", state_id) for state_id in dirs]
+    refs = [("file", state_id) for state_id in dirs]
     assert states[("file", "appsvc_app_php_fpm_back")][1]["require"] == refs
     assert states[("file", "appsvc_app_nginx_back_vhost")][1]["require"][:2] == refs
-    assert fake_pyobjects.dangling() == []
+    assert dangling(states) == []
 
 
 def test_log_dirs_follow_the_web_blocks_in_a_filtered_apply():
@@ -308,8 +331,9 @@ def test_log_dirs_follow_the_web_blocks_in_a_filtered_apply():
     assert list(_log_dir_states(states)) == ["appsvc_app_log_dir_/var/www/helium/crm/log/nginx"]
     states = _emit({"php_fpm"})
     assert list(_log_dir_states(states)) == ["appsvc_app_log_dir_/var/www/helium/crm/log/php"]
-    assert _log_dir_states(_emit({"dirs", "sources", "config"})) == {}
-    assert fake_pyobjects.dangling() == []
+    other = _emit({"dirs", "sources", "config"})
+    assert _log_dir_states(other) == {}
+    assert dangling(states) == [] and dangling(other) == []
 
 
 def test_log_dir_in_a_checkout_waits_for_the_clone_and_distro_dirs_are_shared():
@@ -320,7 +344,7 @@ def test_log_dir_in_a_checkout_waits_for_the_clone_and_distro_dirs_are_shared():
     states = _emit_instances(None, [("app", app)])
     dirs = _log_dir_states(states)
     inside = dirs["appsvc_app_log_dir_/var/www/helium/crm/back/var/log"]
-    assert inside["require"] == [fake_pyobjects.Ref("git", "appsvc_app_source_back")]
+    assert inside["require"] == [("git", "appsvc_app_source_back")]
     # default vhost logs live in /var/log/nginx: create-if-missing leaves it alone
     assert dirs["appsvc_app_log_dir_/var/log/nginx"]["unless"] == "test -d /var/log/nginx"
     assert "require" not in dirs["appsvc_app_log_dir_/var/log/nginx"]

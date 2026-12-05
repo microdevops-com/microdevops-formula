@@ -1,0 +1,103 @@
+"""build_plan(ctx) end to end with a fake ctx: dict pillar, fake grains,
+load_file reading from the repo. No Salt anywhere."""
+
+import logging
+import os
+
+import pytest
+
+from appsvc_lib.build import build_plan
+from appsvc_lib.core import PILLAR_MISSING
+from appsvc_lib.plan import normalize
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+GRAINS = {"id": "host1.example.com", "osarch": "amd64", "kernel": "Linux", "cpuarch": "x86_64"}
+
+VMAGENT = {"preset": "vmagent", "svc": {"version": "v1.100.0"}}
+SHOP = {"install_dir": "/var/www/shop", "user": {"manage": True, "name": "shop", "group": "shop"},
+        "cron": {"gc": {"schedule": "@daily", "cmd": "true"}}}
+
+
+def load_file(url, missing_ok=False):
+    path = os.path.join(ROOT, url[len("salt://appsvc/"):])
+    if not os.path.exists(path):
+        if missing_ok:
+            return None
+        raise ImportError("Could not find the file '{}'".format(url))
+    with open(path) as f:
+        return f.read()
+
+
+class Log:
+    def __init__(self):
+        self.messages = []
+
+    def debug(self, message, *args):
+        self.messages.append(("debug", message % args))
+
+    def warning(self, message, *args):
+        self.messages.append(("warning", message % args))
+
+
+def _build(appsvc, pillar=None, log=None):
+    pillar = dict(pillar or {}, appsvc=appsvc)
+
+    def pillar_lookup(path):
+        pointer = pillar
+        for part in path.split(":"):
+            if not isinstance(pointer, dict) or part not in pointer:
+                return PILLAR_MISSING
+            pointer = pointer[part]
+        return pointer
+
+    return build_plan({"appsvc": appsvc, "pillar_lookup": pillar_lookup, "grains": GRAINS,
+                       "load_file": load_file, "log": log or Log()})
+
+
+def test_builds_the_ordered_state_list_of_every_instance():
+    states = _build({"instances": {"vm": VMAGENT, "shop": SHOP}})
+    ids = [entry["id"] for entry in states]
+    assert ids.index("appsvc_vm_user") < ids.index("appsvc_vm_systemd_main_unit")
+    assert ids.index("appsvc_vm_systemd_main_unit") < ids.index("appsvc_shop_user")
+    assert "appsvc_shop_cron_gc" in ids
+    by_id = {entry[2]: entry for entry in normalize(states)}
+    # a pinned release: grains fed {osarch}, presets came through load_file
+    archive = by_id["appsvc_vm_archive"][3]
+    assert archive["source"].endswith("vmutils-linux-amd64-v1.100.0.tar.gz")
+    assert by_id["appsvc_vm_user"][3]["require"] == [{"user": "appsvc_vm_user_create"}]
+
+
+def test_filter_scopes_instances_and_blocks():
+    states = _build({"instances": {"vm": VMAGENT, "shop": SHOP}, "filter": "name: shop; block: cron"})
+    assert [entry["id"] for entry in states] == ["appsvc_shop_cron_gc"]
+
+
+def test_filter_matching_nothing_warns():
+    log = Log()
+    assert _build({"instances": {"shop": SHOP}, "filter": "name: nope"}, log=log) == []
+    assert [level for level, _ in log.messages] == ["warning"]
+    assert "matched no instances" in log.messages[0][1]
+
+
+def test_when_pillar_gates_an_instance_and_logs_it():
+    log = Log()
+    gated = dict(SHOP, when_pillar="shop:enabled")
+    assert _build({"instances": {"shop": gated}}, log=log) == []
+    assert log.messages[0][0] == "debug"
+    assert _build({"instances": {"shop": gated}}, pillar={"shop": {"enabled": True}})
+
+
+def test_preset_override_from_pillar():
+    states = _build({"instances": {"vm": VMAGENT}, "presets": {"vmagent": {"svc": {"mode": "700"}}}})
+    assert states      # the override merges without breaking the render
+
+
+def test_errors_name_the_instance():
+    with pytest.raises(ValueError, match="appsvc:instances:bad: install_dir is not set"):
+        _build({"instances": {"bad": {"cron": {}}}})
+
+
+def test_missing_subtree_is_an_empty_plan():
+    assert _build({}) == []
+    assert build_plan({"appsvc": None, "pillar_lookup": lambda path: PILLAR_MISSING, "grains": GRAINS,
+                       "load_file": load_file, "log": Log()}) == []

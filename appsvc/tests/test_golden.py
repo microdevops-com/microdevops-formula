@@ -1,7 +1,7 @@
 """Golden snapshot of everything dispatch() emits.
 
 The snapshots in tests/golden/*.json were taken from the pyobjects-based code
-BEFORE blocks became plan builders (see WIP-blocks-as-plans.md). They pin the
+BEFORE blocks became plan builders (docs/decisions/0001-blocks-as-plans.md). They pin the
 emission (state, id, kwargs, kwarg order, requisites, emission order) so the
 refactor can be shown to change nothing. Never regenerate them to make a test
 pass; a diff is a bug unless it is a pure representation change.
@@ -18,9 +18,9 @@ import os
 
 import pytest
 
-import fake_pyobjects
 from appsvc_lib.core import BLOCKS
-from appsvc_sls.dispatch import dispatch
+from appsvc_lib.dispatch import dispatch
+from appsvc_lib.plan import Plan, normalize
 from test_dispatch import APP, VM, _settings
 
 GOLDEN = os.path.join(os.path.dirname(__file__), "golden")
@@ -115,24 +115,12 @@ CASES.update({
 })
 
 
-def _normalize(value):
-    if isinstance(value, fake_pyobjects.Ref):
-        return {value.module: value.state_id}
-    if isinstance(value, dict):
-        return {key: _normalize(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_normalize(item) for item in value]
-    return value
-
-
 def emission(instances, blocks):
     """The ordered [module, function, id, kwargs] list a dispatch run emits."""
-    fake_pyobjects.reset()
+    plan = Plan()
     for name, instance in instances:
-        dispatch(["appsvc", name], _settings(name, instance), blocks)
-    # dict insertion order is emission order
-    return [[module, function, state_id, _normalize(kwargs)]
-            for (module, state_id), (function, kwargs) in fake_pyobjects.STATES.items()]
+        dispatch(plan, ["appsvc", name], _settings(name, instance), blocks)
+    return normalize(plan.states)
 
 
 @pytest.mark.parametrize("case", sorted(CASES))

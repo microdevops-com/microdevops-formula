@@ -13,7 +13,7 @@ Read [WHITEPAPER.md](../WHITEPAPER.md) first (esp. §3 logic/directives split, �
 
 appsvc splits three things on purpose:
 
-- **generic mechanism → code** (`blocks/*.sls` + `lib/`)
+- **generic mechanism → code** (`blocks/*.py` + `lib/`)
 - **app-specific knowledge → data** (`presets/*.yaml`, pillar)
 - **irreducible app-specific logic → code**, but *thin* and contract-following
 
@@ -30,7 +30,7 @@ the need into primitives, then route each primitive by the litmus test below.
    block**, not an app block.
 3. **Needs genuinely app-specific logic** (HTTP-API upsert, app-specific
    ordering/validation, a nicer pillar API that takes real translation)? → a
-   **thin app block** (`blocks/<app>.sls`) that composes generic blocks and puts
+   **thin app block** (`blocks/<app>.py`) that composes generic blocks and puts
    pure logic in `lib/`.
 
 Reuse the existing fetch, systemd, and config blocks when adding
@@ -44,7 +44,7 @@ app-specific functionality.
 | Provision dashboards | provider YAML + dashboard JSON files | `config` entries for known files, or a proposed `config_dir` for a variable set |
 | Edit `grafana.ini` | render an INI file | `config_file` with `format: ini` |
 | Install plugins | `grafana-cli plugins install …` | generic `commands` block |
-| API provisioning | idempotent upsert via Grafana HTTP API, after start | thin `blocks/grafana.sls` + pure `lib/` helpers |
+| API provisioning | idempotent upsert via Grafana HTTP API, after start | thin `blocks/grafana.py` + pure `lib/` helpers |
 
 Note the shape: only the **last row** is Grafana *code*. The rest is Grafana
 *data* over mechanisms that aren't Grafana-specific at all (Loki, Prometheus,
@@ -61,11 +61,11 @@ Alertmanager will want the same `config_dir` / `commands` / INI capabilities).
    cron, PHP pools, nginx vhosts, and logrotate for other app deployments.
 2. **Add a thin app block only for the residue.** If you want a friendly pillar
    API (`grafana: { datasources: [...], dashboards: [...] }`) or HTTP-API
-   provisioning, add `blocks/grafana.sls`:
-   - signature `grafana_provision(prefix, settings)`, same as every block;
+   provisioning, add `blocks/grafana.py`:
+   - signature `grafana_provision(plan, prefix, settings)`, same as every block: it adds states with `plan.add("module.function", id, **kwargs)`;
    - derive all state IDs from `prefix` (multi-instance stays free);
    - reuse `config_dir`/`config_file` for file work — don't re-emit raw
-     `File.managed` it could delegate;
+     `file.managed` it could delegate;
    - put real logic (defaults, validation, API payload building, idempotent
      upsert decisions) in **pure `lib/` functions** so it's unit-tested
      without a minion;
@@ -138,7 +138,7 @@ consumer's `scrape_collect` colon path; no app-block registry was needed for v1.
   what matches its instance name. Matching nothing is a no-op.
 
 - **Contributions are literal (v1).** A value gathered from instance X's *raw*
-  merged settings is **not** expanded in X's scope. `init.sls` does a two-pass
+  merged settings is **not** expanded in X's scope. `lib/build.py` does a two-pass
   loop: pass 1 merges every instance, pass 2 resolves/expands the consumer and
   injects gathered jobs after expansion. So author scrape targets concretely
   (`targets: ["127.0.0.1:9100"]`); don't reference X's `{install_dir}`/`{args}`.

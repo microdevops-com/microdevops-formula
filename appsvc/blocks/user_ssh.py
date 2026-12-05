@@ -1,4 +1,3 @@
-#!pyobjects
 # vim: set ft=python:
 
 from salt://appsvc/lib/core.py import dir_perms, user_home, parse_known_host
@@ -6,13 +5,13 @@ from salt://appsvc/lib/core.py import dir_perms, user_home, parse_known_host
 import shlex
 
 
-def _manage_user(prefix, user):
+def _manage_user(plan, prefix, user):
     sid = "_".join(prefix + ["user"])
     name = user["name"]
     group = user.get("group", name)
     home = user_home(user)
 
-    Group.present(sid + "_group", name=group)
+    plan.add("group.present", sid + "_group", name=group)
 
     user_kwargs = {key: value for key, value in user.items() if key not in ("manage", "name", "group", "groups")}
     user_kwargs.setdefault("home", home)
@@ -20,51 +19,51 @@ def _manage_user(prefix, user):
     user_kwargs.setdefault("enforce_password", False)
     user_kwargs["groups"] = [group] + [g for g in user.get("groups", []) if g != group]
 
-    require = [Group(sid + "_group")]
+    require = [("group", sid + "_group")]
     if "gid" not in user_kwargs:
         # Preserve the primary group of existing accounts unless pillar manages their GID.
         create_id = sid + "_create"
-        User.present(create_id, name=name, require=require,
-                     **dict(user_kwargs, gid=group, unless="id -u -- " + shlex.quote(name)))
-        require = [User(create_id)]
-    User.present(sid, name=name, require=require, **user_kwargs)
+        plan.add("user.present", create_id, name=name, require=require,
+                 **dict(user_kwargs, gid=group, unless="id -u -- " + shlex.quote(name)))
+        require = [("user", create_id)]
+    plan.add("user.present", sid, name=name, require=require, **user_kwargs)
 
     return name, group, home
 
 
-def _manage_ssh(prefix, ssh, name, group, home):
+def _manage_ssh(plan, prefix, ssh, name, group, home):
     sid = "_".join(prefix + ["ssh"])
     ssh_dir = home.rstrip("/") + "/.ssh"
     user_id = "_".join(prefix + ["user"])
 
-    File.directory(sid + "_dir", name=ssh_dir, user=name, group=group, mode="700",
-                   require=[User(user_id)])
+    plan.add("file.directory", sid + "_dir", name=ssh_dir, user=name, group=group, mode="700",
+             require=[("user", user_id)])
 
     for key_name, key in ssh.get("keys", {}).items():
         key_path = ssh_dir + "/" + key_name
         pubkey_path = key_path + ".pub"
 
-        File.managed(sid + "_key_" + key_name, name=key_path, user=name, group=group, mode="600",
-                     contents=key, require=[File(sid + "_dir")])
-        Cmd.run(sid + "_pubkey_" + key_name,
-                name="ssh-keygen -y -f {} > {}".format(key_path, pubkey_path),
-                cwd=ssh_dir, runas=name,
-                unless="test -s {}".format(pubkey_path),
-                require=[File(sid + "_key_" + key_name)])
+        plan.add("file.managed", sid + "_key_" + key_name, name=key_path, user=name, group=group, mode="600",
+                 contents=key, require=[("file", sid + "_dir")])
+        plan.add("cmd.run", sid + "_pubkey_" + key_name,
+                 name="ssh-keygen -y -f {} > {}".format(key_path, pubkey_path),
+                 cwd=ssh_dir, runas=name,
+                 unless="test -s {}".format(pubkey_path),
+                 require=[("file", sid + "_key_" + key_name)])
 
     if "authorized_keys" in ssh:
-        File.managed(sid + "_authorized_keys",
-                     name=ssh_dir + "/authorized_keys",
-                     user=name, group=group, mode="600",
-                     contents="\n".join(ssh["authorized_keys"]),
-                     require=[File(sid + "_dir")])
+        plan.add("file.managed", sid + "_authorized_keys",
+                 name=ssh_dir + "/authorized_keys",
+                 user=name, group=group, mode="600",
+                 contents="\n".join(ssh["authorized_keys"]),
+                 require=[("file", sid + "_dir")])
 
     if "config" in ssh:
-        File.managed(sid + "_config",
-                     name=ssh_dir + "/config",
-                     user=name, group=group, mode="600",
-                     contents=ssh["config"],
-                     require=[File(sid + "_dir")])
+        plan.add("file.managed", sid + "_config",
+                 name=ssh_dir + "/config",
+                 user=name, group=group, mode="600",
+                 contents=ssh["config"],
+                 require=[("file", sid + "_dir")])
 
     if "known_hosts" in ssh:
         known = ssh["known_hosts"]
@@ -74,13 +73,13 @@ def _manage_ssh(prefix, ssh, name, group, home):
         for entry in known.get("hosts", []):
             host, port, enc, key = parse_known_host(entry)
 
-            SshKnownHosts.present(sid + "_known_{}_{}_{}".format(host, port, enc),
-                                  name=host, port=port, enc=enc, key=key, config=config,
-                                  user=name, hash_known_hosts=False, timeout=timeout,
-                                  require=[File(sid + "_dir")])
+            plan.add("ssh_known_hosts.present", sid + "_known_{}_{}_{}".format(host, port, enc),
+                     name=host, port=port, enc=enc, key=key, config=config,
+                     user=name, hash_known_hosts=False, timeout=timeout,
+                     require=[("file", sid + "_dir")])
 
 
-def user_and_ssh(prefix, settings):
+def user_and_ssh(plan, prefix, settings):
     """Manage the service's system user/group and (optionally) its SSH
     identity. A no-op unless `user.manage` is true - appsvc instances that run
     as root or an externally-managed user simply omit/disable this block."""
@@ -91,8 +90,8 @@ def user_and_ssh(prefix, settings):
     if not user.get("manage", False):
         return
 
-    name, group, home = _manage_user(prefix, user)
-    refs = [User("_".join(prefix + ["user"]))]
+    name, group, home = _manage_user(plan, prefix, user)
+    refs = [("user", "_".join(prefix + ["user"]))]
 
     # user.home: {group, mode} - the home itself, never recursive. useradd
     # only sets a mode on creation (from login.defs); this keeps it enforced.
@@ -103,9 +102,9 @@ def user_and_ssh(prefix, settings):
         if entry.get("mode"):
             kwargs["mode"] = entry["mode"]
         home_id = "_".join(prefix + ["user", "home"])
-        File.directory(home_id, **kwargs)
-        refs.append(File(home_id))
+        plan.add("file.directory", home_id, **kwargs)
+        refs.append(("file", home_id))
 
     if ssh:
-        _manage_ssh(prefix, ssh, name, group, home)
+        _manage_ssh(plan, prefix, ssh, name, group, home)
     return refs

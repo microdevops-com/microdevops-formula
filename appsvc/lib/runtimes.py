@@ -17,7 +17,7 @@ from salt://appsvc/lib/core.py import _check_unknown_keys, check_map_key, deep_f
 
 # ── runtimes: nvm, pyenv, tools, env_sh ───────────────────────────────────────
 # Per-user when the instance user is not root, global when it is. Pure
-# derivation of paths, validated plans and shell strings; blocks/{runtime,tools,env_sh}.sls only emit states from them.
+# derivation of paths, validated plans and shell strings; blocks/{runtime,tools,env_sh}.py only emit states from them.
 
 RUNTIME_PLACEHOLDERS = ("nvm_dir", "pyenv_root", "tools_dir", "env_sh")
 NVM_KEYS = ("versions", "rev", "dir", "repo", "build_pkgs")

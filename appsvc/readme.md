@@ -116,7 +116,7 @@ For every entry under `appsvc:instances`:
    source target fails loud at render. `venv` runs after `fetch`: its
    `venv.requirements_files` may point at a `requirements.txt` that arrives
    inside the fetched archive. All three directory steps (`install_dir`,
-   `dirs`, log dirs) live in `blocks/dirs.sls`.
+   `dirs`, log dirs) live in `blocks/dirs.py`.
    An optional `appsvc:filter` (usually typed on the CLI, e.g.
    `pillar='{appsvc: {filter: "name: vm* *gra*; preset: exporter*"}}'`) scopes
    the apply to a subset: semicolon-separated `name`/`preset` glob clauses, union
@@ -210,7 +210,7 @@ What still breaks it, so check:
 
 Without a mapping, appsvc leaves the directory mode unmanaged.
 
-## Building blocks (`blocks/*.sls`)
+## Building blocks (`blocks/*.py`)
 
 | block | settings key | does |
 |---|---|---|
@@ -340,18 +340,17 @@ from `lib/`.
 Unit-tested with pytest with PyYAML and requests (run `python -m pytest tests/`).
 Install redis-py to also run the standalone Redis checker tests.
 
-`init.sls` and the blocks load them with one-line
-`from salt://appsvc/lib/<module>.py import ...` statements — the same
-`from salt://...import` mechanism used for block files, no hardcoded path or
-`sys.path` manipulation needed. The modules import `core.py` the same way, which
-plain Python cannot parse, so `tests/conftest.py` serves them to pytest as the
-package `appsvc_lib` (`from appsvc_lib.web import ...`), rewriting just those
-import lines. Because pyobjects gives each
-block file a frozen snapshot of `_globals` at exec time (before `init.sls`'s
-own body runs), lib functions are NOT automatically in block `__globals__`.
-Blocks that need helpers therefore import them in their own source with a
-top-level `from salt://appsvc/lib/<module>.py import ...` line, so pyobjects populates
-that block's globals during the block import itself.
+`init.sls`, `lib/build.py`, `lib/dispatch.py` and the blocks load them with
+one-line `from salt://appsvc/lib/<module>.py import ...` statements - the
+pyobjects renderer resolves those over the source text, no hardcoded path or
+`sys.path` manipulation needed. Plain Python cannot parse them, so
+`tests/conftest.py` serves `lib/` and `blocks/` to pytest as the packages
+`appsvc_lib` (`from appsvc_lib.web import ...`) and `appsvc_blocks`, rewriting
+just those import lines. Because pyobjects gives each imported file a frozen
+snapshot of the importer's globals at exec time, every file imports the helpers
+it needs in its own source, with its own top-level `from salt://appsvc/... import ...`
+line. None of these modules imports Salt: the blocks add entries to a `Plan`
+(`lib/plan.py`) and `init.sls` emits it (WHITEPAPER.md §3).
 
 ## Presets (`presets/*.yaml`)
 

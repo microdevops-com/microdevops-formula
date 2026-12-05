@@ -1,4 +1,3 @@
-#!pyobjects
 # vim: set ft=python:
 
 import posixpath
@@ -18,8 +17,8 @@ from salt://appsvc/lib/app.py import normalize_dirs, check_dirs_outside_sources
 # `user.home` is not here: user.present creates it with the account.
 
 
-def install_dir(prefix, settings):
-    """File.directory settings["install_dir"], owned by the service user
+def install_dir(plan, prefix, settings):
+    """file.directory settings["install_dir"], owned by the service user
     unless install_dir.{user,group} say otherwise; install_dir.mode if set
     (the directory itself, never recursive). No-op when install_dir is unset.
     Returns a preparation requisite for consumers of the directory."""
@@ -32,8 +31,7 @@ def install_dir(prefix, settings):
     kwargs = dict(name=entry["name"], user=entry["user"], group=entry["group"], makedirs=True)
     if entry.get("mode"):
         kwargs["mode"] = entry["mode"]
-    File.directory(sid + "_install_dir", **kwargs)
-    return [File(sid + "_install_dir")]
+    return [plan.add("file.directory", sid + "_install_dir", **kwargs)]
 
 
 def _owner(settings):
@@ -42,7 +40,7 @@ def _owner(settings):
     return name, user.get("group", name)
 
 
-def dirs(prefix, settings):
+def dirs(plan, prefix, settings):
     """Create the writable/working directories in `settings["dirs"]` (a keyed
     map; string shorthand = path). Does not replace `svc.data_dirs`. Raises if a
     dir lies inside a `sources` target. Returns preparation requisites."""
@@ -56,12 +54,11 @@ def dirs(prefix, settings):
     refs = []
     for key, kwargs in entries:
         state_id = sid + "_" + key
-        File.directory(state_id, **kwargs)
-        refs.append(File(state_id))
+        refs.append(plan.add("file.directory", state_id, **kwargs))
     return refs
 
 
-def log_dirs(prefix, settings, paths, source_refs=None, explicit=True):
+def log_dirs(plan, prefix, settings, paths, source_refs=None, explicit=True):
     """Create each directory in `paths` (lib/web.py:log_dirs) that is missing,
     as the instance user, mode 755, parents included. An existing directory is
     never touched (`unless: test -d`), so a log in /var/log/nginx leaves the
@@ -89,6 +86,5 @@ def log_dirs(prefix, settings, paths, source_refs=None, explicit=True):
                    if key in (source_refs or {}) and (path == target or path.startswith(target + "/"))]
         if require:
             kwargs["require"] = require
-        File.directory(state_id, **kwargs)
-        refs.append(File(state_id))
+        refs.append(plan.add("file.directory", state_id, **kwargs))
     return refs

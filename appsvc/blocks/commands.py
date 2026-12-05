@@ -1,11 +1,10 @@
-#!pyobjects
 # vim: set ft=python:
 
 from salt://appsvc/lib/app.py import select_commands, resolve_onchanges
 
 
-def run_commands(prefix, settings, phase, require=None, refs=None, skipped=()):
-    """Emit Cmd.run states for `settings["commands"]` entries in `phase`.
+def run_commands(plan, prefix, settings, phase, require=None, refs=None, skipped=()):
+    """Add cmd.run states for `settings["commands"]` entries in `phase`.
 
     Commands do not feed the changed/watch restart contract. Use `unless` or
     `onlyif` on entries that must be idempotent. `require` is threaded in by
@@ -49,6 +48,5 @@ def run_commands(prefix, settings, phase, require=None, refs=None, skipped=()):
             kwargs.setdefault("output_loglevel", item.get("output_loglevel", "quiet"))
         elif "output_loglevel" in item:
             kwargs["output_loglevel"] = item["output_loglevel"]
-        Cmd.run(cmd_id, **kwargs)
-        emitted.append(Cmd(cmd_id))
+        emitted.append(plan.add("cmd.run", cmd_id, **kwargs))
     return emitted

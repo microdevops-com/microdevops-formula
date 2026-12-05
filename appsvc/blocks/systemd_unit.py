@@ -1,10 +1,9 @@
-#!pyobjects
 # vim: set ft=python:
 
 import shlex
 
 from salt://appsvc/lib/systemd.py import render_unit, systemd_plan
-from salt://appsvc/blocks/script.sls import run_script
+from salt://appsvc/blocks/script.py import run_script
 
 # One unit per `systemd.units.<unit>` entry (lib/systemd.py:systemd_plan validates
 # and resolves names), system scope (/etc/systemd/system) or user scope
@@ -20,7 +19,7 @@ from salt://appsvc/blocks/script.sls import run_script
 SCRIPT = "appsvc_unit/appsvc_unit.py"
 
 
-def systemd_unit(prefix, settings, watch=None, require=None):
+def systemd_unit(plan, prefix, settings, watch=None, require=None):
     """Render the unit file of every unit and keep it enabled & running; every
     unit restarts when its file or anything in `watch` (the dispatcher's
     `changed` list) changes. A `delete: true` unit is disabled, stopped and its
@@ -35,7 +34,7 @@ def systemd_unit(prefix, settings, watch=None, require=None):
         unit_arg = shlex.quote(service)
 
         if unit["delete"]:
-            run_script(sid + "_delete", SCRIPT,
+            run_script(plan, sid + "_delete", SCRIPT,
                        "{}delete {} --path {}".format(flags, unit_arg, shlex.quote(unit["path"])))
             continue
 
@@ -44,23 +43,21 @@ def systemd_unit(prefix, settings, watch=None, require=None):
                          makedirs=True)
         else:
             owner = dict(user="root", group="root")
-        File.managed(sid + "_unit",
-                     name=unit["path"],
-                     contents=render_unit(unit["sections"]),
-                     mode="644", **owner)
+        plan.add("file.managed", sid + "_unit",
+                 name=unit["path"],
+                 contents=render_unit(unit["sections"]),
+                 mode="644", **owner)
 
-        run_script(sid + "_mark", SCRIPT, flags + "mark " + unit_arg,
-                # pyobjects (Salt 3006) only converts its own REQUISITES to dicts and
-                # onchanges_any is not among them, so call each ref ourselves.
-                onchanges_any=[ref() for ref in [File(sid + "_unit")] + list(watch or [])])
+        run_script(plan, sid + "_mark", SCRIPT, flags + "mark " + unit_arg,
+                   onchanges_any=[("file", sid + "_unit")] + list(watch or []))
 
-        run_script(sid + "_reconcile", SCRIPT,
+        run_script(plan, sid + "_reconcile", SCRIPT,
                    "{}reconcile {} --settle {:g}".format(flags, unit_arg, unit["settle"]),
-                # `watch` again here, as plain require: _mark records ANY change
-                # (onchanges_any tolerates a failed sibling), but activation must
-                # wait until every input succeeded - the marker survives until then.
-                require=[File(sid + "_unit"), Cmd(sid + "_mark")]
-                        + list(watch or []) + list(require or []))
-        reconciled.append(Cmd(sid + "_reconcile"))
+                   # `watch` again here, as plain require: _mark records ANY change
+                   # (onchanges_any tolerates a failed sibling), but activation must
+                   # wait until every input succeeded - the marker survives until then.
+                   require=[("file", sid + "_unit"), ("cmd", sid + "_mark")]
+                           + list(watch or []) + list(require or []))
+        reconciled.append(("cmd", sid + "_reconcile"))
 
     return reconciled or None

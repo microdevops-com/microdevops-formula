@@ -61,7 +61,7 @@ def tar_extract_command(archive, install_dir, args="", unpack=""):
     return " ".join(parts)
 
 
-# `fetch.sls` (formerly `fetch_archive.sls`) covers two fetch strategies:
+# `blocks/fetch.py` (formerly `fetch_archive.sls`) covers two fetch strategies:
 # "archive" (download, cache, optionally tar-extract - the original shape, and
 # still the right one for release tarballs) and "file" (a single script or
 # binary compared as-is via File.managed - the shape a plaintext daemon like
@@ -128,7 +128,7 @@ def fetch_target(svc, install_dir):
 
 
 # ── venv ──────────────────────────────────────────────────────────────────────
-# Managed Python virtualenv for a Python-based daemon: blocks/venv.sls hands
+# Managed Python virtualenv for a Python-based daemon: blocks/venv.py hands
 # the work to files/scripts/appsvc_venv (run from salt://), which decides
 # "current or rebuild" on the MINION at runtime - interpreter version, pip
 # args and the sha256 of every requirements file, so a requirements.txt that

@@ -1,4 +1,4 @@
-"""Helpers run via blocks/script.sls (cmd.script, template=jinja): Salt renders
+"""Helpers run via blocks/script.py (cmd.script, template=jinja): Salt renders
 the whole file through Jinja to fill the shebang, so any other Jinja token in
 the Python source would be rewritten on the host at apply time."""
 import glob

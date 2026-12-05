@@ -16,7 +16,7 @@ resolve_cache_ttl: 3600
 # Managed Python venv for a Python-based daemon. block runs only when
 # venv.manage is true (like user/nginx). Top-level, not svc.venv - a
 # PyPI-distributed daemon (requirements: [some-exporter]) is a valid instance
-# with no svc block at all. See blocks/venv.sls and WHITEPAPER.md §6.
+# with no svc block at all. See blocks/venv.py and WHITEPAPER.md §6.
 venv:
   manage: false
   dir: "{install_dir}/venv"
@@ -55,7 +55,7 @@ php_fpm:
       slow_trace_depth: 0
 
 # One /etc/logrotate.d/appsvc-<instance> composed from the declared php pool
-# logs (log.error, log.slow) and nginx vhost logs (blocks/logrotate.sls). Inert until one of
+# logs (log.error, log.slow) and nginx vhost logs (blocks/logrotate.py). Inert until one of
 # those exists outside `skip`.
 logrotate:
   manage: true
@@ -100,7 +100,7 @@ systemd:
 # nvm / pyenv: defaults only supply rev/repo/build_pkgs (`build_pkgs: []` skips
 # the package state). The blocks do nothing until an instance sets `versions` (a
 # list of QUOTED strings, first = default), so these stay inert. See
-# blocks/runtime.sls.
+# blocks/runtime.py.
 nvm:
   rev: v0.40.1
   repo: https://github.com/nvm-sh/nvm.git

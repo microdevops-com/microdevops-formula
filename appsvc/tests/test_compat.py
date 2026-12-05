@@ -56,8 +56,10 @@ def test_top_level_placeholder_keys_and_globals_detected():
 # each must be a known key, or compat would reject a pillar that uses it.
 def test_settings_keys_cover_every_key_the_code_reads():
     read = set()
-    for path in glob.glob(os.path.join(ROOT, "init.sls")) + glob.glob(os.path.join(ROOT, "dispatch.sls")) \
-            + glob.glob(os.path.join(ROOT, "blocks", "*.sls")) + glob.glob(os.path.join(ROOT, "lib", "*.py")):
+    paths = glob.glob(os.path.join(ROOT, "init.sls")) + glob.glob(os.path.join(ROOT, "blocks", "*.py")) \
+        + glob.glob(os.path.join(ROOT, "lib", "*.py"))
+    assert len(paths) > 20              # the code moved once; don't scan nothing
+    for path in paths:
         with open(path) as f:
             read |= set(re.findall(r'\bsettings(?:\.get\(|\[)"([a-z_]+)"', f.read()))
     read.discard("_dir_perms")          # internal, set by split_dir_perms

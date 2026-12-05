@@ -11,6 +11,13 @@ recognises the old shape itself, which says more than a version number could.
 
 ## 0.2
 
+### Internal
+
+- The blocks no longer call pyobjects: they build a plan (`lib/plan.py`) that
+  `init.sls` emits, and the merge/expand/dispatch loop moved from `init.sls`
+  to `lib/build.py`. No pillar or behaviour change: the rendered states
+  (ids, kwargs, requisites, order) are identical.
+
 ### Reference
 
 - `pillar.example` is now the key reference: every setting with its default

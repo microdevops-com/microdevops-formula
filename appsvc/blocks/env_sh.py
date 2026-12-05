@@ -1,30 +1,29 @@
-#!pyobjects
 # vim: set ft=python:
 
-def env_sh(prefix, settings, plan):
+def env_sh(plan, prefix, settings, env):
     """Write the generated env file that puts nvm / pyenv / tools on PATH, and
     (when a profile is configured) source it from that rc file. No-op when none
     of nvm / pyenv / tools is active. Returns preparation requisites."""
-    if not plan:
+    if not env:
         return
     sid = "_".join(prefix + ["env_sh"])
 
-    File.managed(sid, name=plan["path"], contents=plan["body"], mode="644",
-                 user=plan["owner"], group=plan["group"], makedirs=True)
+    plan.add("file.managed", sid, name=env["path"], contents=env["body"], mode="644",
+             user=env["owner"], group=env["group"], makedirs=True)
 
-    refs = [File(sid)]
-    if plan["profile"]:
+    refs = [("file", sid)]
+    if env["profile"]:
         user = settings.get("user") or {}
         user_name = user.get("name", "root")
         user_group = user.get("group", user_name)
         # Ensure the rc file exists without touching its content.
-        File.managed(sid + "_profile", name=plan["profile"], replace=False,
-                     user=user_name, group=user_group)
+        plan.add("file.managed", sid + "_profile", name=env["profile"], replace=False,
+                 user=user_name, group=user_group)
         # Prepend, NOT append: Ubuntu's stock .bashrc returns early for
         # non-interactive shells, and CI deploys run `ssh user@host '<cmd>'`
         # non-interactively - a line at the end would never be reached, so
         # node/composer would be missing from PATH exactly where deploys need them.
-        File.prepend(sid + "_profile_line", name=plan["profile"], text=plan["profile_line"],
-                     require=[File(sid + "_profile"), File(sid)])
-        refs.append(File(sid + "_profile_line"))
+        plan.add("file.prepend", sid + "_profile_line", name=env["profile"], text=env["profile_line"],
+                 require=[("file", sid + "_profile"), ("file", sid)])
+        refs.append(("file", sid + "_profile_line"))
     return refs

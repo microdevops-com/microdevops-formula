@@ -23,45 +23,64 @@ instance names an optional **preset** (a bundled type config — "this is a
 vlserver") plus per-instance overrides. For each instance, appsvc
 merges formula defaults, preset, and instance settings. It expands placeholders
 against the instance's identity and paths, then emits states for the applicable
-blocks. The [operator reference](readme.md#building-blocks-blockssls) lists the
+blocks. The [operator reference](readme.md#building-blocks-blockspy) lists the
 blocks, their inputs, and their change triggers.
 
-## 3. Core decision: split logic from directives
+## 3. Core decision: logic is plain Python, Salt is a thin edge
 
-pyobjects' `from salt://path.sls import name` *looks* like a Python import but
+```
+init.sls (#!pyobjects, the only Salt-aware code besides utils.sls)
+  IN:   ctx = {appsvc pillar subtree, pillar_lookup, grains, load_file, log}
+  RUN:  states = build_plan(ctx)        # pure Python (lib/build.py)
+  OUT:  emit(states)                    # StateFactory(module).function(id, **kwargs)
+```
+
+**`lib/` and `blocks/` never import Salt.** The blocks do not call pyobjects
+factories: they add entries to a `Plan` (`lib/plan.py`) and return refs. Only
+`init.sls` (the emitter) and `utils.sls` (`get_salt_file`, salt.fileclient) know
+Salt, so everything else is importable and pytest-able as plain Python, and the
+whole render (`build_plan`) can be run in a test with a fake ctx.
+
+- **ctx** (built by `init.sls`; `lib/build.py` documents it):
+  - `appsvc`: the `appsvc` pillar subtree (`{}` when absent);
+  - `pillar_lookup(path)`: the value at a `:`-separated path of the whole
+    pillar, or `PILLAR_MISSING` (for `when_pillar` and `pillar:` refs);
+  - `grains`: `{"id", "osarch", "kernel", "cpuarch"}`;
+  - `load_file(salt_url, missing_ok=False)`: the contents of a `salt://` file
+    (`defaults.yaml`, presets), `get_salt_file`;
+  - `log`: a logger (`debug` for `when_pillar` skips, `warning` for a filter
+    that matches nothing).
+- **Plan entry**: `{"state": "file.managed", "id": "...", "kwargs": {...}}`,
+  appended in emission order (which becomes Salt's `order:`), `(module, id)`
+  unique (`Plan.add` raises on a duplicate and returns the ref).
+- **Requisites are `(module, id)` tuples**, e.g. `("file", "appsvc_x_unit")`,
+  in lists under `require`, `watch`, `onchanges`, `onchanges_any`, ... Tuples
+  keep refs hashable and comparable (`ref not in resolved`), JSON-friendly after
+  `normalize()`, and independent of any Salt class. The emitter turns them into
+  the `{module: id}` dicts pyobjects' own `StateRequisite` objects render to;
+  this also removes the old special case for `onchanges_any`, which pyobjects
+  did not convert itself.
+- **Emitter**: one `StateFactory(module)` per module, built explicitly. No
+  block depends on the factories pyobjects injects (those exist only for state
+  modules that load on the *rendering* host, which under salt-ssh may lack the
+  binary a module's `__virtual__` needs: `crontab`, `git`, `htpasswd`).
+
+### How files reach each other (no sys.path, no hardcoded paths)
+
+pyobjects' `from salt://path import name` *looks* like a Python import but
 isn't: `salt/utils/pyobjects.py` matches it with a regex over the **raw source
-text** at template-processing time, *before* the importing file's body runs. The
-target is fetched and `exec`'d with **a frozen copy of the importing file's
-globals at that moment** and `Registry.enabled = False` — so only `def`/`class`
-*statements* register; any top-level Salt-directive *call* would silently no-op.
-Calls only take effect later when the importing file's body re-executes the
-imported names with `Registry.enabled = True`.
-
-**The unblock**: that restriction only bites files that *emit directives at
-import time*. A file of pure `def`s with zero references to
-`File`/`Cmd`/`Group`/`pillar`/`grains`/`__salt__` has no Salt coupling — it's
-just a Python module, importable and pytest-able normally. So appsvc draws a
-hard line:
-
-- **`lib/*.py`** contains settings and plan logic. `release.py` also handles
-  resolver HTTP and caching. The modules emit no Salt directives.
-- **`blocks/*.sls`** defines the functions that emit Salt directives.
-- **`dispatch.sls`** calls the selected blocks and passes requisites between them.
-- **`init.sls`** loads pillar, grains, defaults and presets, then resolves,
-  expands, and validates instances before dispatch.
-
-### How lib helpers reach blocks (no sys.path, no hardcoded paths)
-
-`init.sls` imports the helpers *it* calls directly. **Each block carries its own
-top-level `from salt://appsvc/lib/<module>.py import <names>` line** for the
-helpers it needs (lib modules import `core.py` the same way; the pyobjects
-preprocessor handles imports recursively). This matters because of the frozen-globals snapshot above: names added to
-`init.sls`'s globals *after* a block was imported are not visible inside that
-block. Putting the import in the block's own source makes pyobjects populate that
-block's globals while importing the block itself. Keep these imports on **one
-line** — the preprocessor is line-based and breaks on multi-line parenthesized
-imports. It also has no module cache: every such line re-executes the whole
-module, which is one more reason the lib is split by area.
+text** at template-processing time, *before* the importing file's body runs.
+The target is fetched and `exec`'d with **a frozen copy of the importing file's
+globals at that moment**. appsvc keeps using it to load its plain-Python
+modules (`lib/*.py`, `blocks/*.py`, `compat.py`). **Every file carries its own
+top-level `from salt://appsvc/<path>.py import <names>` line** for what it
+needs (the preprocessor handles imports recursively); names added to the
+importer's globals later are not visible inside the imported file. Keep these
+imports on **one line** - the preprocessor is line-based and breaks on
+multi-line parenthesized imports. It also has no module cache: every such line
+re-executes the whole module, which is one more reason the lib is split by
+area. `tests/conftest.py` serves the same files to pytest as the packages
+`appsvc_lib` and `appsvc_blocks`, rewriting only those import lines.
 
 *Rejected alternatives (don't reintroduce):* `cp.cache_dir`+`sys.path.insert`
 (returned empty under salt-ssh → `IndexError`); a hardcoded `FORMULA_DIR` on
@@ -85,7 +104,7 @@ appsvc:
       install_dir / user / ssh / svc / config / systemd / nginx: {...}
 ```
 
-`init.sls` runs **two passes** over `appsvc:instances`. Pass 1 merges and
+`lib/build.py` (called from `init.sls`) runs **two passes** over `appsvc:instances`. Pass 1 merges and
 formats *every* instance; pass 2 gathers cross-instance scrape jobs and
 dispatches the `selected` subset. The split exists because step 5's gather needs
 every producer already formatted — including producers excluded from this apply.
@@ -152,7 +171,7 @@ that block. Examples include `{file}` and `{binary}` for archive fetching,
 
 ## 6. Dispatch & the `changed`/`watch` contract
 
-`dispatch(prefix, settings, blocks)` (`dispatch.sls`) runs, per instance, in fixed order
+`dispatch(plan, prefix, settings, blocks)` (`lib/dispatch.py`) runs, per instance, in fixed order
 (`blocks` from `appsvc:filter block:`, None = all; see §5):
 
 ```
@@ -175,8 +194,8 @@ unit. Post commands depend on all managed units reaching their running state. `i
 
 **The contract.** Source, config, fetch, runtime and venv state references
 feed `changed`. The source block returns a keyed map whose values join the
-list. These are Pyobjects requisite references (`[File(id)]`,
-`[Cmd(id)]`, ...) meaning "if these change, the service should restart".
+list. These are plan refs (`[("file", id)]`,
+`[("cmd", id)]`, ...) meaning "if these change, the service should restart".
 `dispatch` concatenates them and passes them as `systemd_unit`'s `watch=`, folded
 into the restart marker's `onchanges` alongside the unit file. If activation
 fails after the marker is written, the next apply retries the restart. **No block hardcodes another
@@ -192,14 +211,14 @@ post commands still render, just without a service-running requisite. Commands d
 do **not** feed the `changed` list; setup commands are not "new binary/config"
 events and should carry their own `unless`/`onlyif` if they need idempotency.
 
-appsvc is no longer archive-only: `fetch_source` (`fetch.sls`) picks between two
+appsvc is no longer archive-only: `fetch_source` (`blocks/fetch.py`) picks between two
 fetch **kinds** via `lib/release.py`'s `fetch_kind` — `archive` (the original download
 → cache → optional `tar`-extract shape) and `file` (a bare script or binary
 fetched and compared in place by `File.managed`, no cache hop, no extract).
 Package-manager fetching remains open in TODO.md. A future package fetch
 block would use the same `changed` contract.
 
-appsvc also runs Python daemons via `venv` (`blocks/venv.sls`), driven by a
+appsvc also runs Python daemons via `venv` (`blocks/venv.py`), driven by a
 top-level `venv:` key (not `svc.venv` — a PyPI-distributed daemon with no
 `svc` block at all is a valid instance). `{venv_dir}` is a phase-2 placeholder
 (`venv` itself is a settings key, not a placeholder) resolving
@@ -241,8 +260,22 @@ production path — these presets are not replacements or a migration invitation
 ## 9. Testing
 
 Run `python -m pytest tests/` with PyYAML and requests. The suite covers
-pure planning, shell guards, and state emission with fake Pyobjects factories.
+pure planning, shell guards, the whole `build_plan` with a fake ctx, and the full
+emission of `dispatch` (checked for dangling requisites and pinned by the golden
+snapshots in `tests/golden/`).
 The Redis checker tests also require redis-py.
+
+**Golden snapshots** (`tests/test_golden.py`, `tests/golden/*.json`) record
+every emitted state: id, kwargs, kwarg order, requisites and emission order.
+
+- **A refactor must leave them untouched.** A diff is a bug.
+- **A deliberate behaviour change regenerates them in the same commit**
+  (`APPSVC_GOLDEN_WRITE=1`, see the test's docstring). The JSON diff is then
+  the review of what changed.
+- **A new block adds a case.**
+- **Before release, a refactor is also checked on a real host:**
+  `state.show_sls appsvc` before and after must be byte-identical. This is how
+  [ADR 0001](docs/decisions/0001-blocks-as-plans.md) was verified.
 
 For loader and requisite behavior, render with
 `salt-call --local state.show_low_sls appsvc` and apply representative fixtures
@@ -250,6 +283,11 @@ on a disposable minion. Test salt-ssh rendering separately when changing
 fileserver access, since it uses a different file client.
 
 ## 10. Settled decisions — do not relitigate
+
+Newer decisions are recorded one per file in [`docs/decisions/`](docs/decisions/)
+(context, decision, rejected alternatives, consequences), listed here:
+
+- [0001](docs/decisions/0001-blocks-as-plans.md): blocks build a plan; pyobjects only emits it.
 
 (For *open* items and follow-ups, see `TODO.md`. These are closed.)
 
@@ -307,9 +345,9 @@ fileserver access, since it uses a different file client.
   carries what this run applies, the php-fpm socket map comes from the pool plan, a config entry inside a skipped source drops its
   `require`, and a command whose `onchanges` only watches skipped blocks is not
   emitted (it could not fire - dropping `onchanges` instead would run it
-  unconditionally). `dispatch` lives in `dispatch.sls` so
-  `tests/test_dispatch.py` can run it on fake state factories and assert no
-  dangling requisite for every selection.
+  unconditionally). `dispatch` lives in `lib/dispatch.py` so
+  `tests/test_dispatch.py` can run it into a `Plan` and assert no dangling
+  requisite for every selection.
 - **Pillar references and `when_pillar`.** An instance often needs a value
   another formula's pillar owns (the RabbitMQ admin password for a queue
   checker). Copying it into appsvc pillar duplicates a secret; `pillar.get` in
@@ -427,9 +465,9 @@ fileserver access, since it uses a different file client.
 |---|---|
 | What pillar keys does an instance support? | `pillar.example` (inline docs), `readme.md` placeholder table |
 | What does the merged/expanded settings dict look like for instance X? | `state.show_sls appsvc` on a minion |
-| Why can `lib/` functions be called inside block functions? | §3 — each block has its own top-level `from salt://appsvc/lib/<module>.py import ...` |
+| Why can `lib/` functions be called inside block functions? | §3 — each file has its own top-level `from salt://appsvc/lib/<module>.py import ...` |
 | How do I add a version resolver? | Add a pure helper in `lib/release.py`, register it in `VERSION_RESOLVERS`, and have it return a settings patch for `resolve_latest` |
-| How do I add a building block (cron, logrotate)? | New `blocks/<name>.sls` exporting `<name>(prefix, settings)`; wire into `dispatch.sls` behind `on("<key>")`, add the key to `BLOCKS` (`lib/core.py`) and an instance using it to `tests/test_dispatch.py`, guarded by its settings key / `manage: true` |
+| How do I add a building block (cron, logrotate)? | New `blocks/<name>.py` exporting `<name>(plan, prefix, settings)` that adds its states with `plan.add("module.function", id, **kwargs)` and returns `(module, id)` refs; wire into `lib/dispatch.py` behind `on("<key>")`, add the key to `BLOCKS` (`lib/core.py`) and an instance using it to `tests/test_dispatch.py`, guarded by its settings key / `manage: true` |
 | How do I add app-specific management (Grafana datasources, etc.)? | `docs/extending-with-app-blocks.md` — generic gap → generic block; app knowledge → preset data; irreducible app logic → a thin app block |
 | Why is `{install_dir}` sometimes a real path, sometimes a template? | §5 — depends which expansion phase |
 | Is it safe to run twice / does it restart unnecessarily? | §6 — restarts are `onchanges`-based off the `changed`/`watch` contract |

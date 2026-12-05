@@ -15,7 +15,7 @@ from salt://appsvc/lib/core.py import _KEY_RE, _check_unknown_keys, check_map_ke
 
 
 # ── php-fpm ───────────────────────────────────────────────────────────────────
-# Pool files only (never PHP installation). Used by blocks/php_fpm.sls.
+# Pool files only (never PHP installation). Used by blocks/php_fpm.py.
 
 PHP_POOL_KEYS = ("version", "name", "user", "group", "listen", "listen_owner",
                  "listen_group", "listen_mode", "log", "reload", "config")
@@ -195,7 +195,7 @@ def php_reload_command(version):
 
 
 # ── nginx ─────────────────────────────────────────────────────────────────────
-# Pure nginx-vhost normalization used by blocks/nginx_vhost.sls.
+# Pure nginx-vhost normalization used by blocks/nginx_vhost.py.
 
 
 ACME_CERT_DIR = "/opt/acme/cert"
@@ -452,7 +452,7 @@ def log_dirs(pools, vhosts):
     """Parent directories of the php-fpm pools' and nginx vhosts' logs, in
     declaration order, each once. php-fpm and nginx refuse to start (`nginx -t`,
     the pool config test) when a log's directory is missing - for every site
-    on the host - so blocks/dirs.sls:log_dirs creates the missing ones."""
+    on the host - so blocks/dirs.py:log_dirs creates the missing ones."""
     result = []
     paths = [path for pool in pools for path in (pool["error_log"], pool.get("slow_log"))]
     paths += [path for vhost in vhosts for path in (vhost["access_log"], vhost["error_log"])]
