@@ -157,13 +157,16 @@ appsvc:
       # nvm:
       #   versions: ["20"]      # required to install anything
       #   rev: v0.40.1          # optional, default shown (nvm git tag)
-      #   dir: "{nvm_dir}"      # optional, default {nvm_dir}
+      #   dir: /srv/nvm         # optional, default {home}/.nvm (root: /usr/local/nvm);
+      #                         # omit for the default. The result is {nvm_dir}: an
+      #                         # output, so never write dir: "{nvm_dir}" (a cycle)
       #   repo: https://github.com/nvm-sh/nvm.git   # optional, default shown
       #   build_pkgs: [git, curl]   # optional, default shown; [] skips
       # pyenv:
       #   versions: ["3.12.4"]  # required to install anything
       #   rev: v2.4.0           # optional, default shown
-      #   root: "{pyenv_root}"  # optional, default {pyenv_root}
+      #   root: /srv/pyenv      # optional, default {home}/.pyenv (root: /usr/local/pyenv);
+      #                         # omit for the default. The result is {pyenv_root}
       #   repo: https://github.com/pyenv/pyenv.git  # optional, default shown
       #   build_pkgs: [...]     # optional, default: the build deps in defaults.yaml; [] skips
       # tools:                  # optional, default none. Single-file downloads
@@ -175,7 +178,9 @@ appsvc:
       #     mode: "755"         # optional, default "755"
       # shell_env:              # optional. With any runtime or tool active, one file
       #                         # ({env_sh}) puts them on PATH: cmd: ". {env_sh} && ..."
-      #   path: "{env_sh}"      # optional, default {env_sh}
+      #   path: "{home}/.appsvc/env.sh"   # optional, default {home}/.appsvc/<instance>.sh
+      #                         # (root: /etc/profile.d/appsvc-<instance>.sh); omit for
+      #                         # the default. The result is {env_sh}
       #   profile: "{home}/.bashrc"   # optional, default for a non-root user: sourced
       #                         # at the top of it; false: don't touch it. Root: none
 

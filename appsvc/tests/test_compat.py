@@ -5,7 +5,8 @@ import re
 import pytest
 import yaml
 
-from appsvc_lib.core import deep_format, merge
+from appsvc_lib.core import deep_format, expand, merge
+from appsvc_lib.runtimes import runtime_paths
 from appsvc_lib.systemd import check_unit_names, systemd_plan
 from compat import CHECKS, ROOT_CHECKS, SETTINGS_KEYS, check_compat, find_problems
 
@@ -148,3 +149,29 @@ def test_pillar_example_documents_every_key():
         keys |= set(group)
     missing = sorted(k for k in keys if not re.search(r"\b{}:".format(re.escape(k)), text))
     assert missing == []
+
+
+def _example_value(block, key):
+    """The commented `<block>: ... <key>: <value>` of pillar.example's
+    runtimes section, as YAML would read it once uncommented."""
+    text = open(os.path.join(ROOT, "pillar.example")).read()
+    section = text[re.search(r"^      # {}:".format(block), text, re.M).start():]
+    match = re.search(r"^      #   {}: (\S+)".format(key), section, re.M)
+    return yaml.safe_load(match.group(1))
+
+
+@pytest.mark.parametrize("user", ["app", "root"])
+def test_pillar_example_runtime_paths_render_when_copied(user):
+    # A path key whose example is its own placeholder ({nvm_dir} for nvm.dir)
+    # is a cycle; render the documented values the way lib/build.py does.
+    home = "/home/app" if user == "app" else "/root"
+    settings = {"nvm": {"dir": _example_value("nvm", "dir")},
+                "pyenv": {"root": _example_value("pyenv", "root")},
+                "shell_env": {"path": _example_value("shell_env", "path")},
+                "commands": {"x": {"cmd": ". {env_sh} && ls {nvm_dir} {pyenv_root}"}}}
+    runtime = runtime_paths(user, home, "inst", settings["nvm"], settings["pyenv"], settings["shell_env"],
+                            scope={"home": home, "user_name": user})
+    scope = {"home": home, "user_name": user, "nvm_dir": runtime["nvm_dir"],
+             "pyenv_root": runtime["pyenv_root"], "env_sh": runtime["env_sh"]}
+    rendered = expand(settings, scope)
+    assert rendered["commands"]["x"]["cmd"] == ". {}/.appsvc/env.sh && ls /srv/nvm /srv/pyenv".format(home)
