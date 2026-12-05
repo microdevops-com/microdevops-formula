@@ -89,7 +89,8 @@ appsvc:
       install_dir: "/opt/services/{type}/{name}"   # required unless the preset sets
       #                         # it. A path, or {name, user, group, mode} (owner
       #                         # default: the instance user; mode of the dir itself,
-      #                         # unset = unmanaged), or null for none
+      #                         # unset = unmanaged), or null for none. With `svc` the
+      #                         # owner must be root: set user: root, group: root
       # cache_dir: /var/cache/salt/appsvc   # optional, default shown: where the
       #                         # minion caches downloaded archives
       # when_pillar: rabbitmq:admin:password   # optional, default none. A pillar path
@@ -107,8 +108,10 @@ appsvc:
       #   name: root            # optional, default root
       #   group: root           # optional, default: user.name
       #   home: "/home/<name>"  # optional, default /root for root, else /home/<name>.
-      #                         # Or {name, group, mode} for per-site isolation (readme:
-      #                         # Directory isolation)
+      #                         # Or {name, user, group, mode} (name optional): per-site
+      #                         # isolation (readme: Directory isolation), or `user: root`
+      #                         # to make the home root-owned (readme: Root-owned program
+      #                         # files). `user` defaults to user.name
       #   groups: []            # optional, default none: supplementary groups
       #   shell: /bin/bash      # optional; any other user.present argument passes
       #   system: true          #   through too (uid, gid, createhome, ...)
@@ -213,7 +216,10 @@ appsvc:
       #     - livereload:       #   layers; null value = bare flag) and literal strings,
       #     - "--verbose"       #   or one raw string (replaces wholesale)
       #   data_dirs:            # optional, default none: made service-user-owned
-      #     - "{install_dir}/data"   # (recursively) after the fetch
+      #     - "{install_dir}/data"   # (recursively) after the fetch. An instance with
+      #                         # `svc` needs a root-owned install_dir and home (the
+      #                         # render fails otherwise); what the service writes goes
+      #                         # here, or into `dirs` for big storage (not recursive)
       #   # kind: archive only -
       #   tar:                  # optional, default: extract everything
       #     args: "--strip-components=1"   # optional: extra tar flags
@@ -224,7 +230,8 @@ appsvc:
       #   version_check: "[[ $({binary} --version 2>&1) =~ {tag_vstrip} ]]"
       #                         # optional, default none: exit 0 = already current, skip
       #                         # extraction. Without it or version_stamp the archive
-      #                         # re-extracts and the units restart on every run
+      #                         # re-extracts and the units restart on every run. Runs
+      #                         # as the instance user (runuser), never as root
       #   version_stamp: false  # optional, default false; true: {install_dir}/
       #                         # .appsvc_version records the extracted tag
       #   executable: "{install_dir}/app"   # optional, default: exec's first token;
@@ -389,14 +396,17 @@ appsvc:
     # Complete instances without a preset
     # ═════════════════════════════════════════════════════════════════════════════
 
-    # A service from a release archive, run as its own user.
+    # A service from a release archive, run as its own user. Root installs the
+    # program files, so install_dir and its parent (the user's home) are
+    # root-owned; the service writes nowhere (add svc.data_dirs if it must).
     custom_exporter:
       type: my_exporter
-      install_dir: "/opt/services/{type}/{name}"
+      install_dir: {name: "/opt/services/{type}/{name}", user: root, group: root, mode: "755"}
       user:
         manage: true
         name: my_exporter
         group: my_exporter
+        home: {name: "/opt/services/{type}", user: root, group: root, mode: "755"}
       svc:
         version: "1.2.3"
         source: "https://example.com/downloads/my_exporter-{version}-linux-{osarch}.tar.gz"

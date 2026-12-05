@@ -85,3 +85,32 @@ Plan and decisions: [todos/2026-12-04-systemd-timers.md](todos/2026-12-04-system
 ### [ ] `auth_basic`: hash at render (`$6$`), manage the whole htpasswd file
 
 Plan, decisions and tested code: [todos/2026-12-04-htpasswd-render-hashing.md](todos/2026-12-04-htpasswd-render-hashing.md).
+
+### [ ] Root writes into user-owned directories (follow-up to ADR 0023)
+
+[ADR 0023](docs/decisions/0023-root-never-runs-user-controlled-files.md) stops
+root from *executing* user-controlled files and from installing program files
+into a user-controlled chain (`svc` instances). The same class of bug is still
+open where root *writes* into a directory the service user owns: Salt can
+follow a symlink the user planted there, so root overwrites or chowns a file
+outside it. Instances without `svc` (app-style: sources, config, dirs) keep a
+user-owned `install_dir` by design.
+
+Open sites (found while implementing 0023; each runs as root unless noted):
+
+- `config` (`blocks/config_file.py`), `tools` (`blocks/tools.py`), `env_sh`
+  (`blocks/env_sh.py`: the file and the `.bashrc` prepend) and `dirs`
+  (`blocks/dirs.py`) contents, written into user-owned directories.
+- `svc.data_dirs` with `recurse: [user, group]` (`blocks/fetch.py`): a recursive
+  chown walks a tree the service user controls.
+- `user_ssh` (`blocks/user_ssh.py`): keys, `authorized_keys`, `config` and
+  `known_hosts` in the user's `~/.ssh` (the public-key `ssh-keygen` runs as the user).
+- `log_dirs` and `install_dir` / home `file.directory` states for app-style
+  instances.
+- User-scope systemd units: `appsvc_unit` writes into `~/.config/systemd/user`
+  as root (`lib/systemd.py`, `blocks/systemd_unit.py`).
+- Not affected: `commands`, pyenv/nvm builds and `sources` already run as the
+  instance user.
+
+Candidate fixes, per site: `follow_symlinks: False` where the Salt state has
+it; write the file as the user (`runas`); or root-owned parents.

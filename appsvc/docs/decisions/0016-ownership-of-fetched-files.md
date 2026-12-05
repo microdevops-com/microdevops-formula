@@ -15,3 +15,5 @@ are chowned to the service user (`recurse`) after extraction. They are kept
 apart from the root-owned program files on purpose, so a compromised service
 can't rewrite its own binary, and they are **not** in the `changed` restart
 list: an ownership fixup isn't a new-binary event.
+
+Correction (2026-12-05): the claim above that a compromised service can't rewrite its own binary was not true while install_dir and its parent were owned by the service user; see [ADR 0023](0023-root-never-runs-user-controlled-files.md).

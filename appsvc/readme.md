@@ -165,6 +165,39 @@ values outside the placeholder set, use Salt's own jinja in the **pillar**
 (`instance: {{ grains["fqdn"] }}`), which renders before appsvc sees it — pillar
 only, not a bundled `presets/*.yaml` (loaded with `yaml.safe_load`, no jinja).
 
+## Root-owned program files
+
+Salt runs as root, and whoever owns a directory can replace anything in it. So
+an instance with `svc` (root fetches and installs its program files) must keep
+them in a **root-owned chain**: `install_dir` owned by root, and no directory
+above it owned by the service user. The render fails otherwise:
+
+```
+appsvc: root must not run or write into paths the service user controls (...):
+  shop: install_dir /opt/services/shop/a is owned by shop but holds program files that root installs
+```
+
+Fix, in the instance or its preset:
+
+```yaml
+install_dir: {name: /opt/services/mytype/{name}, user: root, group: root, mode: "755"}
+user:
+  manage: true
+  home: {name: /opt/services/mytype, user: root, group: root, mode: "755"}   # when install_dir lies in the home
+svc:
+  data_dirs: ["{install_dir}/data"]     # what the service writes: service-owned
+dirs:
+  storage: "{install_dir}/big-data"     # or a non-recursive directory, for huge storage
+```
+
+Every bundled `svc` preset already does this (paths unchanged); `vmserver` and
+`vlserver` declare their storage as the `dirs` entry `storage`. On an existing
+host the first apply makes `install_dir` and the home root-owned (non-
+recursive; nothing is re-downloaded or restarted for that). Programs the
+service user could replace are never run by root: `svc.version_check` and the
+venv helper run as that user. Instances without `svc` (sources, config) keep a
+user-owned `install_dir`. Rationale: [ADR 0023](docs/decisions/0023-root-never-runs-user-controlled-files.md).
+
 ## Directory isolation
 
 Several sites on one host, each with its own user: a compromised site runs as
@@ -215,9 +248,9 @@ Without a mapping, appsvc leaves the directory mode unmanaged.
 | block | settings key | does |
 |---|---|---|
 | `install_dir` | `install_dir` | create/own `install_dir` ahead of `config_file`/`fetch` - no-op with `install_dir: null`. Required: no default since 0.2 (bundled presets set it; the render fails if neither preset nor instance does); runs even without a `svc` block (e.g. a venv-only instance still needs somewhere to live). A path string, or `{name, user, group, mode}` (mode of the directory itself, never recursive; unset = unmanaged) - see [Directory isolation](#directory-isolation) |
-| `fetch` | `svc` | fetch `svc.source` per its detected **kind**: `archive` (download, cache, optionally `tar`-extract and/or `move` it into `install_dir`, ensure it's executable) or `file` (a single script/bare binary compared as-is via `File.managed` - no cache hop, no extract). Kind is `svc.kind` if set, else inferred: `svc.tar` present or a recognized archive suffix (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz`, `.txz`, `.tar.zst`, `.tar`) -> `archive`; an unsupported archive suffix (`.zip`, `.7z`, `.rar`, `.gz`, `.bz2`, `.xz`) raises rather than silently mis-fetching; otherwise -> `file`. Either kind: make any `svc.data_dirs` service-user-owned for writable state (program files stay root-owned). Archive re-extract is guarded by an optional `svc.version_check` `unless` command, or by `svc.version_stamp` (writes `.appsvc_version` into `install_dir` after extraction, any move, and executable setup succeed) as a generic fallback guard — **no default**, so with neither set the archive re-extracts (and the service restarts) every run. The `file` kind needs no guard at all: `File.managed` reports `changed` only when the fetched content actually differs |
-| `venv` | `venv` | create/maintain a Python venv (`venv.dir`, default `{install_dir}/venv`) matching `venv.requirements`/`venv.requirements_files` when `venv.manage` is true. It requires a successful fetch when that block is selected, so archived requirements are available. The `<prefix>_venv` state runs the `appsvc_venv` script (`files/scripts/appsvc_venv`, run from `salt://` by `cmd.script` like `appsvc-unit`), which compares the venv's interpreter and a stamp inside `venv.dir` with a sha256 digest of the inputs (interpreter version, pip options and each requirements file) on the minion at runtime. It reports no change when current, otherwise rebuilds and says why (`new venv`, `interpreter … -> …`, `requirements or pip options changed`, `no stamp`). The stamp is removed first and written only after a successful install, so a failed run retries; `test=True` previews the build and can defer the check until `venv.python` is runnable. `venv.recreate_on_change` (default true) rebuilds with `--clear` whenever the requirement set changes; false only forces a fresh venv on a missing/wrong-version interpreter and otherwise reuses it. Owned by Salt's execution account, typically root. Use `svc.data_dirs` for service-writable data |
-| `user_ssh` | `user`, `ssh` | system user/group + `.ssh` (keys, authorized_keys, config, known_hosts) - no-op unless `user.manage`. `user.home` may be `{name, group, mode}` (name optional = default home): a `File.directory` on the home itself, after the user |
+| `fetch` | `svc` | fetch `svc.source` per its detected **kind**: `archive` (download, cache, optionally `tar`-extract and/or `move` it into `install_dir`, ensure it's executable) or `file` (a single script/bare binary compared as-is via `File.managed` - no cache hop, no extract). Kind is `svc.kind` if set, else inferred: `svc.tar` present or a recognized archive suffix (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz`, `.txz`, `.tar.zst`, `.tar`) -> `archive`; an unsupported archive suffix (`.zip`, `.7z`, `.rar`, `.gz`, `.bz2`, `.xz`) raises rather than silently mis-fetching; otherwise -> `file`. Either kind: make any `svc.data_dirs` service-user-owned for writable state (program files stay root-owned, in a root-owned directory chain: see "Root-owned program files"). A guard state `<prefix>_root_chain` fails the apply when a component of that chain is not root-owned or is group/world-writable, and does nothing otherwise. Archive re-extract is guarded by an optional `svc.version_check` `unless` command (run as the instance user via `runuser`, never as root), or by `svc.version_stamp` (writes `.appsvc_version` into `install_dir` after extraction, any move, and executable setup succeed) as a generic fallback guard — **no default**, so with neither set the archive re-extracts (and the service restarts) every run. The `file` kind needs no guard at all: `File.managed` reports `changed` only when the fetched content actually differs |
+| `venv` | `venv` | create/maintain a Python venv (`venv.dir`, default `{install_dir}/venv`) matching `venv.requirements`/`venv.requirements_files` when `venv.manage` is true. It requires a successful fetch when that block is selected, so archived requirements are available. The `<prefix>_venv` state runs the `appsvc_venv` script (`files/scripts/appsvc_venv`, run from `salt://` by `cmd.script` like `appsvc-unit`), which compares the venv's interpreter and a stamp inside `venv.dir` with a sha256 digest of the inputs (interpreter version, pip options and each requirements file) on the minion at runtime. It reports no change when current, otherwise rebuilds and says why (`new venv`, `interpreter … -> …`, `requirements or pip options changed`, `no stamp`). The stamp is removed first and written only after a successful install, so a failed run retries; `test=True` previews the build and can defer the check until `venv.python` is runnable. `venv.recreate_on_change` (default true) rebuilds with `--clear` whenever the requirement set changes; false only forces a fresh venv on a missing/wrong-version interpreter and otherwise reuses it. The helper runs as the instance user (`runas`; none for root), never as root, so `venv.dir` must be writable by that user: with a root-owned `install_dir` declare it in `dirs`. Use `svc.data_dirs` for service-writable data |
+| `user_ssh` | `user`, `ssh` | system user/group + `.ssh` (keys, authorized_keys, config, known_hosts) - no-op unless `user.manage`. `user.home` may be `{name, user, group, mode}` (name optional = default home; `user` defaults to the instance user): a `File.directory` on the home itself, after the user |
 | `config_file` | `config` | render named config file(s) from `contents` using optional `format: yaml\|ini\|json` (default yaml), or `source`+`template` |
 | `dirs` | `dirs` | create writable/working directories from a keyed map (string shorthand = path; `user`/`group` default to the instance user, `mode` default `"755"`, `makedirs` default true, `recurse: true` -> ownership only). Does not replace `svc.data_dirs` |
 | log dirs | `php_fpm` / `nginx` logs | the directory of every php pool `log.error`/`log.slow` and vhost `log.access`/`log.error` is created **if missing** (instance user, `755`, parents too; an existing one is never touched, so `/var/log/nginx` stays the distro's) - no `dirs` entry needed for logs. A missing log dir fails `nginx -t` / the php-fpm config test for every site on the host, so pools and vhosts `require` theirs. Runs with `php_fpm`/`nginx` (also in a filtered apply), after `sources` (a log dir inside a checkout waits for its clone). A path a `dirs` entry declares is left to `dirs` (owner/mode enforced) |

@@ -112,6 +112,50 @@ recognises the old shape itself, which says more than a version number could.
   stamp. Existing installs extract once to create the stamp. A missing
   executable triggers extraction even when the stamp matches.
 
+<a id="0.2-root-owned-program-files"></a>
+### Breaking: program files of an `svc` instance live in a root-owned directory
+
+An instance with `svc` now fails to render when its `install_dir` is not owned
+by root, or is (or lies inside) a managed home the service user owns. The user
+could rename or replace anything below a directory it owns, and root runs and
+installs what is there. Root also no longer runs code from such a path:
+`svc.version_check` runs as the instance user (`runuser -u <user> -- bash -c`),
+and the venv helper runs with `runas: <user>`.
+
+```yaml
+# before: install_dir (and the home) owned by the service user
+install_dir: /opt/services/my_exporter/{name}
+user: {manage: true, name: my_exporter}
+
+# after
+install_dir: {name: "/opt/services/my_exporter/{name}", user: root, group: root, mode: "755"}
+user:
+  manage: true
+  name: my_exporter
+  home: {name: /opt/services/my_exporter, user: root, group: root, mode: "755"}   # new key `user`
+svc:
+  data_dirs: ["{install_dir}/data"]      # whatever the service writes, service-owned
+```
+
+- **Bundled presets** (exporter_node, exporter_redis, exporter_ping,
+  exporter_mysqld, vlserver, vlagent, vmserver, vmagent, vmauth, grafana,
+  redis_check, rabbitmq_check) already carry this, paths unchanged. Pillar that
+  only sets `preset:` needs nothing. An override of `install_dir` or `user.home`
+  in an `svc` instance must keep root ownership.
+- `vmserver` and `vlserver` declare their storage (`{install_dir}/data`) as the
+  new `dirs` entry `storage`, service-owned and non-recursive.
+- `user.home` accepts `user` (default: the instance user).
+- A managed venv of a non-root service needs a writable `venv.dir`: add it to
+  `dirs`.
+- **First apply on an existing host:** `install_dir` and the home change owner
+  to root and mode to 755, non-recursively; the storage and data directories
+  stay the service's. Nothing is re-downloaded; units restart only if their
+  own content changed. A new `<prefix>_root_chain` state fails the apply when
+  any directory from the program files up to `/` is not root-owned or is
+  group/world-writable (e.g. made by hand) and is silent otherwise.
+- `svc.version_check` now runs as the instance user: it must work for that
+  user (e.g. no `/root/...` paths).
+
 <a id="0.2-vars"></a>
 ### Breaking: operator placeholders are `vars` (`appsvc:globals` and top-level keys)
 

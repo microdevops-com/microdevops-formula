@@ -312,6 +312,7 @@ for the area you are changing; open items live in `TODO.md`.
 - [0020](docs/decisions/0020-downloads-verified-by-default.md): Downloads are verified by default.
 - [0021](docs/decisions/0021-pillar-compat-by-shape-detection.md): Old pillar formats are detected by shape, not by a schema version.
 - [0022](docs/decisions/0022-single-block-helpers-live-in-the-block.md): A helper used by one block lives in that block, not in `lib/`.
+- [0023](docs/decisions/0023-root-never-runs-user-controlled-files.md): Root never runs, or writes into, what a service user controls.
 
 ## 11. Where to look for what
 
