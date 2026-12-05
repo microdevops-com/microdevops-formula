@@ -59,7 +59,9 @@ def emit(states):
     factories = {}
     for entry in states:
         module, function = entry["state"].split(".", 1)
-        factory = factories.setdefault(module, StateFactory(module))
+        factory = factories.get(module)
+        if factory is None:
+            factory = factories[module] = StateFactory(module)
         kwargs = {}
         for key, value in entry["kwargs"].items():
             if key in REQUISITE_KEYS and value is not None:
