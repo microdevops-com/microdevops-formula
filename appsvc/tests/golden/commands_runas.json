@@ -592,7 +592,12 @@
   "appsvc_r_cmd_plain",
   {
    "name": "true",
-   "shell": "/bin/bash"
+   "shell": "/bin/bash",
+   "require": [
+    {
+     "file": "appsvc_r_install_dir"
+    }
+   ]
   }
  ],
  [

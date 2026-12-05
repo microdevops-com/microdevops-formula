@@ -49,6 +49,17 @@
   {
    "name": "bin/console cache:warmup",
    "shell": "/bin/bash",
+   "require": [
+    {
+     "cmd": "appsvc_app_cmd_composer_install"
+    },
+    {
+     "git": "appsvc_app_source_back"
+    },
+    {
+     "git": "appsvc_app_source_front"
+    }
+   ],
    "runas": "helium"
   }
  ]

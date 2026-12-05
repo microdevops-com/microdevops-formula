@@ -78,6 +78,11 @@ recognises the old shape itself, which says more than a version number could.
   already checked. Allowed: `[A-Za-z0-9_.-]`, but not `.` or `..`, which the
   old check let through (e.g. a vhost `name: ".."` made `file.absent
   /etc/nginx/htpasswd/..`, i.e. `/etc/nginx`).
+- `phase: post` commands in an instance without a kept systemd unit (no
+  units, only `delete: true`, or `systemd` filtered out) now `require`
+  everything prepared and changed: user, dirs, checkouts, config, fetch, pre
+  commands. Before they had no requisite, so e.g. a migration could run after
+  a failed checkout, against the previous code.
 - Units are activated by the `appsvc-unit` script, run from `salt://` by
   `cmd.script` (nothing installed on the host). Per unit the states are now `<prefix>_systemd_<key>_unit`,
   `_mark` and `_reconcile` (`_delete` for `delete: true`). The old

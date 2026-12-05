@@ -19,6 +19,11 @@
   {
    "name": "bin/console cache:warmup",
    "shell": "/bin/bash",
+   "require": [
+    {
+     "file": "appsvc_app_config_env_local"
+    }
+   ],
    "runas": "helium"
   }
  ],

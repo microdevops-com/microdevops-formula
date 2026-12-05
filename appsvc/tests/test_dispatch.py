@@ -386,3 +386,36 @@ def test_bundled_svc_presets_pass_the_root_owned_rule():
             check_svc_root_owned({"x": settings})
             checked.append(name)
     assert len(checked) == 12
+
+
+def _unitless(**extra):
+    app = {key: value for key, value in APP.items() if key != "systemd"}
+    app.update(extra)
+    return app
+
+
+@pytest.mark.parametrize("instance", [
+    _unitless(),
+    _unitless(systemd={"units": {"consumer": {"delete": True}}}),
+])
+def test_post_commands_without_a_kept_unit_require_preparation(instance):
+    states = _emit_instances(None, (("app", instance),))
+    _, post = states["cmd", "appsvc_app_cmd_warmup"]
+    for ref in (("cmd", "appsvc_app_cmd_composer_install"),   # pre command
+                ("git", "appsvc_app_source_back"),            # checkout
+                ("file", "appsvc_app_config_env_local"),      # config
+                ("user", "appsvc_app_user")):
+        assert ref in post["require"], ref
+
+
+def test_post_commands_with_systemd_filtered_out_require_preparation():
+    states = _emit(sorted(set(BLOCKS) - {"systemd"}))
+    _, post = states["cmd", "appsvc_app_cmd_warmup"]
+    assert ("cmd", "appsvc_app_cmd_composer_install") in post["require"]
+    assert not [ref for ref in post["require"] if "systemd" in ref[1]]
+    # commands alone: the pre command watches a skipped source, so it isn't
+    # emitted, and nothing selected is left to wait for
+    states = _emit(["commands"])
+    assert ("cmd", "appsvc_app_cmd_composer_install") not in states
+    _, post = states["cmd", "appsvc_app_cmd_warmup"]
+    assert "require" not in post

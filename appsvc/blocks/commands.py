@@ -92,7 +92,8 @@ def run_commands(plan, prefix, settings, phase, require=None, refs=None, skipped
     Commands do not feed the changed/watch restart contract. Use `unless` or
     `onlyif` on entries that must be idempotent. `require` is threaded in by
     dispatch so pre-commands wait for fetch/config, and post-commands wait for
-    the service-running state when systemd is managed.
+    the units' _reconcile states, or, without a kept unit, for everything
+    prepared and changed (pre commands included).
 
     An entry with `onchanges: [sources:<key>, ...]` (or `[sources]` for any)
     only runs when one of those states reported changes. `refs` is
