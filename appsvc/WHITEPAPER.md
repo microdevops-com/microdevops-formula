@@ -220,8 +220,9 @@ appsvc is no longer archive-only: `fetch_source` (`blocks/fetch.py`) picks betwe
 fetch **kinds** via `blocks/fetch.py`'s `fetch_kind` — `archive` (the original download
 → cache → optional `tar`-extract shape) and `file` (a bare script or binary
 fetched and compared in place by `File.managed`, no cache hop, no extract).
-Package-manager fetching remains open in TODO.md. A future package fetch
-block would use the same `changed` contract.
+Package-manager fetching was dropped, not deferred
+([0013](docs/decisions/0013-store-removed-version-resolver.md)). A new fetch
+kind would use the same `changed` contract.
 
 appsvc also runs Python daemons via `venv` (`blocks/venv.py`), driven by a
 top-level `venv:` key (not `svc.venv` — a PyPI-distributed daemon with no
