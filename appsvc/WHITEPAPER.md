@@ -6,7 +6,7 @@ Read this before touching `init.sls`, `lib/`, or the building-block contract.
 
 - `readme.md` — how to use it. `pillar.example` — the full pillar shape.
 - `TODO.md` — *live* open concerns / follow-ups.
-- **This file records *settled* decisions** — don't relitigate the ones in §10
+- **This file records *settled* decisions** — don't relitigate the ones listed in §10 (`docs/decisions/`)
   without reading the rationale there first.
 
 ## 1. Origin
@@ -85,7 +85,7 @@ area. `tests/conftest.py` serves the same files to pytest as the packages
 *Rejected alternatives (don't reintroduce):* `cp.cache_dir`+`sys.path.insert`
 (returned empty under salt-ssh → `IndexError`); a hardcoded `FORMULA_DIR` on
 `sys.path` (brittle to deploy path); a process-global `sys.modules["lib"]`
-injection (generic name → cross-formula collision risk). See `TODO.md` item 1.
+injection (generic name → cross-formula collision risk). (Recorded when the per-file imports replaced the injection, 2026-06-09.)
 
 `DEFAULTS` and presets load via `get_salt_file("salt://appsvc/...")` — a helper
 in `appsvc/utils.sls` using `salt.fileclient` directly. This works under
@@ -119,17 +119,17 @@ gather is cross-instance, so it gets its own.
 2. **Merge** — `settings = merge_settings(defaults, preset, instance)`. Dicts merge
    recursively; everything else (incl. **lists**) is replaced wholesale by the
    more-specific layer. Directory shorthands merge as mappings and structured
-   `svc.args` merge by flag name (§10).
+   `svc.args` merge by flag name ([0003](docs/decisions/0003-list-merge-wholesale-svc-args.md)).
 3. **Resolve version/source.** In `lib/release.py`, `expand_release_phase` expands
    the release inputs against the available vars, instance identity, and grains.
    `resolve_latest` dispatches to `svc.version_resolver` (`github` by default)
-   and uses the render host's cache (§10). The asset path can reference the
+   and uses the render host's cache ([0018](docs/decisions/0018-resolution-cache-and-nat.md)). The asset path can reference the
    resulting `{version}`, `{tag}`, or `{tag_vstrip}`.
    GitHub resolvers only resolve `version: latest`, freezing `svc.version`/
    `svc.tag` to the concrete release tag and requiring `svc.source` as the URL
    template. Grafana resolves both `latest` and concrete versions through its
    packages API, filling `svc.source` and `svc.source_hash` because the tarball
-   URL contains a build ID that is not derivable from the version alone (§10).
+   URL contains a build ID that is not derivable from the version alone ([0014](docs/decisions/0014-grafana-resolves-via-packages-api.md)).
    The render-time network step runs for selected instances; unselected ones still format (so they can
    be gathered) but keep their unresolved `version`/`tag`.
 4. **Expand placeholders, two passes** (`expand`, §5). Uniform: scrape stanzas
@@ -284,180 +284,30 @@ fileserver access, since it uses a different file client.
 
 ## 10. Settled decisions — do not relitigate
 
-Newer decisions are recorded one per file in [`docs/decisions/`](docs/decisions/)
-(context, decision, rejected alternatives, consequences), listed here:
+One file per decision in [`docs/decisions/`](docs/decisions/). Read the one
+for the area you are changing; open items live in `TODO.md`.
 
 - [0001](docs/decisions/0001-blocks-as-plans.md): blocks build a plan; pyobjects only emits it.
-
-(For *open* items and follow-ups, see `TODO.md`. These are closed.)
-
-- **GitHub release resolvers read releases, not tags.** GitHub's `/tags` is
-  unsorted (repo-internal order, not date/semver) and can include tags never
-  published as downloadable releases. The default `github` resolver uses
-  `/releases/latest`, which matches GitHub's own latest-release pointer. Repos
-  with LTS branches can use `github_versionsort`: it lists releases, filters out
-  prereleases/drafts, strips known suffixes like `-cluster`, and picks the
-  highest semver-like tag. VictoriaMetrics-family presets use this because
-  GitHub's latest pointer can target an LTS branch while a higher current
-  release exists.
-- **Wholesale list-merge, with one exception.** `merge` replaces lists wholesale
-  (append/index/key-merge strategies are ambiguous and formula-specific;
-  "more-specific layer wins" is predictable). The exception is **`svc.args`**:
-  `merge_args` (tested) merges by flag name so an instance can override just
-  `httpListenAddr` without restating the preset's other flags.
-  `merge_settings` applies the same rule to bundled presets, preset overrides,
-  and instance overrides. An explicitly empty value clears inherited args. Mapping entries render as
-  `{args_prefix}key=value`, with `args_prefix` defaulting to `-`; string entries
-  inside an args list are passed through as literal tokens for value-less flags.
-  A top-level raw string `svc.args` is also passed through unchanged, but
-  replaces the previous layer wholesale. Deliberately **not**
-  generalized into `merge` — structured args' "ordered list of single-key
-  mappings" shape is what makes by-name merging well-defined, and that shape
-  isn't universal (cf. `nginx.vhosts.<key>.auth_basic`). `merge_args` also
-  falls back to wholesale replace when a layer is a top-level string or repeats
-  a flag (e.g. multiple `remoteWrite.url`) rather than guess.
-- **ACME in `nginx_vhost` is a cross-formula dependency.** appsvc accepts
-  per-vhost `acme_account` values, but never manages accounts; the separate
-  `acme` state/pillar must create `/opt/acme/home/<acct>/verify_and_issue.sh`.
-  The nginx block derives cert paths internally from the vhost `name` and the first
-  domain instead of asking pillar to cross-reference expand placeholders, mirrors
-  the acme `verify_and_issue` command inline with `shell="/bin/bash"` and
-  `success_retcodes=[2]`, and makes nginx reload require issuance so `nginx -t`
-  sees cert files before validating the vhost. ACME renewal-triggered reloads
-  remain owned by the acme formula.
-- **Two-phase expand, no phase 3.** See §5 — prefer computing a value inside the
-  block that needs it over adding a global phase.
-- **`appsvc:filter` gates resolution and dispatch, never merge/format.** An
-  operator-typed selector string (`"name: vm* *gra*; preset: exporter*"`,
-  semicolon clauses, union semantics, `fnmatch` globs) scopes a `state.apply` to
-  a subset of instances. It is intentionally a small **string DSL**, not
-  structured pillar, because it is typed by hand on the CLI where nested
-  `{"":{"":[""]}}` is error-prone; `parse_filter` hardens it (`split(":", 1)`,
-  fail loud on unknown key / empty globs). Pass 1 still merges **and formats**
-  every instance so `collect_scrape_jobs` sees them all expanded — the filter
-  gates only the `latest` resolution (the one network step) and the pass-2
-  `dispatch`. This is **manual scoping, not change detection**: filtering to a
-  new exporter won't refresh vmagent's scrape config until vmagent is also in
-  scope.
-- **`block:` filters blocks, with requisites cut at the boundary.** The
-  `block:` clause (exact names, not globs) narrows `dispatch` to some blocks.
-  A skipped block contributes no refs, never placeholder refs: `changed` only
-  carries what this run applies, the php-fpm socket map comes from the pool plan, a config entry inside a skipped source drops its
-  `require`, and a command whose `onchanges` only watches skipped blocks is not
-  emitted (it could not fire - dropping `onchanges` instead would run it
-  unconditionally). `dispatch` lives in `lib/dispatch.py` so
-  `tests/test_dispatch.py` can run it into a `Plan` and assert no dangling
-  requisite for every selection.
-- **Pillar references and `when_pillar`.** An instance often needs a value
-  another formula's pillar owns (the RabbitMQ admin password for a queue
-  checker). Copying it into appsvc pillar duplicates a secret; `pillar.get` in
-  a pillar file only sees what was rendered before it, so the result depends
-  on include order. `{pillar:a:b}` resolves at state render, where the whole
-  pillar is merged, and first, so no later pass can re-expand the value: a
-  value with a `{identifier}` token is refused rather than escaped (there is no
-  escape syntax). A missing path fails; `when_pillar` is the explicit opt-out,
-  evaluated before settings merge/expand so a skipped instance never resolves
-  its references - the instance's own `when_pillar` key if present (null turns
-  the preset's off), else the preset's. `preset` and `when_pillar` are read
-  before any reference resolves, so both must be literal (`{pillar:...}` in
-  either is refused). Only `pillar:` for now - another namespace (`grains:`)
-  waits for a second real use.
-- **Operator placeholders are `vars`, and only `vars`.** `appsvc:vars` is the
-  bottom settings layer, under the preset's and the instance's own `vars`
-  (deep merge: the later layer silently wins). Values are strings or numbers
-  and may reference other vars and phase-2 placeholders. Before 0.2 every top-level
-  settings key was folded into the scope by accident (an instance's `{dev}`, grafana's
-  `{admin_password}`): a typo matched a stray key, and any placeholder could
-  collide with a future block name. Unknown top-level keys are now a compat
-  error. A var that takes a reserved/derived placeholder name (`name`,
-  `install_dir`, `user_name`, `file`, …) **fails the render** (`check_vars`):
-  each of those has one meaning, the formula's own value. Reserved names win
-  by being un-overridable, not by precedence. `{grain_id}` is the minion id
-  (`grains:id`) — named for the machinery, not "hostname", since the two can
-  diverge.
-- **Scope: services and applications (renamed binsvc -> appsvc).** Originally
-  prebuilt-binary service management only, with PHP-FPM/LEMP left to `app/`.
-  Widened because real apps are multi-runtime (php-fpm + node, python + node,
-  + docker, + a daemon) and `app/`'s one-type-per-app shape can't describe them
-  as one unit. The original warning still governs the *how*: app features are
-  sibling blocks (pools, sources, runtimes, and planned Docker support), never forced through the
-  binary-service `svc`/`systemd_unit` path. Agreed shape: TODO.md "decisions on
-  record" and item 18.
-- **`config_file` is intentionally narrow** — one or two managed files per
-  instance. `contents` renders through `render_config` as yaml/ini/json, or an
-  entry can use `source`+`template`. It is still not a replacement for
-  `_include/file_manager`; provisioning directories remain a separate
-  `config_dir` gap (TODO #9).
-- **`commands` is a generic mechanism, not app logic.** Entries run in
-  declaration order and default to `phase: post` (after service start), because
-  API calls and CLIs often need a live service. Use `phase: pre` only for setup
-  that must happen before first start and does not need the service's migrated
-  runtime state. `when_set` includes the command when the named entry in
-  the merged `vars` is truthy. Use `stdin` for secrets. Commands can use
-  `unless` or `onlyif` for idempotency. Commands never trigger a systemd
-  restart: they are not part of the `changed`/`watch` contract, which tracks
-  deployed resources such as source checkouts and config files. A
-  `phase: pre` migration does not restart the unit by itself.
-- **`store` removed; `version_resolver` added.** `store` conflated fetch
-  strategy with "how does latest resolve?" Once apt/package support was dropped,
-  fetch became archive-only and the only real variation left was resolver logic.
-  GitHub's releases URL moved from `defaults.yaml` into `lib/release.py`; it is stable
-  code, not useful pillar data.
-- **Grafana resolves package source through the API, even for pinned versions.**
-  Grafana's versions API exposes stable versions (`13.0.2`), but the package
-  URL contains an extra build ID segment (`..._26816849631_...`) that is only
-  present in `/versions/<version>/packages`. Therefore `version_resolver:
-  grafana` is a package resolver: for `latest`, first pick the newest stable
-  version; for both `latest` and concrete versions, select the Linux package
-  matching normalized `osarch`, then fill `source` and `source_hash`. Requiring
-  users to guess or copy the full URL for pinned versions would make the preset
-  less correct than the API.
-- **Cross-instance scrape sharing is the first intentional non-local read.**
-  `vmagent`'s rendered promscrape config may include jobs declared on exporter
-  instances, so it cannot always be understood from the vmagent pillar alone.
-  This Puppet-exported-resources-style non-locality is contained deliberately:
-  producers use an explicit `scrape.vmagent` selector, jobs are literal
-  operator-authored data, collection is host-local, and duplicate `job_name`
-  values fail the render instead of being renamed silently. A scrape job is
-  declared by the producer but rendered into the consumer's config, so it is
-  expanded **in the producer's scope, in pass 1** (before collection), not the
-  consumer's — by the *same* two-phase `expand` as every other config, with no
-  scrape-specific formatting step. That uniformity (no separate "kind" of
-  expansion to grow) is why the pipeline went to two passes (§4): the gather had
-  to move after formatting, which in turn freed scrape to be formatted normally.
-  The one wrinkle is the filter: since the `latest` resolution is gated to
-  selected instances, `version`/`tag` of a producer *not* in the selected subset
-  stay unresolved in its gathered jobs until a full apply — an accepted, narrow,
-  self-healing caveat; everything else (`name`/`grain_id`/`install_dir`/…)
-  resolves regardless. For values outside the placeholder set, use Salt jinja in
-  pillar.
-- **Ownership of fetched files.** The fetch block extracts archives as root,
-  manages downloaded files as root, and assigns writable `svc.data_dirs` to
-  the configured user and group. Directory ownership and mode also matter
-  because they control who can replace entries within a directory.
-- **Archive extraction guards are optional.** Set `svc.version_check` to a
-  command returning zero when the install is current. Alternatively, use
-  `svc.version_stamp: true` to check `{install_dir}/.appsvc_version`. The fetch
-  block writes the stamp after a successful extraction, move, and executable
-  setup. With neither guard, the extract runs on every apply.
-- **Version resolution is cached on disk at render time, with a NAT caveat.**
-  Resolution runs during rendering, so a many-minion highstate (or repeated
-  salt-ssh runs) would otherwise hit a fresh API request each time and blow the
-  unauthenticated GitHub limit (60 req/hr/IP). `cached_get_json` (`lib/release.py`) keeps
-  a TTL cache under `{cache_dir}/resolve/` (`resolve_cache_ttl`, default
-  1h, `0` disables). Both settings come from `defaults.yaml`. Render processes
-  on the same host share the cache. Fresh entries use lock-free reads; an `flock`-guarded, double-checked single refresh on a
-  cold/expired one; atomic temp+rename writes; and **serve-stale-on-error** so a
-  GitHub blip or rate-limit serves the last-known value instead of failing the
-  render. It also makes a whole highstate resolve `latest` to one consistent
-  version. **Known, accepted unhappy path:** minions that render *locally* behind
-  a shared NAT egress IP share the rate-limit budget but **not** this filesystem,
-  so the cache can't help them — use a GitHub token (TODO #2) there. (Whether
-  rendering is host-shared depends on your setup; the cache is best-effort and a
-  harmless no-op for any render that doesn't share the cache dir.) An optional
-  top-level `appsvc:github_token` pillar lifts GitHub to 5000 req/hr (sent as a
-  Bearer header by the github resolver only, never to grafana.com, and kept out
-  of the cache key) — this is the mitigation for the NAT path.
+- [0002](docs/decisions/0002-github-releases-not-tags.md): GitHub release resolvers read releases, not tags.
+- [0003](docs/decisions/0003-list-merge-wholesale-svc-args.md): Wholesale list-merge, with one exception.
+- [0004](docs/decisions/0004-acme-cross-formula-contract.md): ACME in `nginx_vhost` is a cross-formula dependency.
+- [0005](docs/decisions/0005-two-phase-expand.md): Two-phase expand, no phase 3.
+- [0006](docs/decisions/0006-filter-gates-resolution-and-dispatch.md): `appsvc:filter` gates resolution and dispatch, never merge/format.
+- [0007](docs/decisions/0007-block-filter-cuts-requisites.md): `block:` filters blocks, with requisites cut at the boundary.
+- [0008](docs/decisions/0008-pillar-refs-and-when-pillar.md): Pillar references and `when_pillar`.
+- [0009](docs/decisions/0009-operator-placeholders-are-vars.md): Operator placeholders are `vars`, and only `vars`.
+- [0010](docs/decisions/0010-scope-services-and-applications.md): Scope: services and applications (renamed binsvc -> appsvc).
+- [0011](docs/decisions/0011-config-file-is-narrow.md): `config_file` is intentionally narrow.
+- [0012](docs/decisions/0012-commands-generic-not-app-logic.md): `commands` is a generic mechanism, not app logic.
+- [0013](docs/decisions/0013-store-removed-version-resolver.md): `store` removed; `version_resolver` added.
+- [0014](docs/decisions/0014-grafana-resolves-via-packages-api.md): Grafana resolves package source through the API, even for pinned versions.
+- [0015](docs/decisions/0015-cross-instance-scrape-sharing.md): Cross-instance scrape sharing is the first intentional non-local read.
+- [0016](docs/decisions/0016-ownership-of-fetched-files.md): Ownership of fetched files.
+- [0017](docs/decisions/0017-archive-extraction-guards-optional.md): Archive extraction guards are optional.
+- [0018](docs/decisions/0018-resolution-cache-and-nat.md): Version resolution is cached on disk at render time, with a NAT caveat.
+- [0019](docs/decisions/0019-fetch-kinds-archive-and-file.md): Fetch has two kinds, `archive` and `file`; `install_dir` is its own block.
+- [0020](docs/decisions/0020-downloads-verified-by-default.md): Downloads are verified by default.
+- [0021](docs/decisions/0021-pillar-compat-by-shape-detection.md): Old pillar formats are detected by shape, not by a schema version.
 
 ## 11. Where to look for what
 

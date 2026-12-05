@@ -5,7 +5,7 @@ cache_dir: /var/cache/salt/appsvc
 # (or repeated salt-ssh runs) into one API call per URL per window, and lets a
 # stale entry be served if a refresh fails. 0 disables caching (direct request
 # every time). Does NOT help minions rendering behind a shared NAT egress IP -
-# see WHITEPAPER.md §10.
+# see docs/decisions/0018-resolution-cache-and-nat.md.
 resolve_cache_ttl: 3600
 
 # No install_dir default: a bundled preset sets one; an instance without a

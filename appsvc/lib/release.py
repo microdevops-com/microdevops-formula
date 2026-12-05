@@ -192,7 +192,7 @@ def _get_json(url, timeout=10, headers=None):
 #
 # KNOWN UNHAPPY PATH (accepted): minions that render locally behind a shared NAT
 # egress IP share the rate-limit budget but NOT this filesystem, so the cache
-# can't help them. Use a GitHub token there. See WHITEPAPER.md §10.
+# can't help them. Use a GitHub token there. See docs/decisions/0018-resolution-cache-and-nat.md.
 
 
 def _cache_path(cache_dir, url):

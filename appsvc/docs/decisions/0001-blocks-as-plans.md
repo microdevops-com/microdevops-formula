@@ -39,7 +39,7 @@
 
 - **`#!py` renderer:**
   - Importing sibling files needs `cp.cache_dir` plus `sys.path` at render
-    time. `cp.cache_dir` returned empty under salt-ssh (TODO.md item 1).
+    time. `cp.cache_dir` returned empty under salt-ssh (WHITEPAPER §3, rejected alternatives).
   - `sys.modules` keeps stale modules in a long-running master, or the wrong
     ones with several saltenvs.
   - States are built as raw dicts.
