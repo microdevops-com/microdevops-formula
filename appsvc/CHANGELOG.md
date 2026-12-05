@@ -135,6 +135,11 @@ recognises the old shape itself, which says more than a version number could.
   `:99999`), naming the exact key (`rabbitmq.url`, `rabbitmq.auto_urls[2]`).
   Before, only scheme and a non-empty authority were checked, and the bad URL
   surfaced at run time as an API error alert.
+- `rabbitmq_check` auto discovery prefers a candidate that verifies
+  (`management_version` in `/api/overview`) over one that refused the
+  credentials. The first 401/403 is used only when no candidate verifies.
+  Before, the first 401/403 ended discovery and later candidates were never
+  tried. The script changes, so the first apply restarts `rabbitmq_check`.
 - `redis_check` sets the `reason` and `rtt-ms` attributes on every alert,
   `null` on ok. Before, only the error alert had them, and Alerta's attribute
   merge on correlation kept the failure's values on the recovered alert.
@@ -473,8 +478,8 @@ Also in 0.2:
   formula's pillar. The preset requires both the admin name and password. The API
   endpoint is probed on start (https://127.0.0.1:15672 without TLS
   verification, then HTTP). Auto discovery selects the first authenticated
-  `/api/overview` response containing `management_version`, or the first one
-  refusing the credentials (reported by the API alert). If every probe fails,
+  `/api/overview` response containing `management_version`, else the first
+  one refusing the credentials (reported by the API alert). If every probe fails,
   the checker sends a `fatal` alert and exits after 5 minutes so systemd can
   restart it. Queue alerts carry live counts and the time the queue was first
   seen breaking a rule; open ones survive a restart. Queues listed without

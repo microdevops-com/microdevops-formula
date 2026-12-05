@@ -3,9 +3,9 @@
 
 rabbitmq:
   # auto: on start, use the first candidate whose authenticated /api/overview
-  # response contains management_version, or that refuses the credentials
-  # (401/403: right endpoint, the api alert reports it). HTTPS probes skip TLS
-  # verification.
+  # response contains management_version; if none does, the first that
+  # refused the credentials (401/403: the api alert reports it). HTTPS probes
+  # skip TLS verification.
   # If all probes fail, send a fatal alert, wait reporting.connect_retry, and
   # exit 1 for systemd to restart the checker. Explicit HTTPS URLs verify TLS.
   url: "auto"

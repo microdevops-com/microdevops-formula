@@ -8,8 +8,10 @@ backlog of ready or unacknowledged messages, or a backlog nobody consumes.
 The API endpoint: `rabbitmq.url: auto` (default) tries `rabbitmq.auto_urls`
 in order on start - https://127.0.0.1:15672 with TLS verification off, then
 http://127.0.0.1:15672. It keeps the first candidate whose authenticated
-`GET /api/overview` returns `management_version` - or refuses the credentials
-(the endpoint is right; the API alert then reports the 401). When none does, it sends a `fatal` "can't connect" alert, waits
+`GET /api/overview` returns `management_version`. When none does, it keeps the
+first one that refused the credentials with 401/403 (an endpoint that is
+probably right; the API alert then reports the credentials). When no
+candidate did either, it sends a `fatal` "can't connect" alert, waits
 `reporting.connect_retry` (300s) and exits 1 for systemd to restart it. An
 explicit URL is used as is, TLS verified, without probing.
 
@@ -333,13 +335,14 @@ def fetch_queues(config: dict, endpoint: Endpoint) -> list:
 
 def find_endpoint(config: dict):
     """(endpoint, None) - the configured URL, or for url: auto the first of
-    auto_urls whose /api/overview returns management_version or refuses the
-    credentials (401/403); else (None, ApiError("connect_error")) naming what
-    each candidate failed with (blocking)."""
+    auto_urls whose /api/overview returns management_version, else the first
+    that refused the credentials (401/403); else (None,
+    ApiError("connect_error")) naming what each candidate failed with
+    (blocking)."""
     api = config["rabbitmq"]
     if api["url"] != "auto":
         return Endpoint(api["url"]), None
-    failures = []
+    failures, refused = [], None
     for url in api["auto_urls"]:
         endpoint = Endpoint(url, unverified_context() if url.startswith("https:") else None)
         try:
@@ -347,13 +350,18 @@ def find_endpoint(config: dict):
             if not isinstance(overview, dict) or "management_version" not in overview:
                 raise ApiError("bad_response", "/api/overview response lacks management_version")
         except ApiError as error:
-            if error.reason != "auth_error":
-                failures.append("{}: {}".format(url, error))
-                continue
-            # RabbitMQ refusing the credentials: the endpoint is right, and the
-            # API alert reports the credentials rather than "can't connect".
+            failures.append("{}: {}".format(url, error))
+            if error.reason == "auth_error" and refused is None:
+                refused = endpoint
+            continue
         LOG.info("management API at %s", endpoint.url)
         return endpoint, None
+    if refused is not None:
+        # Nothing verified, but one refused the credentials: report the
+        # credentials through the API alert rather than "can't connect".
+        LOG.warning("management API at %s (refused the credentials; tried: %s)",
+                    refused.url, "; ".join(failures))
+        return refused, None
     return None, ApiError("connect_error", "can't connect to RabbitMQ management API ({})".format(
         "; ".join(failures)), tried=failures)
 

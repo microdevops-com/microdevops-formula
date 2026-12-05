@@ -10,8 +10,10 @@
 #
 # The API endpoint is found on start (rabbitmq.url: auto): https://127.0.0.1:15672
 # without TLS verification - the rabbitmq formula's TLS management - then
-# http://127.0.0.1:15672. A candidate must return management_version from
-# an authenticated GET /api/overview. If none passes, the checker sends a
+# http://127.0.0.1:15672. The first candidate whose authenticated
+# GET /api/overview returns management_version wins. If none does, the first
+# one that refused the credentials (401/403) is used, and the API alert
+# reports the credentials. If no candidate did either, the checker sends a
 # fatal alert and exits after 5 minutes for systemd to restart it.
 # A management API on another port or host needs
 # an explicit rabbitmq.url (TLS verified), e.g. from the same pillar:

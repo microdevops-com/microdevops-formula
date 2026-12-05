@@ -221,6 +221,24 @@ def test_auto_endpoint_refusing_credentials_is_found(rc, api, status):
     assert error is None and endpoint.url == api["url"].rstrip("/")
 
 
+@pytest.mark.parametrize("status", [401, 403])
+def test_auto_endpoint_prefers_a_verified_candidate_over_a_refusal(rc, api, status):
+    api["responses"]["/other/api/overview"] = (status, b"")
+    api["responses"]["/api/overview"] = (200, b'{"management_version": "3.12.4"}')
+    auto_urls = [api["url"] + "other", api["url"]]
+    endpoint, error = rc.find_endpoint(_config(rc, rabbitmq={"auto_urls": auto_urls}))
+    assert error is None and endpoint.url == api["url"].rstrip("/")
+
+
+def test_auto_endpoint_keeps_the_first_refusal_when_none_verifies(rc, api):
+    api["responses"]["/first/api/overview"] = (401, b"")
+    api["responses"]["/second/api/overview"] = (403, b"")
+    api["responses"]["/api/overview"] = (200, b"{}")
+    auto_urls = [api["url"] + "first", api["url"] + "second", api["url"]]
+    endpoint, error = rc.find_endpoint(_config(rc, rabbitmq={"auto_urls": auto_urls}))
+    assert error is None and endpoint.url == api["url"] + "first"
+
+
 def test_auto_endpoint_https_skips_verification_and_explicit_url_does_not_probe(rc, api):
     endpoint, error = rc.find_endpoint(_config(rc, rabbitmq={"auto_urls": ["https://127.0.0.1:9"]}))
     assert endpoint is None and error.reason == "connect_error"
