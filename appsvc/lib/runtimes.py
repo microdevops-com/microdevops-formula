@@ -155,8 +155,8 @@ def _build_pkgs(kind, conf):
 def nvm_plan(nvm, layout, user_name):
     """Validated nvm plan, or None when `nvm` is absent or has no `versions`
     (defaults.yaml supplies rev/repo only, so defaults stay inert). Keys: dir,
-    repo, rev, versions, default (= versions[0]), user (None for root),
-    build_pkgs, env, installs [{version, suffix, name, unless}], default_cmd {name, unless}."""
+    repo, rev, user (None for root), build_pkgs, env, installs [{suffix, name,
+    unless}], default_cmd {name, unless} (selects versions[0])."""
     base = _runtime_common("nvm", nvm, NVM_KEYS, "nvm_dir", "dir", layout)
     if base is None:
         return None
@@ -168,7 +168,6 @@ def nvm_plan(nvm, layout, user_name):
     for v in versions:
         qv = shlex.quote(v)
         installs.append({
-            "version": v,
             "suffix": runtime_state_suffix(v),
             "name": "{} && nvm install {}".format(source, qv),
             "unless": '{} && [ "$(nvm version {})" != "N/A" ]'.format(source, qv),
@@ -177,8 +176,6 @@ def nvm_plan(nvm, layout, user_name):
         "dir": base,
         "repo": nvm["repo"],
         "rev": nvm["rev"],
-        "versions": versions,
-        "default": default,
         "user": None if (user_name or "root") == "root" else user_name,
         "build_pkgs": pkgs,
         "env": {"NVM_DIR": base},
@@ -192,9 +189,9 @@ def nvm_plan(nvm, layout, user_name):
 
 def pyenv_plan(pyenv, layout, user_name):
     """Validated pyenv plan, or None when `pyenv` is absent or has no
-    `versions`. Keys: root, repo, rev, versions, default (= versions[0]), user
-    (None for root), build_pkgs, env, installs [{version, suffix, name,
-    unless}], default_cmd {name, unless}."""
+    `versions`. Keys: root, repo, rev, user (None for root), build_pkgs, env,
+    installs [{suffix, name, unless}], default_cmd {name, unless} (selects
+    versions[0])."""
     base = _runtime_common("pyenv", pyenv, PYENV_KEYS, "pyenv_root", "root", layout)
     if base is None:
         return None
@@ -204,7 +201,6 @@ def pyenv_plan(pyenv, layout, user_name):
     installs = []
     for v in versions:
         installs.append({
-            "version": v,
             "suffix": runtime_state_suffix(v),
             "name": "PYENV_ROOT={r} {r}/bin/pyenv install -s {v}".format(r=base, v=shlex.quote(v)),
             "unless": "test -x {}/versions/{}/bin/python".format(base, v),
@@ -213,8 +209,6 @@ def pyenv_plan(pyenv, layout, user_name):
         "root": base,
         "repo": pyenv["repo"],
         "rev": pyenv["rev"],
-        "versions": versions,
-        "default": default,
         "user": None if (user_name or "root") == "root" else user_name,
         "build_pkgs": pkgs,
         "env": {"PYENV_ROOT": base},
@@ -296,7 +290,7 @@ def runtime_plans(settings, blocks=None):
 
 def _runtime_plans(settings, blocks):
     """Everything the nvm/pyenv/tools/env_sh blocks need, derived from one
-    instance's expanded settings: {paths, nvm, pyenv, tools, env_sh}. `nvm` /
+    instance's expanded settings: {nvm, pyenv, tools, env_sh}. `nvm` /
     `pyenv` are plans or None, `tools` is the normalize_tools list, `env_sh`
     is None when nothing is active, else {path, body, owner, group, profile,
     profile_line}. Pure; raises ValueError (naming the key) on bad input."""
@@ -329,4 +323,4 @@ def _runtime_plans(settings, blocks):
             "profile": _runtime_path("shell_env", "profile", profile) if profile else None,
             "profile_line": '[ -f "{}" ] && . "{}"  # appsvc {}'.format(path, path, name),
         }
-    return {"paths": paths, "nvm": nvm, "pyenv": pyenv, "tools": tools, "env_sh": env_sh}
+    return {"nvm": nvm, "pyenv": pyenv, "tools": tools, "env_sh": env_sh}

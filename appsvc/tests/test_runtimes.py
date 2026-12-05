@@ -72,9 +72,9 @@ def test_nvm_plan_commands_non_root():
     layout = runtime_layout("helium", "/home/helium", "crm")
     plan = nvm_plan(dict(NVM_BASE, versions=["20", "18"]), layout, "helium")
     assert plan["dir"] == "/home/helium/.nvm" and plan["user"] == "helium"
-    assert plan["default"] == "20" and plan["env"] == {"NVM_DIR": "/home/helium/.nvm"}
+    assert plan["env"] == {"NVM_DIR": "/home/helium/.nvm"}
     assert plan["installs"][0] == {
-        "version": "20", "suffix": "20",
+        "suffix": "20",
         "name": '. "/home/helium/.nvm/nvm.sh" && nvm install 20',
         "unless": '. "/home/helium/.nvm/nvm.sh" && [ "$(nvm version 20)" != "N/A" ]'}
     assert plan["default_cmd"] == {
@@ -104,7 +104,7 @@ def test_pyenv_plan_commands_and_validation():
     layout = runtime_layout("helium", "/home/helium", "crm")
     plan = pyenv_plan(dict(PYENV_BASE, versions=["3.8.13", "3.10"]), layout, "helium")
     assert plan["installs"][0] == {
-        "version": "3.8.13", "suffix": "3_8_13",
+        "suffix": "3_8_13",
         "name": "PYENV_ROOT=/home/helium/.pyenv /home/helium/.pyenv/bin/pyenv install -s 3.8.13",
         "unless": "test -x /home/helium/.pyenv/versions/3.8.13/bin/python"}
     assert plan["default_cmd"]["name"] == "PYENV_ROOT=/home/helium/.pyenv /home/helium/.pyenv/bin/pyenv global 3.8.13"
