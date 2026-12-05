@@ -72,6 +72,13 @@ NGINX_RESERVED_CONTEXT = ("vhost_name", "domain", "names", "ssl_cert", "ssl_key"
                           "access_log", "error_log", "htpasswd_file", "php_fpm_sockets")
 
 
+# What files/nginx/vhost.jinja reads, and all it gets: the state's kwargs show
+# up in state.show_sls and job returns, so the vhost mapping (auth_basic holds
+# plaintext passwords) must not be passed whole.
+BUILTIN_TEMPLATE_FIELDS = ("name", "upstream", "tls", "domain", "ssl_cert", "ssl_key",
+                           "htpasswd_file", "access_log", "error_log")
+
+
 def nginx_template_context(vhost, php_sockets=None):
     """The jinja `context` for a vhost's custom template: vhost_name, domain,
     names, ssl_cert, ssl_key (empty strings without TLS), access_log, error_log,
@@ -164,7 +171,7 @@ def nginx_vhost(plan, prefix, vhosts, php_sockets, log_refs=None):
             context = nginx_template_context(vhost, php_sockets)
         else:
             source = "salt://appsvc/files/nginx/vhost.jinja"
-            context = {"vhost": vhost}
+            context = {"vhost": {key: vhost[key] for key in BUILTIN_TEMPLATE_FIELDS}}
 
         # Rendered to the staging path only: nothing reads it. The helper puts
         # it live, runs `nginx -t`, reloads, and rolls back on failure (ADR 0025).

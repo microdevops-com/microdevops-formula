@@ -61,6 +61,10 @@ recognises the old shape itself, which says more than a version number could.
   (`file.absent`). Duplicate usernames, `:` or a newline in a username, and an
   empty or non-string password fail the render. No client used `auth_basic`
   with appsvc at the time of the change.
+- The built-in nginx vhost template gets only the fields it reads. It used to
+  get the whole vhost mapping, so the vhost's `file.managed` state carried the
+  `auth_basic` plaintext passwords (visible in `state.show_sls`, job returns
+  and the master's job cache). The rendered vhost file does not change.
 - `redis_check` shows `redis.uri` in its startup log, the alert's `redis-uri`
   attribute and `--check-config` as a label built from an allowlist: scheme,
   username, `***` for a password, host, port, path and the `db` query option.

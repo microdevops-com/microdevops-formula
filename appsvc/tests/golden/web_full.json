@@ -242,33 +242,15 @@
    "template": "jinja",
    "context": {
     "vhost": {
-     "key": "proxy",
      "name": "w_proxy",
-     "names": [
-      "a.example.com",
-      "b.example.com"
-     ],
-     "domain": "a.example.com b.example.com",
+     "upstream": "127.0.0.1:9000",
      "tls": true,
-     "acme_account": "example_com",
+     "domain": "a.example.com b.example.com",
      "ssl_cert": "/opt/acme/cert/w_proxy_a.example.com_fullchain.cer",
      "ssl_key": "/opt/acme/cert/w_proxy_a.example.com_key.key",
-     "upstream": "127.0.0.1:9000",
-     "template": null,
-     "vars": {},
+     "htpasswd_file": "/etc/nginx/htpasswd/w_proxy",
      "access_log": "/var/log/nginx/w_proxy.access.log",
-     "error_log": "/var/log/nginx/w_proxy.error.log",
-     "auth_basic": [
-      {
-       "username": "u1",
-       "password": "p1"
-      },
-      {
-       "username": "u2",
-       "password": "p2"
-      }
-     ],
-     "htpasswd_file": "/etc/nginx/htpasswd/w_proxy"
+     "error_log": "/var/log/nginx/w_proxy.error.log"
     }
    },
    "user": "root",
@@ -325,23 +307,15 @@
    "template": "jinja",
    "context": {
     "vhost": {
-     "key": "tls",
      "name": "w_tls",
-     "names": [
-      "c.example.com"
-     ],
-     "domain": "c.example.com",
+     "upstream": "127.0.0.1:9001",
      "tls": true,
-     "acme_account": null,
+     "domain": "c.example.com",
      "ssl_cert": "/etc/ssl/c.pem",
      "ssl_key": "/etc/ssl/c.key",
-     "upstream": "127.0.0.1:9001",
-     "template": null,
-     "vars": {},
+     "htpasswd_file": null,
      "access_log": "/var/log/nginx/w_tls.access.log",
-     "error_log": "/var/log/nginx/w_tls.error.log",
-     "auth_basic": [],
-     "htpasswd_file": null
+     "error_log": "/var/log/nginx/w_tls.error.log"
     }
    },
    "user": "root",
@@ -392,23 +366,15 @@
    "template": "jinja",
    "context": {
     "vhost": {
-     "key": "plain",
      "name": "w_plain",
-     "names": [
-      "d.example.com"
-     ],
-     "domain": "d.example.com",
+     "upstream": "127.0.0.1:9002",
      "tls": false,
-     "acme_account": null,
+     "domain": "d.example.com",
      "ssl_cert": null,
      "ssl_key": null,
-     "upstream": "127.0.0.1:9002",
-     "template": null,
-     "vars": {},
+     "htpasswd_file": null,
      "access_log": "/var/log/nginx/w_plain.access.log",
-     "error_log": "/var/log/nginx/w_plain.error.log",
-     "auth_basic": [],
-     "htpasswd_file": null
+     "error_log": "/var/log/nginx/w_plain.error.log"
     }
    },
    "user": "root",

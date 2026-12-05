@@ -57,7 +57,10 @@ Hash at render time in pure Python and manage each vhost's file with one
   rewrites each file once (apr1 becomes `$6$`, passwords unchanged). Users
   added by hand are removed.
 - Plaintext passwords stay on the master; only hashes travel. No `htpasswd`
-  binary and no `webutil` anywhere in code.
+  binary and no `webutil` anywhere in code. This holds only if no other state
+  carries the `auth_basic` list: the built-in vhost template gets just the
+  fields it reads (`BUILTIN_TEMPLATE_FIELDS`), and the tests check that a
+  password appears in no state's kwargs, also through a real Salt render.
 - Removing a whole vhost from pillar still leaves its conf, symlink and
   htpasswd file behind (out of scope, as for every other appsvc resource).
 - Not in v1: a `password_hash` pillar key for pre-hashed passwords, and

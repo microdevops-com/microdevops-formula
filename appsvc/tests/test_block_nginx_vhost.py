@@ -1,6 +1,9 @@
+import os
+import re
+
 import pytest
 
-from appsvc_blocks.nginx_vhost import nginx_template_context, nginx_vhost
+from appsvc_blocks.nginx_vhost import BUILTIN_TEMPLATE_FIELDS, nginx_template_context, nginx_vhost
 from appsvc_lib.plan import Plan
 from appsvc_lib.web import normalize_nginx_vhosts
 
@@ -54,3 +57,31 @@ def test_vhost_is_staged_and_activated_with_link():
                               ("file", "app_nginx_w_htpasswd"), ("cmd", "app_nginx_w_acme")]
     assert ("--live /etc/nginx/sites-available/app_w.conf --link /etc/nginx/sites-enabled/app_w.conf "
             "--test 'nginx -t' --reload 'nginx -s reload'") in act["name"]
+
+
+SECRET = "plaintext-s3cret"
+
+
+@pytest.mark.parametrize("extra", [{}, {"upstream": None, "template": "salt://t.conf"}])
+def test_basic_auth_password_is_in_no_state(extra):
+    # State kwargs show up in show_sls and job returns: only the hash may leave.
+    [v] = _norm({"w": _vh(acme_account="acc", auth_basic=[{"username": "u", "password": SECRET}],
+                          **extra)})
+    plan = Plan()
+    nginx_vhost(plan, ["app"], [v], {})
+    assert SECRET not in repr([e["kwargs"] for e in plan.states])
+    htpasswd = [e for e in plan.states if e["id"] == "app_nginx_w_htpasswd"][0]["kwargs"]
+    assert htpasswd["contents"].startswith("u:$6$")
+
+
+def test_builtin_template_gets_exactly_the_fields_it_reads():
+    path = os.path.join(os.path.dirname(__file__), "..", "files", "nginx", "vhost.jinja")
+    with open(path) as f:
+        template = f.read()
+    assert set(re.findall(r'vhost\["(\w+)"\]', template)) == set(BUILTIN_TEMPLATE_FIELDS)
+    assert not re.search(r"vhost\.\w|vhost\[[^\"]", template)     # only vhost["..."] access
+    [v] = _norm({"w": _vh(auth_basic=[{"username": "u", "password": SECRET}])})
+    plan = Plan()
+    nginx_vhost(plan, ["app"], [v], {})
+    context = [e for e in plan.states if e["id"] == "app_nginx_w_vhost"][0]["kwargs"]["context"]
+    assert context == {"vhost": {key: v[key] for key in BUILTIN_TEMPLATE_FIELDS}}

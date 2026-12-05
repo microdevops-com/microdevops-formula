@@ -556,23 +556,15 @@
    "template": "jinja",
    "context": {
     "vhost": {
-     "key": "back",
      "name": "app_back",
-     "names": [
-      "app.example.com"
-     ],
-     "domain": "app.example.com",
+     "upstream": "http://127.0.0.1:8000",
      "tls": false,
-     "acme_account": null,
+     "domain": "app.example.com",
      "ssl_cert": null,
      "ssl_key": null,
-     "upstream": "http://127.0.0.1:8000",
-     "template": null,
-     "vars": {},
+     "htpasswd_file": null,
      "access_log": "/var/log/nginx/app_back.access.log",
-     "error_log": "/var/log/nginx/app_back.error.log",
-     "auth_basic": [],
-     "htpasswd_file": null
+     "error_log": "/var/log/nginx/app_back.error.log"
     }
    },
    "user": "root",

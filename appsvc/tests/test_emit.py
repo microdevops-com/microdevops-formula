@@ -99,4 +99,5 @@ def test_emit_hands_the_plan_to_salt_unchanged(tmp_path):
     assert by_id["appsvc_tool_systemd_main_mark"]["onchanges_any"][0] == \
         {"file": "appsvc_tool_systemd_main_unit"}
     assert by_id["appsvc_tool_nginx_web_htpasswd"]["contents"].startswith("admin:$6$")
+    assert "change-me" not in json.dumps(low)    # basic-auth passwords leave only hashed
     assert {c["state"] for c in low} >= {"file", "cmd", "cron"}

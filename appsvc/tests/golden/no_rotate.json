@@ -41,23 +41,15 @@
    "template": "jinja",
    "context": {
     "vhost": {
-     "key": "x",
      "name": "n_x",
-     "names": [
-      "n.example.com"
-     ],
-     "domain": "n.example.com",
+     "upstream": "127.0.0.1:1",
      "tls": false,
-     "acme_account": null,
+     "domain": "n.example.com",
      "ssl_cert": null,
      "ssl_key": null,
-     "upstream": "127.0.0.1:1",
-     "template": null,
-     "vars": {},
+     "htpasswd_file": null,
      "access_log": "/var/log/nginx/n_x.access.log",
-     "error_log": "/var/log/nginx/n_x.error.log",
-     "auth_basic": [],
-     "htpasswd_file": null
+     "error_log": "/var/log/nginx/n_x.error.log"
     }
    },
    "user": "root",
