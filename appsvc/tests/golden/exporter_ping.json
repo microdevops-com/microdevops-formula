@@ -16,7 +16,7 @@
   "managed",
   "appsvc_exporter_ping_archive",
   {
-   "name": "/var/cache/salt/appsvc/exporter_ping/ping_exporter_{tag_vstrip}_{kernel_lower}_amd64.tar.gz",
+   "name": "/var/cache/salt/appsvc/exporter_ping/exporter_ping/ping_exporter_{tag_vstrip}_{kernel_lower}_amd64.tar.gz",
    "source": "https://github.com/czerwonk/ping_exporter/releases/download/v1.0.0/ping_exporter_{tag_vstrip}_{kernel_lower}_amd64.tar.gz",
    "makedirs": true,
    "source_hash": "https://github.com/czerwonk/ping_exporter/releases/download/v1.0.0/ping_exporter_{tag_vstrip}_checksums.txt"
@@ -27,7 +27,7 @@
   "run",
   "appsvc_exporter_ping_extract",
   {
-   "name": "tar --no-anchored --no-same-owner --directory /opt/ping --extract --file '/var/cache/salt/appsvc/exporter_ping/ping_exporter_{tag_vstrip}_{kernel_lower}_amd64.tar.gz' ping_exporter",
+   "name": "tar --no-anchored --no-same-owner --directory /opt/ping --extract --file '/var/cache/salt/appsvc/exporter_ping/exporter_ping/ping_exporter_{tag_vstrip}_{kernel_lower}_amd64.tar.gz' ping_exporter",
    "shell": "/bin/bash",
    "require": [
     {

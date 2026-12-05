@@ -4,14 +4,26 @@ from appsvc_blocks.fetch import archive_path, chain_check_command, chain_guard, 
 from appsvc_lib.plan import Plan
 
 
-def test_archive_path_joins_cache_dir_kind_and_url_basename():
+def test_archive_path_joins_cache_dir_kind_instance_and_url_basename():
     source = "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.101.0/victoria-metrics-linux-amd64-v1.101.0.tar.gz"
-    path = archive_path("/var/cache/salt/appsvc/", "vmserver", source)
-    assert path == "/var/cache/salt/appsvc/vmserver/victoria-metrics-linux-amd64-v1.101.0.tar.gz"
+    path = archive_path("/var/cache/salt/appsvc/", "vmserver", "vm1", source)
+    assert path == "/var/cache/salt/appsvc/vmserver/vm1/victoria-metrics-linux-amd64-v1.101.0.tar.gz"
     # query/fragment stripped: a signed URL caches under the plain name
-    assert archive_path("/var/cache/salt/appsvc/", "vmserver", source + "?auth=token#x") == path
+    assert archive_path("/var/cache/salt/appsvc/", "vmserver", "vm1", source + "?auth=token#x") == path
     with pytest.raises(ValueError, match="filename"):
-        archive_path("/var/cache/salt/appsvc", "vmserver", "https://example.com/")
+        archive_path("/var/cache/salt/appsvc", "vmserver", "vm1", "https://example.com/")
+
+
+def test_same_basename_from_two_instances_never_shares_a_cache_file():
+    plan = Plan()
+    for name, url in (("a", "https://one.example/v1/release.tar.gz"),
+                      ("b", "https://two.example/v2/release.tar.gz")):
+        fetch_source(plan, ["appsvc", name], {"type": "t", "install_dir": "/opt/" + name,
+                                              "user": {"name": "root"},
+                                              "svc": {"source": url, "executable": False}})
+    archives = sorted(e["kwargs"]["name"] for e in plan.states if e["state"] == "file.managed")
+    assert archives == ["/var/cache/salt/appsvc/t/a/release.tar.gz",
+                        "/var/cache/salt/appsvc/t/b/release.tar.gz"]
 
 
 def test_tar_extract_command_includes_optional_args_and_unpack():

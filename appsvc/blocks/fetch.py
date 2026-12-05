@@ -7,15 +7,17 @@ from salt://appsvc/lib/core.py import deep_format
 from salt://appsvc/lib/release.py import fetch_target, source_basename
 
 
-def archive_path(cache_dir, kind, source):
-    """Local cache path for a downloaded file: <cache_dir>/<kind>/<basename>,
-    the basename without ?query/#fragment (a signed URL's token never lands in
-    the file name). The basename is also what Salt matches in a source_hash
-    manifest. Two sources of one kind with the same basename share the file."""
+def archive_path(cache_dir, kind, instance, source):
+    """Local cache path for a downloaded file:
+    <cache_dir>/<kind>/<instance>/<basename>, the basename without
+    ?query/#fragment (a signed URL's token never lands in the file name). The
+    basename is also what Salt matches in a source_hash manifest. Per instance,
+    so two instances whose different sources share a basename never write the
+    same file; two on the same URL download it twice."""
     basename = source_basename(source)
     if basename in ("", ".", ".."):
         raise ValueError("svc.source needs a filename")
-    return "{}/{}/{}".format(cache_dir.rstrip("/"), kind, basename)
+    return "{}/{}/{}/{}".format(cache_dir.rstrip("/"), kind, instance, basename)
 
 
 def run_as_user(command, user):
@@ -186,7 +188,8 @@ def fetch_source(plan, prefix, settings, require=()):
                          "but install_dir is null")
 
     source = svc["source"]
-    archive = archive_path(settings.get("cache_dir", "/var/cache/salt/appsvc"), settings["type"], source)
+    archive = archive_path(settings.get("cache_dir", "/var/cache/salt/appsvc"), settings["type"],
+                           prefix[-1], source)
     source_hash = svc.get("source_hash")
 
     guard = chain_guard(plan, sid, [install_dir], require)

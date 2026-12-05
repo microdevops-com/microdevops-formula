@@ -726,7 +726,7 @@
   "managed",
   "appsvc_vm_archive",
   {
-   "name": "/var/cache/salt/appsvc/vmagent/vmutils-linux-amd64-v1.0.0.tar.gz",
+   "name": "/var/cache/salt/appsvc/vmagent/vm/vmutils-linux-amd64-v1.0.0.tar.gz",
    "source": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.0.0/vmutils-linux-amd64-v1.0.0.tar.gz",
    "makedirs": true,
    "source_hash": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.0.0/vmutils-linux-amd64-v1.0.0_checksums.txt"
@@ -737,7 +737,7 @@
   "run",
   "appsvc_vm_extract",
   {
-   "name": "tar --no-same-owner --directory /opt/vm --extract --file /var/cache/salt/appsvc/vmagent/vmutils-linux-amd64-v1.0.0.tar.gz vmagent-prod",
+   "name": "tar --no-same-owner --directory /opt/vm --extract --file /var/cache/salt/appsvc/vmagent/vm/vmutils-linux-amd64-v1.0.0.tar.gz vmagent-prod",
    "shell": "/bin/bash",
    "require": [
     {

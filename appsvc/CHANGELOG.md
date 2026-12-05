@@ -86,6 +86,15 @@ recognises the old shape itself, which says more than a version number could.
 - `svc.data_dirs` states gate startup: the units' `_reconcile` and pre
   commands `require` them, so a failed ownership fix of e.g. Grafana's data
   dir no longer lets the service start. They are still not restart triggers.
+- Downloaded archives are cached per instance:
+  `<cache_dir>/<type>/<instance>/<basename>` instead of
+  `<cache_dir>/<type>/<basename>`, so two instances whose different sources
+  share a file name (`release.tar.gz`) no longer overwrite each other's
+  download. The first apply downloads once more per instance; a guarded
+  extract (`version_check` / `version_stamp`) does not re-run, so nothing
+  restarts. The old flat files stay: remove them with
+  `find /var/cache/salt/appsvc -mindepth 2 -maxdepth 2 -type f -delete`
+  (it also empties the `resolve/` cache of `latest` lookups, which refills).
 - Units are activated by the `appsvc-unit` script, run from `salt://` by
   `cmd.script` (nothing installed on the host). Per unit the states are now `<prefix>_systemd_<key>_unit`,
   `_mark` and `_reconcile` (`_delete` for `delete: true`). The old

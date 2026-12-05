@@ -83,7 +83,7 @@
   "managed",
   "appsvc_ac_archive",
   {
-   "name": "/var/cache/salt/appsvc/ac/a-1.0-amd64.tar.gz",
+   "name": "/var/cache/salt/appsvc/ac/ac/a-1.0-amd64.tar.gz",
    "source": "https://example.com/a-1.0-amd64.tar.gz",
    "makedirs": true,
    "skip_verify": true
@@ -94,7 +94,7 @@
   "run",
   "appsvc_ac_extract",
   {
-   "name": "tar --no-same-owner --directory /opt/ac --extract --file /var/cache/salt/appsvc/ac/a-1.0-amd64.tar.gz a-1.0",
+   "name": "tar --no-same-owner --directory /opt/ac --extract --file /var/cache/salt/appsvc/ac/ac/a-1.0-amd64.tar.gz a-1.0",
    "shell": "/bin/bash",
    "require": [
     {
