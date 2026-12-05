@@ -1,9 +1,8 @@
 # vim: set ft=python:
 
-import posixpath
 import shlex
 
-from salt://appsvc/lib/core.py import _check_unknown_keys, check_map_key, dir_perms, path_inside, sources_containing
+from salt://appsvc/lib/core.py import _check_unknown_keys, absolute_path, check_map_key, dir_perms, path_inside, sources_containing
 
 
 DIR_KEYS = ("name", "user", "group", "mode", "makedirs", "recurse")
@@ -117,7 +116,7 @@ def dirs(plan, prefix, settings, require=()):
         state_id = sid + "_" + key
         if require:
             kwargs = dict(kwargs, require=list(require))   # the account it is owned by
-        refs[posixpath.normpath(kwargs["name"])] = plan.add("file.directory", state_id, **kwargs)
+        refs[absolute_path(kwargs["name"], "dirs:" + key)] = plan.add("file.directory", state_id, **kwargs)
     return refs
 
 
@@ -134,9 +133,6 @@ def log_dirs(plan, prefix, settings, paths, source_refs=None, dir_refs=None):
     user_name, user_group = _owner(settings)
     dir_refs = dir_refs or {}
     source_refs = source_refs or {}
-    targets = [(key, posixpath.normpath(source["target"]))
-               for key, source in (settings.get("sources") or {}).items()
-               if isinstance(source, dict) and source.get("target") and key in source_refs]
 
     refs = {}
     for path in paths:
@@ -147,7 +143,8 @@ def log_dirs(plan, prefix, settings, paths, source_refs=None, dir_refs=None):
         kwargs = dict(name=path, user=user_name, group=user_group, mode="755", makedirs=True,
                       unless="test -d " + shlex.quote(path))
         require = [ref for parent, ref in dir_refs.items() if path_inside(path, parent)]
-        require += [source_refs[key] for key, target in targets if path_inside(path, target)]
+        require += [source_refs[key] for key in sources_containing(path, settings.get("sources"))
+                    if key in source_refs]
         if require:
             kwargs["require"] = require
         refs[path] = plan.add("file.directory", state_id, **kwargs)

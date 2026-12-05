@@ -140,6 +140,10 @@ recognises the old shape itself, which says more than a version number could.
   credentials. The first 401/403 is used only when no candidate verifies.
   Before, the first 401/403 ended discovery and later candidates were never
   tried. The script changes, so the first apply restarts `rabbitmq_check`.
+- A php-fpm/nginx log directory matches a `dirs` entry or a checkout however
+  either path is spelled (`//`, `/./`, `x/..`, trailing `/`). Before, a `dirs`
+  name starting with `//` got a second, create-if-missing state for the same
+  directory. Each instance's systemd plan is built once per render.
 - `redis_check` sets the `reason` and `rtt-ms` attributes on every alert,
   `null` on ok. Before, only the error alert had them, and Alerta's attribute
   merge on correlation kept the failure's values on the recovered alert.

@@ -11,7 +11,7 @@ import fnmatch
 import posixpath
 import re
 
-from salt://appsvc/lib/core.py import _check_unknown_keys, check_map_key, is_safe_key, deep_format, merge
+from salt://appsvc/lib/core.py import _check_unknown_keys, absolute_path, check_map_key, is_safe_key, deep_format, merge
 
 
 # ── php-fpm ───────────────────────────────────────────────────────────────────
@@ -377,14 +377,15 @@ def logrotate_plan(conf, php_pools, nginx_vhosts, user_name, user_group):
 
 
 def _dirs_of(paths):
-    """The parent directory of each log path, in order, each once."""
+    """The parent directory of each log path, in order, each once, normalized
+    like lib/core.py:absolute_path (the form dirs() keys its refs by)."""
     result = []
     for path in paths:
         if not path:
             continue
         if not isinstance(path, str) or not path.startswith("/"):
             raise ValueError("log path {!r} must be absolute".format(path))
-        directory = posixpath.dirname(posixpath.normpath(path))
+        directory = posixpath.dirname(absolute_path(path, "log path {!r}".format(path)))
         if directory not in result:
             result.append(directory)
     return result

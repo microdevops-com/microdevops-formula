@@ -2,7 +2,6 @@
 
 import shlex
 
-from salt://appsvc/lib/systemd.py import systemd_plan
 from salt://appsvc/blocks/script.py import run_script
 
 # One unit per `systemd.units.<unit>` entry (lib/systemd.py:systemd_plan validates
@@ -33,15 +32,16 @@ def render_unit(sections):
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
-def systemd_unit(plan, prefix, settings, watch=None, require=None):
+def systemd_unit(plan, prefix, settings, units, watch=None, require=None):
     """Render the unit file of every unit and keep it enabled & running; every
     unit restarts when its file or anything in `watch` (the dispatcher's
     `changed` list) changes. A `delete: true` unit is disabled, stopped and its
-    file removed, once. Returns the
+    file removed, once. `units` is the instance's lib/systemd.py:systemd_plan.
+    Returns the
     _reconcile refs of the kept units (for commands(post)), or None."""
 
     reconciled = []
-    for unit in systemd_plan(settings.get("systemd"), prefix[-1], settings.get("user")):
+    for unit in units:
         sid = "_".join(prefix + ["systemd", unit["key"]])
         service = unit["name"] + ".service"
         flags = "--user {} ".format(shlex.quote(unit["user"])) if unit["scope"] == "user" else ""

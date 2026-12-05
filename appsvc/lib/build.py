@@ -163,6 +163,7 @@ def build_plan(ctx):
 
     # Pass 1: merge + two-phase expand every instance into a fully formatted dict.
     expanded = {}
+    unit_plans = {}     # {instance: systemd_plan}, built once per instance
     for instance_name, instance in instances.items():
         preset_name = instance.get("preset")
         preset = load_preset(preset_name) if preset_name else {}
@@ -240,17 +241,15 @@ def build_plan(ctx):
         except ValueError as exc:
             raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
 
+        unit_plans[instance_name] = systemd_plan(settings.get("systemd"), instance_name, settings.get("user"))
         if no_install_dir:
-            check_no_install_dir_used(settings, instance_name,
-                                      systemd_plan(settings.get("systemd"), instance_name, settings.get("user")))
+            check_no_install_dir_used(settings, instance_name, unit_plans[instance_name])
             settings["install_dir"] = None
 
         expanded[instance_name] = settings
 
     # Unit names are host-global: two instances must not manage the same unit.
     # Checked across ALL instances, not just the selected ones.
-    unit_plans = {instance_name: systemd_plan(settings.get("systemd"), instance_name, settings.get("user"))
-                  for instance_name, settings in expanded.items()}
     check_unit_names(unit_plans)
     # Cron identifiers share a user's crontab across instances: same rule.
     check_cron_identifiers(expanded)
@@ -273,7 +272,8 @@ def build_plan(ctx):
             append_at_path(settings, settings["scrape_collect"], jobs, unique_key="job_name")
 
         try:
-            dispatch(plan, ["appsvc", instance_name], settings, blocks, web_plans.get(instance_name))
+            dispatch(plan, ["appsvc", instance_name], settings, blocks, web_plans.get(instance_name),
+                     unit_plans[instance_name])
         except ValueError as exc:
             # A block's diagnostic names the entry (commands:<key>: ...); add the instance.
             raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None

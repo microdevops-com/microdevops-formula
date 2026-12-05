@@ -351,6 +351,25 @@ def test_log_dir_created_under_a_declared_parent_waits_for_it():
     assert dangling(states) == []
 
 
+def test_log_dirs_match_dirs_and_checkouts_by_normalized_path():
+    # Spelling differences ("//", "/./", "x/..", trailing "/") name the same
+    # directory: no second state for a declared dir, and the clone requisite holds.
+    app = dict(APP, dirs={"php_log": "//var/www/helium/crm/./log/php/"},
+               sources=dict(APP["sources"], back=dict(APP["sources"]["back"],
+                                                      target="/var/www//helium/crm/x/../back/")),
+               php_fpm={"pools": {"back": {"version": "8.3", "log": {
+                   "error": "/var/www/helium//crm/log/php/back.error.log",
+                   "slow": "/var/www/helium/crm/back/var/../log/back.slow.log"}}}})
+    states = _emit_instances({"dirs", "sources", "php_fpm"}, [("app", app)])
+    dirs = _log_dir_states(states)
+    assert list(dirs) == ["appsvc_app_log_dir_/var/www/helium/crm/back/log"]
+    assert dirs["appsvc_app_log_dir_/var/www/helium/crm/back/log"]["require"] == [
+        ("git", "appsvc_app_source_back")]
+    php = states[("cmd", "appsvc_app_php_fpm_back_activate")][1]["require"]
+    assert ("file", "appsvc_app_dir_php_log") in php
+    assert dangling(states) == []
+
+
 def test_log_dirs_follow_the_web_blocks_in_a_filtered_apply():
     # `block: nginx` alone must still create the vhost's log dir, even when
     # `dirs` declares it (the dirs block doesn't run).

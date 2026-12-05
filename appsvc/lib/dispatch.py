@@ -8,6 +8,7 @@
 from salt://appsvc/lib/core.py import BLOCKS
 from salt://appsvc/lib/runtimes.py import runtime_plans
 from salt://appsvc/lib/web.py import web_plan
+from salt://appsvc/lib/systemd.py import systemd_plan
 
 from salt://appsvc/blocks/fetch.py import fetch_source
 from salt://appsvc/blocks/venv.py import python_venv
@@ -26,12 +27,14 @@ from salt://appsvc/blocks/nginx_vhost.py import nginx_vhost
 from salt://appsvc/blocks/logrotate.py import logrotate
 
 
-def dispatch(plan, prefix, settings, blocks=None, web=None):
+def dispatch(plan, prefix, settings, blocks=None, web=None, units=None):
     """Add the selected instance blocks to `plan` and connect their requisites.
 
     Preparation refs gate activation, changed refs also trigger a restart,
     and per-source refs gate commands and config files inside checkouts.
-    Filtered-out blocks contribute no requisites.
+    Filtered-out blocks contribute no requisites. `web` and `units` are the
+    instance's web_plan and systemd_plan when the caller already built them
+    (lib/build.py, for its cross-instance checks); None builds them here.
     """
 
     def on(block):
@@ -95,7 +98,9 @@ def dispatch(plan, prefix, settings, blocks=None, web=None):
         prepared += run_commands(plan, prefix, settings, phase="pre", require=prepared + changed,
                                  refs=refs, skipped=skipped)
     if on("systemd"):
-        running = systemd_unit(plan, prefix, settings, watch=changed, require=prepared)
+        if units is None:
+            units = systemd_plan(settings.get("systemd"), prefix[-1], settings.get("user"))
+        running = systemd_unit(plan, prefix, settings, units, watch=changed, require=prepared)
     if on("commands"):
         # A kept unit's _reconcile already requires everything prepared and
         # changed (pre commands included). Without one (no units, only
