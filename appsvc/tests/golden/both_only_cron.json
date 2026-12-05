@@ -1,0 +1,17 @@
+[
+ [
+  "cron",
+  "present",
+  "appsvc_app_cron_sessions",
+  {
+   "user": "helium",
+   "identifier": "appsvc_app_sessions",
+   "name": "find /tmp -mtime +10 -delete",
+   "minute": "0",
+   "hour": "*",
+   "daymonth": "*",
+   "month": "*",
+   "dayweek": "*"
+  }
+ ]
+]

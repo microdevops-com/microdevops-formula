@@ -1,0 +1,837 @@
+[
+ [
+  "group",
+  "present",
+  "appsvc_app_user_group",
+  {
+   "name": "helium"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_app_user_create",
+  {
+   "name": "helium",
+   "require": [
+    {
+     "group": "appsvc_app_user_group"
+    }
+   ],
+   "shell": "/bin/bash",
+   "home": "/var/www/helium",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "helium"
+   ],
+   "gid": "helium",
+   "unless": "id -u -- helium"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_app_user",
+  {
+   "name": "helium",
+   "require": [
+    {
+     "user": "appsvc_app_user_create"
+    }
+   ],
+   "shell": "/bin/bash",
+   "home": "/var/www/helium",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "helium"
+   ]
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_app_user_home",
+  {
+   "name": "/var/www/helium",
+   "user": "helium",
+   "group": "www-data",
+   "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    }
+   ],
+   "mode": "750"
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_app_install_dir",
+  {
+   "name": "/var/www/helium/crm",
+   "user": "helium",
+   "group": "www-data",
+   "makedirs": true,
+   "mode": "750"
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_app_dir_php_log",
+  {
+   "name": "/var/www/helium/crm/log/php",
+   "user": "helium",
+   "group": "helium",
+   "mode": "755",
+   "makedirs": true
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_app_dir_nginx_log",
+  {
+   "name": "/var/www/helium/crm/log/nginx",
+   "user": "helium",
+   "group": "helium",
+   "mode": "755",
+   "makedirs": true
+  }
+ ],
+ [
+  "pkg",
+  "installed",
+  "appsvc_app_nvm_build_pkgs",
+  {
+   "pkgs": [
+    "git",
+    "curl"
+   ]
+  }
+ ],
+ [
+  "git",
+  "latest",
+  "appsvc_app_nvm_repo",
+  {
+   "name": "https://github.com/nvm-sh/nvm.git",
+   "target": "/var/www/helium/.nvm",
+   "rev": "v0.40.1",
+   "force_reset": false,
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    },
+    {
+     "file": "appsvc_app_install_dir"
+    },
+    {
+     "file": "appsvc_app_dir_php_log"
+    },
+    {
+     "file": "appsvc_app_dir_nginx_log"
+    },
+    {
+     "pkg": "appsvc_app_nvm_build_pkgs"
+    }
+   ],
+   "user": "helium"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_app_nvm_install_22",
+  {
+   "name": ". \"/var/www/helium/.nvm/nvm.sh\" && nvm install 22",
+   "unless": ". \"/var/www/helium/.nvm/nvm.sh\" && [ \"$(nvm version 22)\" != \"N/A\" ]",
+   "require": [
+    {
+     "git": "appsvc_app_nvm_repo"
+    }
+   ],
+   "shell": "/bin/bash",
+   "env": {
+    "NVM_DIR": "/var/www/helium/.nvm"
+   },
+   "runas": "helium"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_app_nvm_default",
+  {
+   "name": ". \"/var/www/helium/.nvm/nvm.sh\" && nvm alias default 22",
+   "unless": "[ \"$(cat /var/www/helium/.nvm/alias/default 2>/dev/null)\" = \"22\" ]",
+   "require": [
+    {
+     "cmd": "appsvc_app_nvm_install_22"
+    }
+   ],
+   "shell": "/bin/bash",
+   "env": {
+    "NVM_DIR": "/var/www/helium/.nvm"
+   },
+   "runas": "helium"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_app_tool_composer",
+  {
+   "name": "/var/www/helium/.local/bin/composer",
+   "source": "https://getcomposer.org/download/2.8.6/composer.phar",
+   "user": "helium",
+   "group": "helium",
+   "mode": "755",
+   "makedirs": true,
+   "skip_verify": true
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_app_env_sh",
+  {
+   "name": "/var/www/helium/.appsvc/app.sh",
+   "contents": "# Managed by salt (appsvc instance app) - do not edit.\nexport NVM_DIR=\"/var/www/helium/.nvm\"\n[ -s \"$NVM_DIR/nvm.sh\" ] && . \"$NVM_DIR/nvm.sh\"\nexport PATH=\"/var/www/helium/.local/bin:$PATH\"\n",
+   "mode": "644",
+   "user": "helium",
+   "group": "helium",
+   "makedirs": true
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_app_env_sh_profile",
+  {
+   "name": "/var/www/helium/.bashrc",
+   "replace": false,
+   "user": "helium",
+   "group": "helium"
+  }
+ ],
+ [
+  "file",
+  "prepend",
+  "appsvc_app_env_sh_profile_line",
+  {
+   "name": "/var/www/helium/.bashrc",
+   "text": "[ -f \"/var/www/helium/.appsvc/app.sh\" ] && . \"/var/www/helium/.appsvc/app.sh\"  # appsvc app",
+   "require": [
+    {
+     "file": "appsvc_app_env_sh_profile"
+    },
+    {
+     "file": "appsvc_app_env_sh"
+    }
+   ]
+  }
+ ],
+ [
+  "git",
+  "latest",
+  "appsvc_app_source_back",
+  {
+   "name": "git@gitlab.example.com:g/back.git",
+   "target": "/var/www/helium/crm/back",
+   "user": "helium"
+  }
+ ],
+ [
+  "git",
+  "cloned",
+  "appsvc_app_source_front",
+  {
+   "name": "git@gitlab.example.com:g/front.git",
+   "target": "/var/www/helium/crm/front",
+   "user": "helium"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_app_config_env_local",
+  {
+   "name": "/var/www/helium/crm/back/.env.local",
+   "user": "helium",
+   "group": "helium",
+   "mode": "644",
+   "makedirs": true,
+   "contents": "A=1\n",
+   "require": [
+    {
+     "git": "appsvc_app_source_back"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_app_cmd_composer_install",
+  {
+   "name": "composer install",
+   "shell": "/bin/bash",
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    },
+    {
+     "file": "appsvc_app_install_dir"
+    },
+    {
+     "file": "appsvc_app_dir_php_log"
+    },
+    {
+     "file": "appsvc_app_dir_nginx_log"
+    },
+    {
+     "file": "appsvc_app_env_sh"
+    },
+    {
+     "file": "appsvc_app_env_sh_profile_line"
+    },
+    {
+     "git": "appsvc_app_nvm_repo"
+    },
+    {
+     "cmd": "appsvc_app_nvm_install_22"
+    },
+    {
+     "cmd": "appsvc_app_nvm_default"
+    },
+    {
+     "file": "appsvc_app_tool_composer"
+    },
+    {
+     "git": "appsvc_app_source_back"
+    },
+    {
+     "git": "appsvc_app_source_front"
+    },
+    {
+     "file": "appsvc_app_config_env_local"
+    }
+   ],
+   "onchanges": [
+    {
+     "git": "appsvc_app_source_back"
+    }
+   ],
+   "runas": "helium"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_app_systemd_consumer_unit",
+  {
+   "name": "/etc/systemd/system/appsvc_app_consumer.service",
+   "contents": "[Unit]\nDescription=appsvc: t (app)\nAfter=network.target\nStartLimitIntervalSec=60\nStartLimitBurst=5\n\n[Service]\nType=simple\nRestart=on-failure\nRestartSec=10\nWorkingDirectory=/var/www/helium/crm\nExecStart=/usr/bin/php bin/console messenger:consume\n\n[Install]\nWantedBy=multi-user.target\n",
+   "mode": "644",
+   "user": "root",
+   "group": "root"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_app_systemd_consumer_mark",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_app_consumer.service",
+   "source": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_app_consumer.service --dry-run"
+    }
+   ],
+   "onchanges_any": [
+    {
+     "file": "appsvc_app_systemd_consumer_unit"
+    },
+    {
+     "git": "appsvc_app_nvm_repo"
+    },
+    {
+     "cmd": "appsvc_app_nvm_install_22"
+    },
+    {
+     "cmd": "appsvc_app_nvm_default"
+    },
+    {
+     "file": "appsvc_app_tool_composer"
+    },
+    {
+     "git": "appsvc_app_source_back"
+    },
+    {
+     "git": "appsvc_app_source_front"
+    },
+    {
+     "file": "appsvc_app_config_env_local"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_app_systemd_consumer_reconcile",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_app_consumer.service --settle 5",
+   "source": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_app_consumer.service --settle 5 --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_app_systemd_consumer_unit"
+    },
+    {
+     "cmd": "appsvc_app_systemd_consumer_mark"
+    },
+    {
+     "git": "appsvc_app_nvm_repo"
+    },
+    {
+     "cmd": "appsvc_app_nvm_install_22"
+    },
+    {
+     "cmd": "appsvc_app_nvm_default"
+    },
+    {
+     "file": "appsvc_app_tool_composer"
+    },
+    {
+     "git": "appsvc_app_source_back"
+    },
+    {
+     "git": "appsvc_app_source_front"
+    },
+    {
+     "file": "appsvc_app_config_env_local"
+    },
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    },
+    {
+     "file": "appsvc_app_install_dir"
+    },
+    {
+     "file": "appsvc_app_dir_php_log"
+    },
+    {
+     "file": "appsvc_app_dir_nginx_log"
+    },
+    {
+     "file": "appsvc_app_env_sh"
+    },
+    {
+     "file": "appsvc_app_env_sh_profile_line"
+    },
+    {
+     "cmd": "appsvc_app_cmd_composer_install"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_app_cmd_warmup",
+  {
+   "name": "bin/console cache:warmup",
+   "shell": "/bin/bash",
+   "require": [
+    {
+     "cmd": "appsvc_app_systemd_consumer_reconcile"
+    }
+   ],
+   "runas": "helium"
+  }
+ ],
+ [
+  "cron",
+  "present",
+  "appsvc_app_cron_sessions",
+  {
+   "user": "helium",
+   "identifier": "appsvc_app_sessions",
+   "name": "find /tmp -mtime +10 -delete",
+   "minute": "0",
+   "hour": "*",
+   "daymonth": "*",
+   "month": "*",
+   "dayweek": "*"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_app_nginx_back_acme",
+  {
+   "name": "/opt/acme/home/example_com/verify_and_issue.sh app_back app.example.com",
+   "shell": "/bin/bash",
+   "success_retcodes": [
+    2
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_app_nginx_back_vhost",
+  {
+   "name": "/etc/nginx/sites-available/app_back.conf",
+   "source": "salt://x/back.conf",
+   "template": "jinja",
+   "context": {
+    "vhost_name": "app_back",
+    "domain": "app.example.com",
+    "names": [
+     "app.example.com"
+    ],
+    "ssl_cert": "/opt/acme/cert/app_back_app.example.com_fullchain.cer",
+    "ssl_key": "/opt/acme/cert/app_back_app.example.com_key.key",
+    "access_log": "/var/www/helium/crm/log/nginx/back.access.log",
+    "error_log": "/var/www/helium/crm/log/nginx/back.error.log",
+    "htpasswd_file": "",
+    "php_fpm_sockets": {
+     "back": "/run/php/php8.3-fpm-app_back.sock"
+    }
+   },
+   "require": [
+    {
+     "cmd": "appsvc_app_nginx_back_acme"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "symlink",
+  "appsvc_app_nginx_back_enabled",
+  {
+   "name": "/etc/nginx/sites-enabled/app_back.conf",
+   "target": "/etc/nginx/sites-available/app_back.conf",
+   "require": [
+    {
+     "file": "appsvc_app_nginx_back_vhost"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_app_nginx_reload",
+  {
+   "name": "nginx -t && nginx -s reload",
+   "onchanges": [
+    {
+     "file": "appsvc_app_nginx_back_vhost"
+    },
+    {
+     "file": "appsvc_app_nginx_back_enabled"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_app_logrotate",
+  {
+   "name": "/etc/logrotate.d/appsvc-app",
+   "contents": "# Managed by salt (appsvc instance app) - do not edit.\n\n/var/www/helium/crm/log/nginx/back.access.log\n/var/www/helium/crm/log/nginx/back.error.log {\n    daily\n    rotate 31\n    missingok\n    notifempty\n    compress\n    delaycompress\n    create 640 helium helium\n    sharedscripts\n    postrotate\n        /usr/sbin/nginx -s reopen\n    endscript\n}\n\n/var/www/helium/crm/log/php/back.error.log\n/var/www/helium/crm/log/php/back.slow.log {\n    daily\n    rotate 31\n    missingok\n    notifempty\n    compress\n    delaycompress\n    create 640 helium helium\n    sharedscripts\n    postrotate\n        if [ -x /usr/lib/php/php8.3-fpm-reopenlogs ]; then /usr/lib/php/php8.3-fpm-reopenlogs; fi\n    endscript\n}\n",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "check_cmd": "/usr/sbin/logrotate -d"
+  }
+ ],
+ [
+  "group",
+  "present",
+  "appsvc_vm_user_group",
+  {
+   "name": "vm"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_vm_user_create",
+  {
+   "name": "vm",
+   "require": [
+    {
+     "group": "appsvc_vm_user_group"
+    }
+   ],
+   "home": "/opt/services/t",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "vm"
+   ],
+   "gid": "vm",
+   "unless": "id -u -- vm"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_vm_user",
+  {
+   "name": "vm",
+   "require": [
+    {
+     "user": "appsvc_vm_user_create"
+    }
+   ],
+   "home": "/opt/services/t",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "vm"
+   ]
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_vm_install_dir",
+  {
+   "name": "/opt/vm",
+   "user": "vm",
+   "group": "vm",
+   "makedirs": true
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_vm_config_promscrape.yml",
+  {
+   "name": "/opt/vm/promscrape.yml",
+   "user": "vm",
+   "group": "vm",
+   "mode": "644",
+   "makedirs": true,
+   "contents": "global:\n  scrape_interval: 15s\n  scrape_timeout: 10s\nscrape_configs: []\n"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_vm_archive",
+  {
+   "name": "/var/cache/salt/appsvc/vmagent/vmutils-linux-amd64-v1.0.0.tar.gz",
+   "source": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.0.0/vmutils-linux-amd64-v1.0.0.tar.gz",
+   "makedirs": true,
+   "source_hash": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.0.0/vmutils-linux-amd64-v1.0.0_checksums.txt"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_vm_extract",
+  {
+   "name": "tar --no-same-owner --directory /opt/vm --extract --file /var/cache/salt/appsvc/vmagent/vmutils-linux-amd64-v1.0.0.tar.gz vmagent-prod",
+   "shell": "/bin/bash",
+   "require": [
+    {
+     "file": "appsvc_vm_archive"
+    }
+   ],
+   "unless": [
+    "[[ $(/opt/vm/vmagent -version 2>&1) =~ v1.0.0 ]]"
+   ]
+  }
+ ],
+ [
+  "file",
+  "rename",
+  "appsvc_vm_move",
+  {
+   "name": "/opt/vm/vmagent",
+   "source": "/opt/vm/vmagent-prod",
+   "force": true,
+   "makedirs": true,
+   "require": [
+    {
+     "cmd": "appsvc_vm_extract"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "exists",
+  "appsvc_vm_executable_exists",
+  {
+   "name": "/opt/vm/vmagent",
+   "require": [
+    {
+     "file": "appsvc_vm_move"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_vm_executable",
+  {
+   "name": "/opt/vm/vmagent",
+   "replace": false,
+   "user": "root",
+   "group": "root",
+   "mode": "755",
+   "require": [
+    {
+     "file": "appsvc_vm_executable_exists"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_vm_data_dir_0",
+  {
+   "name": "/opt/vm/data",
+   "user": "vm",
+   "group": "vm",
+   "makedirs": true,
+   "recurse": [
+    "user",
+    "group"
+   ],
+   "require": [
+    {
+     "file": "appsvc_vm_executable"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_vm_systemd_main_unit",
+  {
+   "name": "/etc/systemd/system/appsvc_vm.service",
+   "contents": "[Unit]\nDescription=appsvc: t (vm)\nAfter=network.target\nStartLimitIntervalSec=60\nStartLimitBurst=5\n\n[Service]\nType=simple\nRestart=on-failure\nRestartSec=10\nWorkingDirectory=/opt/vm\nExecStart=/opt/vm/vmagent -a=1\nUser=helium\nGroup=helium\n\n[Install]\nWantedBy=multi-user.target\n",
+   "mode": "644",
+   "user": "root",
+   "group": "root"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_vm_systemd_main_mark",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_vm.service",
+   "source": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_vm.service --dry-run"
+    }
+   ],
+   "onchanges_any": [
+    {
+     "file": "appsvc_vm_systemd_main_unit"
+    },
+    {
+     "file": "appsvc_vm_config_promscrape.yml"
+    },
+    {
+     "cmd": "appsvc_vm_extract"
+    },
+    {
+     "file": "appsvc_vm_move"
+    },
+    {
+     "file": "appsvc_vm_executable"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_vm_systemd_main_reconcile",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_vm.service --settle 5",
+   "source": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_vm.service --settle 5 --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_vm_systemd_main_unit"
+    },
+    {
+     "cmd": "appsvc_vm_systemd_main_mark"
+    },
+    {
+     "file": "appsvc_vm_config_promscrape.yml"
+    },
+    {
+     "cmd": "appsvc_vm_extract"
+    },
+    {
+     "file": "appsvc_vm_move"
+    },
+    {
+     "file": "appsvc_vm_executable"
+    },
+    {
+     "user": "appsvc_vm_user"
+    },
+    {
+     "file": "appsvc_vm_install_dir"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_vm_logrotate",
+  {
+   "name": "/etc/logrotate.d/appsvc-vm"
+  }
+ ]
+]

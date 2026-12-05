@@ -1,0 +1,447 @@
+[
+ [
+  "group",
+  "present",
+  "appsvc_w_user_group",
+  {
+   "name": "w"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_w_user_create",
+  {
+   "name": "w",
+   "require": [
+    {
+     "group": "appsvc_w_user_group"
+    }
+   ],
+   "home": "/home/w",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "w"
+   ],
+   "gid": "w",
+   "unless": "id -u -- w"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_w_user",
+  {
+   "name": "w",
+   "require": [
+    {
+     "user": "appsvc_w_user_create"
+    }
+   ],
+   "home": "/home/w",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "w"
+   ]
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_w_install_dir",
+  {
+   "name": "/var/www/w",
+   "user": "w",
+   "group": "w",
+   "makedirs": true
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_w_log_dir_/var/www/w",
+  {
+   "name": "/var/www/w",
+   "user": "w",
+   "group": "w",
+   "mode": "755",
+   "makedirs": true,
+   "unless": "test -d /var/www/w"
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_w_log_dir_/var/log/nginx",
+  {
+   "name": "/var/log/nginx",
+   "user": "w",
+   "group": "w",
+   "mode": "755",
+   "makedirs": true,
+   "unless": "test -d /var/log/nginx"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_w_php_fpm_one",
+  {
+   "name": "/etc/php/8.3/fpm/pool.d/w_one.conf",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "contents": "[w_one]\nuser = w\ngroup = w\n\nlisten = /run/php/php8.3-fpm-w_one.sock\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660\n",
+   "require": [
+    {
+     "file": "appsvc_w_log_dir_/var/www/w"
+    },
+    {
+     "file": "appsvc_w_log_dir_/var/log/nginx"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_w_php_fpm_two",
+  {
+   "name": "/etc/php/8.2/fpm/pool.d/w_two.conf",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "contents": "[w_two]\nuser = w\ngroup = w\n\nlisten = /run/php/php8.2-fpm-w_two.sock\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660\n\nphp_admin_value[error_log] = /var/www/w/e.log\nphp_admin_flag[log_errors] = on\n",
+   "require": [
+    {
+     "file": "appsvc_w_log_dir_/var/www/w"
+    },
+    {
+     "file": "appsvc_w_log_dir_/var/log/nginx"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_w_php_fpm_three",
+  {
+   "name": "/etc/php/8.3/fpm/pool.d/w_three.conf",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "contents": "[w_three]\nuser = w\ngroup = w\n\nlisten = /run/php/php8.3-fpm-w_three.sock\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660\n",
+   "require": [
+    {
+     "file": "appsvc_w_log_dir_/var/www/w"
+    },
+    {
+     "file": "appsvc_w_log_dir_/var/log/nginx"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_w_php_fpm_reload_8_3",
+  {
+   "name": "php-fpm8.3 -t && systemctl reload php8.3-fpm",
+   "onchanges": [
+    {
+     "file": "appsvc_w_php_fpm_one"
+    },
+    {
+     "file": "appsvc_w_php_fpm_three"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_w_php_fpm_reload_8_2",
+  {
+   "name": "php-fpm8.2 -t && systemctl reload php8.2-fpm",
+   "onchanges": [
+    {
+     "file": "appsvc_w_php_fpm_two"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_w_nginx_htpasswd_dir",
+  {
+   "name": "/etc/nginx/htpasswd"
+  }
+ ],
+ [
+  "webutil",
+  "user_exists",
+  "appsvc_w_nginx_proxy_basic_auth_u1",
+  {
+   "name": "u1",
+   "password": "p1",
+   "htpasswd_file": "/etc/nginx/htpasswd/w_proxy",
+   "force": true,
+   "require": [
+    {
+     "file": "appsvc_w_nginx_htpasswd_dir"
+    }
+   ]
+  }
+ ],
+ [
+  "webutil",
+  "user_exists",
+  "appsvc_w_nginx_proxy_basic_auth_u2",
+  {
+   "name": "u2",
+   "password": "p2",
+   "htpasswd_file": "/etc/nginx/htpasswd/w_proxy",
+   "force": true,
+   "require": [
+    {
+     "file": "appsvc_w_nginx_htpasswd_dir"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_w_nginx_proxy_acme",
+  {
+   "name": "/opt/acme/home/example_com/verify_and_issue.sh w_proxy a.example.com b.example.com",
+   "shell": "/bin/bash",
+   "success_retcodes": [
+    2
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_w_nginx_proxy_vhost",
+  {
+   "name": "/etc/nginx/sites-available/w_proxy.conf",
+   "source": "salt://appsvc/files/nginx/vhost.jinja",
+   "template": "jinja",
+   "context": {
+    "vhost": {
+     "key": "proxy",
+     "name": "w_proxy",
+     "names": [
+      "a.example.com",
+      "b.example.com"
+     ],
+     "domain": "a.example.com b.example.com",
+     "tls": true,
+     "acme_account": "example_com",
+     "ssl_cert": "/opt/acme/cert/w_proxy_a.example.com_fullchain.cer",
+     "ssl_key": "/opt/acme/cert/w_proxy_a.example.com_key.key",
+     "upstream": "127.0.0.1:9000",
+     "template": null,
+     "vars": {},
+     "access_log": "/var/log/nginx/w_proxy.access.log",
+     "error_log": "/var/log/nginx/w_proxy.error.log",
+     "auth_basic": [
+      {
+       "username": "u1",
+       "password": "p1"
+      },
+      {
+       "username": "u2",
+       "password": "p2"
+      }
+     ],
+     "htpasswd_file": "/etc/nginx/htpasswd/w_proxy"
+    }
+   },
+   "require": [
+    {
+     "file": "appsvc_w_log_dir_/var/www/w"
+    },
+    {
+     "file": "appsvc_w_log_dir_/var/log/nginx"
+    },
+    {
+     "webutil": "appsvc_w_nginx_proxy_basic_auth_u1"
+    },
+    {
+     "webutil": "appsvc_w_nginx_proxy_basic_auth_u2"
+    },
+    {
+     "cmd": "appsvc_w_nginx_proxy_acme"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "symlink",
+  "appsvc_w_nginx_proxy_enabled",
+  {
+   "name": "/etc/nginx/sites-enabled/w_proxy.conf",
+   "target": "/etc/nginx/sites-available/w_proxy.conf",
+   "require": [
+    {
+     "file": "appsvc_w_nginx_proxy_vhost"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_w_nginx_tls_vhost",
+  {
+   "name": "/etc/nginx/sites-available/w_tls.conf",
+   "source": "salt://appsvc/files/nginx/vhost.jinja",
+   "template": "jinja",
+   "context": {
+    "vhost": {
+     "key": "tls",
+     "name": "w_tls",
+     "names": [
+      "c.example.com"
+     ],
+     "domain": "c.example.com",
+     "tls": true,
+     "acme_account": null,
+     "ssl_cert": "/etc/ssl/c.pem",
+     "ssl_key": "/etc/ssl/c.key",
+     "upstream": "127.0.0.1:9001",
+     "template": null,
+     "vars": {},
+     "access_log": "/var/log/nginx/w_tls.access.log",
+     "error_log": "/var/log/nginx/w_tls.error.log",
+     "auth_basic": [],
+     "htpasswd_file": null
+    }
+   },
+   "require": [
+    {
+     "file": "appsvc_w_log_dir_/var/www/w"
+    },
+    {
+     "file": "appsvc_w_log_dir_/var/log/nginx"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "symlink",
+  "appsvc_w_nginx_tls_enabled",
+  {
+   "name": "/etc/nginx/sites-enabled/w_tls.conf",
+   "target": "/etc/nginx/sites-available/w_tls.conf",
+   "require": [
+    {
+     "file": "appsvc_w_nginx_tls_vhost"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_w_nginx_plain_vhost",
+  {
+   "name": "/etc/nginx/sites-available/w_plain.conf",
+   "source": "salt://appsvc/files/nginx/vhost.jinja",
+   "template": "jinja",
+   "context": {
+    "vhost": {
+     "key": "plain",
+     "name": "w_plain",
+     "names": [
+      "d.example.com"
+     ],
+     "domain": "d.example.com",
+     "tls": false,
+     "acme_account": null,
+     "ssl_cert": null,
+     "ssl_key": null,
+     "upstream": "127.0.0.1:9002",
+     "template": null,
+     "vars": {},
+     "access_log": "/var/log/nginx/w_plain.access.log",
+     "error_log": "/var/log/nginx/w_plain.error.log",
+     "auth_basic": [],
+     "htpasswd_file": null
+    }
+   },
+   "require": [
+    {
+     "file": "appsvc_w_log_dir_/var/www/w"
+    },
+    {
+     "file": "appsvc_w_log_dir_/var/log/nginx"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "symlink",
+  "appsvc_w_nginx_plain_enabled",
+  {
+   "name": "/etc/nginx/sites-enabled/w_plain.conf",
+   "target": "/etc/nginx/sites-available/w_plain.conf",
+   "require": [
+    {
+     "file": "appsvc_w_nginx_plain_vhost"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_w_nginx_reload",
+  {
+   "name": "nginx -t && nginx -s reload",
+   "onchanges": [
+    {
+     "file": "appsvc_w_nginx_proxy_vhost"
+    },
+    {
+     "file": "appsvc_w_nginx_proxy_enabled"
+    },
+    {
+     "file": "appsvc_w_nginx_tls_vhost"
+    },
+    {
+     "file": "appsvc_w_nginx_tls_enabled"
+    },
+    {
+     "file": "appsvc_w_nginx_plain_vhost"
+    },
+    {
+     "file": "appsvc_w_nginx_plain_enabled"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_w_logrotate",
+  {
+   "name": "/etc/logrotate.d/appsvc-w",
+   "contents": "# Managed by salt (appsvc instance w) - do not edit.\n\n/var/www/w/e.log {\n    daily\n    rotate 31\n    missingok\n    notifempty\n    compress\n    delaycompress\n    create 640 w w\n    sharedscripts\n    postrotate\n        if [ -x /usr/lib/php/php8.2-fpm-reopenlogs ]; then /usr/lib/php/php8.2-fpm-reopenlogs; fi\n    endscript\n}\n",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "check_cmd": "/usr/sbin/logrotate -d"
+  }
+ ]
+]

@@ -1,0 +1,92 @@
+[
+ [
+  "file",
+  "directory",
+  "appsvc_n_install_dir",
+  {
+   "name": "/var/www/n",
+   "user": "root",
+   "group": "root",
+   "makedirs": true
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_n_log_dir_/var/log/nginx",
+  {
+   "name": "/var/log/nginx",
+   "user": "root",
+   "group": "root",
+   "mode": "755",
+   "makedirs": true,
+   "unless": "test -d /var/log/nginx"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_n_nginx_x_vhost",
+  {
+   "name": "/etc/nginx/sites-available/n_x.conf",
+   "source": "salt://appsvc/files/nginx/vhost.jinja",
+   "template": "jinja",
+   "context": {
+    "vhost": {
+     "key": "x",
+     "name": "n_x",
+     "names": [
+      "n.example.com"
+     ],
+     "domain": "n.example.com",
+     "tls": false,
+     "acme_account": null,
+     "ssl_cert": null,
+     "ssl_key": null,
+     "upstream": "127.0.0.1:1",
+     "template": null,
+     "vars": {},
+     "access_log": "/var/log/nginx/n_x.access.log",
+     "error_log": "/var/log/nginx/n_x.error.log",
+     "auth_basic": [],
+     "htpasswd_file": null
+    }
+   },
+   "require": [
+    {
+     "file": "appsvc_n_log_dir_/var/log/nginx"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "symlink",
+  "appsvc_n_nginx_x_enabled",
+  {
+   "name": "/etc/nginx/sites-enabled/n_x.conf",
+   "target": "/etc/nginx/sites-available/n_x.conf",
+   "require": [
+    {
+     "file": "appsvc_n_nginx_x_vhost"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_n_nginx_reload",
+  {
+   "name": "nginx -t && nginx -s reload",
+   "onchanges": [
+    {
+     "file": "appsvc_n_nginx_x_vhost"
+    },
+    {
+     "file": "appsvc_n_nginx_x_enabled"
+    }
+   ]
+  }
+ ]
+]

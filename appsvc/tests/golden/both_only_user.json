@@ -1,0 +1,117 @@
+[
+ [
+  "group",
+  "present",
+  "appsvc_app_user_group",
+  {
+   "name": "helium"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_app_user_create",
+  {
+   "name": "helium",
+   "require": [
+    {
+     "group": "appsvc_app_user_group"
+    }
+   ],
+   "shell": "/bin/bash",
+   "home": "/var/www/helium",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "helium"
+   ],
+   "gid": "helium",
+   "unless": "id -u -- helium"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_app_user",
+  {
+   "name": "helium",
+   "require": [
+    {
+     "user": "appsvc_app_user_create"
+    }
+   ],
+   "shell": "/bin/bash",
+   "home": "/var/www/helium",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "helium"
+   ]
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_app_user_home",
+  {
+   "name": "/var/www/helium",
+   "user": "helium",
+   "group": "www-data",
+   "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    }
+   ],
+   "mode": "750"
+  }
+ ],
+ [
+  "group",
+  "present",
+  "appsvc_vm_user_group",
+  {
+   "name": "vm"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_vm_user_create",
+  {
+   "name": "vm",
+   "require": [
+    {
+     "group": "appsvc_vm_user_group"
+    }
+   ],
+   "home": "/opt/services/t",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "vm"
+   ],
+   "gid": "vm",
+   "unless": "id -u -- vm"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_vm_user",
+  {
+   "name": "vm",
+   "require": [
+    {
+     "user": "appsvc_vm_user_create"
+    }
+   ],
+   "home": "/opt/services/t",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "vm"
+   ]
+  }
+ ]
+]

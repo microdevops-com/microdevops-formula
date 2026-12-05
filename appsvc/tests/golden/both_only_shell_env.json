@@ -1,0 +1,43 @@
+[
+ [
+  "file",
+  "managed",
+  "appsvc_app_env_sh",
+  {
+   "name": "/var/www/helium/.appsvc/app.sh",
+   "contents": "# Managed by salt (appsvc instance app) - do not edit.\nexport NVM_DIR=\"/var/www/helium/.nvm\"\n[ -s \"$NVM_DIR/nvm.sh\" ] && . \"$NVM_DIR/nvm.sh\"\nexport PATH=\"/var/www/helium/.local/bin:$PATH\"\n",
+   "mode": "644",
+   "user": "helium",
+   "group": "helium",
+   "makedirs": true
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_app_env_sh_profile",
+  {
+   "name": "/var/www/helium/.bashrc",
+   "replace": false,
+   "user": "helium",
+   "group": "helium"
+  }
+ ],
+ [
+  "file",
+  "prepend",
+  "appsvc_app_env_sh_profile_line",
+  {
+   "name": "/var/www/helium/.bashrc",
+   "text": "[ -f \"/var/www/helium/.appsvc/app.sh\" ] && . \"/var/www/helium/.appsvc/app.sh\"  # appsvc app",
+   "require": [
+    {
+     "file": "appsvc_app_env_sh_profile"
+    },
+    {
+     "file": "appsvc_app_env_sh"
+    }
+   ]
+  }
+ ]
+]

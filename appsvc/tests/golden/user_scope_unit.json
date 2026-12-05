@@ -1,0 +1,133 @@
+[
+ [
+  "group",
+  "present",
+  "appsvc_vm_user_group",
+  {
+   "name": "vmg"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_vm_user_create",
+  {
+   "name": "vm",
+   "require": [
+    {
+     "group": "appsvc_vm_user_group"
+    }
+   ],
+   "home": "/home/vm",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "vmg"
+   ],
+   "gid": "vmg",
+   "unless": "id -u -- vm"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_vm_user",
+  {
+   "name": "vm",
+   "require": [
+    {
+     "user": "appsvc_vm_user_create"
+    }
+   ],
+   "home": "/home/vm",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "vmg"
+   ]
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_vm_install_dir",
+  {
+   "name": "/opt/vm",
+   "user": "vm",
+   "group": "vmg",
+   "makedirs": true
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_vm_systemd_main_unit",
+  {
+   "name": "/home/vm/.config/systemd/user/appsvc_vm.service",
+   "contents": "[Unit]\nDescription=appsvc: t (vm)\nAfter=network.target\nStartLimitIntervalSec=60\nStartLimitBurst=5\n\n[Service]\nType=simple\nRestart=on-failure\nRestartSec=10\nWorkingDirectory=/opt/vm\nExecStart=/opt/vm/bin\n\n[Install]\nWantedBy=default.target\n",
+   "mode": "644",
+   "user": "vm",
+   "group": "vmg",
+   "makedirs": true
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_vm_systemd_main_mark",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm mark appsvc_vm.service",
+   "source": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm mark appsvc_vm.service --dry-run"
+    }
+   ],
+   "onchanges_any": [
+    {
+     "file": "appsvc_vm_systemd_main_unit"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_vm_systemd_main_reconcile",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm reconcile appsvc_vm.service --settle 5",
+   "source": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py --user vm reconcile appsvc_vm.service --settle 5 --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_vm_systemd_main_unit"
+    },
+    {
+     "cmd": "appsvc_vm_systemd_main_mark"
+    },
+    {
+     "user": "appsvc_vm_user"
+    },
+    {
+     "file": "appsvc_vm_install_dir"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_vm_logrotate",
+  {
+   "name": "/etc/logrotate.d/appsvc-vm"
+  }
+ ]
+]

@@ -1,0 +1,105 @@
+[
+ [
+  "file",
+  "directory",
+  "appsvc_app_log_dir_/var/www/helium/crm/log/nginx",
+  {
+   "name": "/var/www/helium/crm/log/nginx",
+   "user": "helium",
+   "group": "helium",
+   "mode": "755",
+   "makedirs": true,
+   "unless": "test -d /var/www/helium/crm/log/nginx"
+  }
+ ],
+ [
+  "cron",
+  "present",
+  "appsvc_app_cron_sessions",
+  {
+   "user": "helium",
+   "identifier": "appsvc_app_sessions",
+   "name": "find /tmp -mtime +10 -delete",
+   "minute": "0",
+   "hour": "*",
+   "daymonth": "*",
+   "month": "*",
+   "dayweek": "*"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_app_nginx_back_acme",
+  {
+   "name": "/opt/acme/home/example_com/verify_and_issue.sh app_back app.example.com",
+   "shell": "/bin/bash",
+   "success_retcodes": [
+    2
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_app_nginx_back_vhost",
+  {
+   "name": "/etc/nginx/sites-available/app_back.conf",
+   "source": "salt://x/back.conf",
+   "template": "jinja",
+   "context": {
+    "vhost_name": "app_back",
+    "domain": "app.example.com",
+    "names": [
+     "app.example.com"
+    ],
+    "ssl_cert": "/opt/acme/cert/app_back_app.example.com_fullchain.cer",
+    "ssl_key": "/opt/acme/cert/app_back_app.example.com_key.key",
+    "access_log": "/var/www/helium/crm/log/nginx/back.access.log",
+    "error_log": "/var/www/helium/crm/log/nginx/back.error.log",
+    "htpasswd_file": "",
+    "php_fpm_sockets": {
+     "back": "/run/php/php8.3-fpm-app_back.sock"
+    }
+   },
+   "require": [
+    {
+     "file": "appsvc_app_log_dir_/var/www/helium/crm/log/nginx"
+    },
+    {
+     "cmd": "appsvc_app_nginx_back_acme"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "symlink",
+  "appsvc_app_nginx_back_enabled",
+  {
+   "name": "/etc/nginx/sites-enabled/app_back.conf",
+   "target": "/etc/nginx/sites-available/app_back.conf",
+   "require": [
+    {
+     "file": "appsvc_app_nginx_back_vhost"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_app_nginx_reload",
+  {
+   "name": "nginx -t && nginx -s reload",
+   "onchanges": [
+    {
+     "file": "appsvc_app_nginx_back_vhost"
+    },
+    {
+     "file": "appsvc_app_nginx_back_enabled"
+    }
+   ]
+  }
+ ]
+]

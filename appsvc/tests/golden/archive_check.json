@@ -1,0 +1,97 @@
+[
+ [
+  "group",
+  "present",
+  "appsvc_ac_user_group",
+  {
+   "name": "vm"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_ac_user_create",
+  {
+   "name": "vm",
+   "require": [
+    {
+     "group": "appsvc_ac_user_group"
+    }
+   ],
+   "home": "/home/vm",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "vm"
+   ],
+   "gid": "vm",
+   "unless": "id -u -- vm"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_ac_user",
+  {
+   "name": "vm",
+   "require": [
+    {
+     "user": "appsvc_ac_user_create"
+    }
+   ],
+   "home": "/home/vm",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "vm"
+   ]
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_ac_install_dir",
+  {
+   "name": "/opt/ac",
+   "user": "vm",
+   "group": "vm",
+   "makedirs": true
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_ac_archive",
+  {
+   "name": "/var/cache/salt/appsvc/ac/a-1.0-amd64.tar.gz",
+   "source": "https://example.com/a-1.0-amd64.tar.gz",
+   "makedirs": true,
+   "skip_verify": true
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_ac_extract",
+  {
+   "name": "tar --no-same-owner --directory /opt/ac --extract --file /var/cache/salt/appsvc/ac/a-1.0-amd64.tar.gz a-1.0",
+   "shell": "/bin/bash",
+   "require": [
+    {
+     "file": "appsvc_ac_archive"
+    }
+   ],
+   "unless": [
+    "[[ $(/opt/ac/bin/a -v) =~ 1.0 ]]"
+   ]
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_ac_logrotate",
+  {
+   "name": "/etc/logrotate.d/appsvc-ac"
+  }
+ ]
+]

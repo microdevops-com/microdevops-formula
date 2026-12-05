@@ -1,0 +1,16 @@
+[
+ [
+  "file",
+  "managed",
+  "appsvc_app_tool_composer",
+  {
+   "name": "/var/www/helium/.local/bin/composer",
+   "source": "https://getcomposer.org/download/2.8.6/composer.phar",
+   "user": "helium",
+   "group": "helium",
+   "mode": "755",
+   "makedirs": true,
+   "skip_verify": true
+  }
+ ]
+]

@@ -1,0 +1,116 @@
+[
+ [
+  "file",
+  "managed",
+  "appsvc_app_systemd_consumer_unit",
+  {
+   "name": "/etc/systemd/system/appsvc_app_consumer.service",
+   "contents": "[Unit]\nDescription=appsvc: t (app)\nAfter=network.target\nStartLimitIntervalSec=60\nStartLimitBurst=5\n\n[Service]\nType=simple\nRestart=on-failure\nRestartSec=10\nWorkingDirectory=/var/www/helium/crm\nExecStart=/usr/bin/php bin/console messenger:consume\n\n[Install]\nWantedBy=multi-user.target\n",
+   "mode": "644",
+   "user": "root",
+   "group": "root"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_app_systemd_consumer_mark",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_app_consumer.service",
+   "source": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_app_consumer.service --dry-run"
+    }
+   ],
+   "onchanges_any": [
+    {
+     "file": "appsvc_app_systemd_consumer_unit"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_app_systemd_consumer_reconcile",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_app_consumer.service --settle 5",
+   "source": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_app_consumer.service --settle 5 --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_app_systemd_consumer_unit"
+    },
+    {
+     "cmd": "appsvc_app_systemd_consumer_mark"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_vm_systemd_main_unit",
+  {
+   "name": "/etc/systemd/system/appsvc_vm.service",
+   "contents": "[Unit]\nDescription=appsvc: t (vm)\nAfter=network.target\nStartLimitIntervalSec=60\nStartLimitBurst=5\n\n[Service]\nType=simple\nRestart=on-failure\nRestartSec=10\nWorkingDirectory=/opt/vm\nExecStart=/opt/vm/vmagent -a=1\nUser=helium\nGroup=helium\n\n[Install]\nWantedBy=multi-user.target\n",
+   "mode": "644",
+   "user": "root",
+   "group": "root"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_vm_systemd_main_mark",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_vm.service",
+   "source": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_vm.service --dry-run"
+    }
+   ],
+   "onchanges_any": [
+    {
+     "file": "appsvc_vm_systemd_main_unit"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_vm_systemd_main_reconcile",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_vm.service --settle 5",
+   "source": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_vm.service --settle 5 --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_vm_systemd_main_unit"
+    },
+    {
+     "cmd": "appsvc_vm_systemd_main_mark"
+    }
+   ]
+  }
+ ]
+]

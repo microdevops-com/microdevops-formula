@@ -1,0 +1,23 @@
+[
+ [
+  "file",
+  "managed",
+  "appsvc_app_logrotate",
+  {
+   "name": "/etc/logrotate.d/appsvc-app",
+   "contents": "# Managed by salt (appsvc instance app) - do not edit.\n\n/var/www/helium/crm/log/nginx/back.access.log\n/var/www/helium/crm/log/nginx/back.error.log {\n    daily\n    rotate 31\n    missingok\n    notifempty\n    compress\n    delaycompress\n    create 640 helium helium\n    sharedscripts\n    postrotate\n        /usr/sbin/nginx -s reopen\n    endscript\n}\n\n/var/www/helium/crm/log/php/back.error.log\n/var/www/helium/crm/log/php/back.slow.log {\n    daily\n    rotate 31\n    missingok\n    notifempty\n    compress\n    delaycompress\n    create 640 helium helium\n    sharedscripts\n    postrotate\n        if [ -x /usr/lib/php/php8.3-fpm-reopenlogs ]; then /usr/lib/php/php8.3-fpm-reopenlogs; fi\n    endscript\n}\n",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "check_cmd": "/usr/sbin/logrotate -d"
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_vm_logrotate",
+  {
+   "name": "/etc/logrotate.d/appsvc-vm"
+  }
+ ]
+]

@@ -1,0 +1,22 @@
+[
+ [
+  "git",
+  "latest",
+  "appsvc_app_source_back",
+  {
+   "name": "git@gitlab.example.com:g/back.git",
+   "target": "/var/www/helium/crm/back",
+   "user": "helium"
+  }
+ ],
+ [
+  "git",
+  "cloned",
+  "appsvc_app_source_front",
+  {
+   "name": "git@gitlab.example.com:g/front.git",
+   "target": "/var/www/helium/crm/front",
+   "user": "helium"
+  }
+ ]
+]

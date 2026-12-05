@@ -1,0 +1,191 @@
+[
+ [
+  "pkg",
+  "installed",
+  "appsvc_rt_pyenv_build_pkgs",
+  {
+   "pkgs": [
+    "git",
+    "curl",
+    "build-essential",
+    "libssl-dev",
+    "zlib1g-dev",
+    "libbz2-dev",
+    "libreadline-dev",
+    "libsqlite3-dev",
+    "libncursesw5-dev",
+    "xz-utils",
+    "tk-dev",
+    "libxml2-dev",
+    "libxmlsec1-dev",
+    "libffi-dev",
+    "liblzma-dev",
+    "libzstd-dev"
+   ]
+  }
+ ],
+ [
+  "git",
+  "latest",
+  "appsvc_rt_pyenv_repo",
+  {
+   "name": "https://github.com/pyenv/pyenv.git",
+   "target": "/home/rt/.pyenv",
+   "rev": "v2.4.0",
+   "force_reset": false,
+   "require": [
+    {
+     "pkg": "appsvc_rt_pyenv_build_pkgs"
+    }
+   ],
+   "user": "rt"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_rt_pyenv_install_3_12_4",
+  {
+   "name": "PYENV_ROOT=/home/rt/.pyenv /home/rt/.pyenv/bin/pyenv install -s 3.12.4",
+   "unless": "test -x /home/rt/.pyenv/versions/3.12.4/bin/python",
+   "require": [
+    {
+     "git": "appsvc_rt_pyenv_repo"
+    }
+   ],
+   "shell": "/bin/bash",
+   "env": {
+    "PYENV_ROOT": "/home/rt/.pyenv"
+   },
+   "runas": "rt",
+   "timeout": 3600
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_rt_pyenv_install_3_11_9",
+  {
+   "name": "PYENV_ROOT=/home/rt/.pyenv /home/rt/.pyenv/bin/pyenv install -s 3.11.9",
+   "unless": "test -x /home/rt/.pyenv/versions/3.11.9/bin/python",
+   "require": [
+    {
+     "git": "appsvc_rt_pyenv_repo"
+    }
+   ],
+   "shell": "/bin/bash",
+   "env": {
+    "PYENV_ROOT": "/home/rt/.pyenv"
+   },
+   "runas": "rt",
+   "timeout": 3600
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_rt_pyenv_global",
+  {
+   "name": "PYENV_ROOT=/home/rt/.pyenv /home/rt/.pyenv/bin/pyenv global 3.12.4",
+   "unless": "[ \"$(cat /home/rt/.pyenv/version 2>/dev/null)\" = \"3.12.4\" ]",
+   "require": [
+    {
+     "cmd": "appsvc_rt_pyenv_install_3_12_4"
+    }
+   ],
+   "shell": "/bin/bash",
+   "env": {
+    "PYENV_ROOT": "/home/rt/.pyenv"
+   },
+   "runas": "rt"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_rt_env_sh",
+  {
+   "name": "/home/rt/.appsvc/rt.sh",
+   "contents": "# Managed by salt (appsvc instance rt) - do not edit.\nexport NVM_DIR=\"/home/rt/.nvm\"\n[ -s \"$NVM_DIR/nvm.sh\" ] && . \"$NVM_DIR/nvm.sh\"\nexport PYENV_ROOT=\"/home/rt/.pyenv\"\nexport PATH=\"$PYENV_ROOT/bin:$PYENV_ROOT/shims:$PATH\"\nexport PATH=\"/home/rt/.local/bin:$PATH\"\n",
+   "mode": "644",
+   "user": "rt",
+   "group": "rt",
+   "makedirs": true
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_rt_env_sh_profile",
+  {
+   "name": "/home/rt/.bashrc",
+   "replace": false,
+   "user": "rt",
+   "group": "rt"
+  }
+ ],
+ [
+  "file",
+  "prepend",
+  "appsvc_rt_env_sh_profile_line",
+  {
+   "name": "/home/rt/.bashrc",
+   "text": "[ -f \"/home/rt/.appsvc/rt.sh\" ] && . \"/home/rt/.appsvc/rt.sh\"  # appsvc rt",
+   "require": [
+    {
+     "file": "appsvc_rt_env_sh_profile"
+    },
+    {
+     "file": "appsvc_rt_env_sh"
+    }
+   ]
+  }
+ ],
+ [
+  "pkg",
+  "installed",
+  "appsvc_rt_pkgs",
+  {
+   "pkgs": [
+    "python3-venv"
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_rt_requirements",
+  {
+   "name": "/opt/rt/.appsvc-requirements.txt",
+   "contents": "flask==3.0",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "makedirs": true
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_rt_venv",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_venv/appsvc_venv.py ensure --dir /opt/rt/venv --python /home/helium/.pyenv/versions/3.12.4/bin/python --stamp /opt/rt/venv/.appsvc-requirements.sha256 --requirement /opt/rt/.appsvc-requirements.txt --requirement /opt/rt/req.txt '--pip-args=--index-url https://x/simple' --upgrade-pip --no-recreate-on-change",
+   "source": "salt://appsvc/files/scripts/appsvc_venv/appsvc_venv.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_venv/appsvc_venv.py ensure --dir /opt/rt/venv --python /home/helium/.pyenv/versions/3.12.4/bin/python --stamp /opt/rt/venv/.appsvc-requirements.sha256 --requirement /opt/rt/.appsvc-requirements.txt --requirement /opt/rt/req.txt '--pip-args=--index-url https://x/simple' --upgrade-pip --no-recreate-on-change --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "pkg": "appsvc_rt_pkgs"
+    },
+    {
+     "file": "appsvc_rt_requirements"
+    }
+   ]
+  }
+ ]
+]

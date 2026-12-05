@@ -1,0 +1,82 @@
+[
+ [
+  "file",
+  "managed",
+  "appsvc_exporter_ping_archive",
+  {
+   "name": "/var/cache/salt/appsvc/exporter_ping/ping_exporter_{tag_vstrip}_{kernel_lower}_amd64.tar.gz",
+   "source": "https://github.com/czerwonk/ping_exporter/releases/download/v1.0.0/ping_exporter_{tag_vstrip}_{kernel_lower}_amd64.tar.gz",
+   "makedirs": true,
+   "source_hash": "https://github.com/czerwonk/ping_exporter/releases/download/v1.0.0/ping_exporter_{tag_vstrip}_checksums.txt"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_exporter_ping_extract",
+  {
+   "name": "tar --no-anchored --no-same-owner --directory /opt/ping --extract --file '/var/cache/salt/appsvc/exporter_ping/ping_exporter_{tag_vstrip}_{kernel_lower}_amd64.tar.gz' ping_exporter",
+   "shell": "/bin/bash",
+   "require": [
+    {
+     "file": "appsvc_exporter_ping_archive"
+    }
+   ],
+   "unless": [
+    "test -f /opt/ping/ping_exporter && test -f /opt/ping/.appsvc_version && [ \"$(cat -- /opt/ping/.appsvc_version)\" = latest ]"
+   ]
+  }
+ ],
+ [
+  "file",
+  "exists",
+  "appsvc_exporter_ping_executable_exists",
+  {
+   "name": "/opt/ping/ping_exporter",
+   "require": [
+    {
+     "cmd": "appsvc_exporter_ping_extract"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_exporter_ping_executable",
+  {
+   "name": "/opt/ping/ping_exporter",
+   "replace": false,
+   "user": "root",
+   "group": "root",
+   "mode": "755",
+   "require": [
+    {
+     "file": "appsvc_exporter_ping_executable_exists"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_exporter_ping_version_stamp",
+  {
+   "name": "/opt/ping/.appsvc_version",
+   "contents": "latest",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "require": [
+    {
+     "file": "appsvc_exporter_ping_executable"
+    }
+   ],
+   "onchanges": [
+    {
+     "cmd": "appsvc_exporter_ping_extract"
+    }
+   ]
+  }
+ ]
+]

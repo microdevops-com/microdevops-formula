@@ -1,0 +1,26 @@
+[
+ [
+  "file",
+  "directory",
+  "appsvc_app_dir_php_log",
+  {
+   "name": "/var/www/helium/crm/log/php",
+   "user": "helium",
+   "group": "helium",
+   "mode": "755",
+   "makedirs": true
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_app_dir_nginx_log",
+  {
+   "name": "/var/www/helium/crm/log/nginx",
+   "user": "helium",
+   "group": "helium",
+   "mode": "755",
+   "makedirs": true
+  }
+ ]
+]
