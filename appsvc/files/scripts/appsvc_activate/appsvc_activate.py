@@ -12,10 +12,14 @@ mode); nothing is installed on the host. ADR 0025.
 Up to date (live bytes == staged bytes, and --link, if given, is a symlink to
 L): `changed: false`, no test, no reload. Otherwise the staged bytes are
 written to L atomically (644 root:root), the link is created if missing, then
---test and --reload run via /bin/sh -c. If either fails, the old bytes are put
-back (L is removed if it was absent), a link created by this run is removed,
-and the run fails; nothing is reloaded after a restore, the daemon still runs
-the old config. The next run finds live != staged and tries again.
+--test and --reload run via /bin/sh -c. If either fails, or anything else goes
+wrong once L may have been written (an exception included), the old bytes are
+put back (L is removed if it was absent), a link created by this run is
+removed, and the run fails; nothing is reloaded after a restore, the daemon
+still runs the old config. The next run finds live != staged and tries again.
+If the restore itself fails, the error says so: L may then hold the untested
+config, and the next run would take it as up to date.
+Command output is decoded as UTF-8 with replacement: any bytes are fine.
 
 Stdout is Salt stateful output, one JSON object and nothing else:
     {"changed": true|false, "comment": "..."}
@@ -77,8 +81,8 @@ def write_atomic(path, data):
 
 def run(command):
     log("+ " + command)
-    result = subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True)
-    output = (result.stdout + result.stderr).strip()
+    result = subprocess.run(["/bin/sh", "-c", command], capture_output=True)
+    output = (result.stdout + result.stderr).decode("utf-8", errors="replace").strip()
     if len(output) > TRIM:
         output = "..." + output[-TRIM:]
     return result.returncode, output
@@ -116,18 +120,34 @@ def activate(staged, live, link, test, reload_cmd, dry_run):
             except FileNotFoundError:
                 pass
 
-    if old != new:
-        write_atomic(live, new)
-    if link and not link_present:
-        os.makedirs(os.path.dirname(link), mode=0o755, exist_ok=True)
-        os.symlink(live, link)
-        created_link = True
-    for what, command in (("test", test), ("reload", reload_cmd)):
-        code, output = run(command)
-        if code:
+    # From the first write on, every way out but success restores: a failed
+    # command, and equally an exception, or the next run would find live ==
+    # staged and skip the test.
+    try:
+        if old != new:
+            write_atomic(live, new)
+        if link and not link_present:
+            os.makedirs(os.path.dirname(link), mode=0o755, exist_ok=True)
+            os.symlink(live, link)
+            created_link = True
+        for what, command in (("test", test), ("reload", reload_cmd)):
+            code, output = run(command)
+            if code:
+                raise Failure("{} failed (exit {})".format(what, code), output or "no output")
+    except BaseException as err:
+        if isinstance(err, Failure):
+            reason, detail = err.args
+        else:
+            reason, detail = "activation failed", "{}: {}".format(type(err).__name__, err)
+        try:
             restore()
-            raise Failure("{} failed (exit {}) for {}, old config restored: {}".format(
-                what, code, live, output or "no output"))
+        except Exception as restore_err:
+            raise Failure("{} for {}, and restoring the old config failed too ({}): {} may hold "
+                          "the untested config, which the next run takes as up to date - fix it "
+                          "by hand: {}".format(reason, live, restore_err, live, detail)) from err
+        if not isinstance(err, Exception):
+            raise       # KeyboardInterrupt & co. stay what they are, after the restore
+        raise Failure("{} for {}, old config restored: {}".format(reason, live, detail)) from err
     return True, "activated {}{}".format(live, " and linked " + link if created_link else "")
 
 
@@ -146,7 +166,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         changed, comment = activate(args.staged, args.live, args.link, args.test, args.reload_cmd, args.dry_run)
-    except (Failure, OSError) as err:
+    except Exception as err:     # Failure, OSError, anything: Salt gets its JSON line
+        if not isinstance(err, (Failure, OSError)):
+            err = "{}: {}".format(type(err).__name__, err)
         print(str(err), file=sys.stderr)
         print(stateful(False, "failed: " + str(err)))
         return 1

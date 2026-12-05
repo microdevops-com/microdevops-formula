@@ -39,7 +39,12 @@ Per vhost and per pool:
    - a failing test or reload restores the old bytes (L is removed if it was
      absent), removes a link this run created, and fails with the command
      output in the comment. No reload after a restore: the daemon still runs the
-     old config. The next apply finds live != staged and tries again;
+     old config. The next apply finds live != staged and tries again. Any
+     other error once L may have been written (an exception, an interrupt)
+     restores the same way, so a run never leaves an untested L that the next
+     run would take as up to date. A restore that fails itself is reported
+     as such. Command output is decoded with replacement, so non-UTF-8 bytes
+     cannot raise;
    - `--dry-run` (`test=True`) reports "would activate" or "up to date" and
      touches and runs nothing.
 3. The activation state requires the staged file plus what gates going live

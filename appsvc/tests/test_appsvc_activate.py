@@ -164,3 +164,89 @@ def test_dry_run_up_to_date_and_unrendered(env):
     env.staged.unlink()
     changed, comment = result(env.call("true", "true", True, "--dry-run"))
     assert changed is True and "not rendered" in comment
+
+
+# ── output that is not UTF-8, exceptions after the live write ─────────────────
+
+def test_non_utf8_output_of_a_passing_test_activates(env):
+    env.live.write_text("old\n")
+    env.stage("new\n")
+    proc = env.call(r"printf 'ok \377\376\n'; " + env.mark("t"), env.mark("r"))
+    assert proc.returncode == 0 and result(proc)[0] is True
+    assert env.live.read_text() == "new\n" and env.ran() == ["t", "r"]
+
+
+def test_non_utf8_output_of_a_failing_test_restores_and_retries(env):
+    # Before: decoding raised after the live write, nothing was restored, and
+    # the next run said "up to date" without testing.
+    env.live.write_text("old\n")
+    env.stage("bad\n")
+    for _ in range(2):
+        proc = env.call(r"printf 'bad \377 byte\n' >&2; " + env.mark("t", 1))
+        changed, comment = result(proc)
+        assert proc.returncode == 1 and not changed
+        assert "test failed (exit 1)" in comment and "old config restored" in comment
+        assert "bad � byte" in comment
+        assert env.live.read_text() == "old\n" and not env.link.exists()
+    assert env.ran() == ["t", "t"]
+
+
+@pytest.fixture
+def module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("appsvc_activate_mod", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _activate(mod, env):
+    return mod.activate(str(env.staged), str(env.live), str(env.link), "true", "true", False)
+
+
+def test_exception_after_the_live_write_restores(module, env, monkeypatch):
+    env.live.write_text("old\n")
+    env.stage("new\n")
+
+    def boom(command):
+        raise RuntimeError("unexpected")
+    monkeypatch.setattr(module, "run", boom)
+    with pytest.raises(module.Failure) as err:
+        _activate(module, env)
+    message = str(err.value)
+    assert "old config restored" in message and "RuntimeError: unexpected" in message
+    assert env.live.read_text() == "old\n" and not env.link.exists()
+    monkeypatch.undo()
+    assert _activate(module, env)[0] is True        # the next run activates, not "up to date"
+
+
+def test_interrupt_after_the_live_write_restores_and_propagates(module, env, monkeypatch):
+    env.stage("new\n")
+
+    def interrupted(command):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(module, "run", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        _activate(module, env)
+    assert not env.live.exists() and not env.link.exists()
+
+
+def test_failed_restore_says_the_live_file_is_untested(module, env, monkeypatch):
+    env.live.write_text("old\n")
+    env.stage("bad\n")
+    real = module.write_atomic
+    calls = []
+
+    def second_write_fails(path, data):
+        calls.append(data)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        real(path, data)
+    monkeypatch.setattr(module, "write_atomic", second_write_fails)
+    monkeypatch.setattr(module, "run", lambda command: (1, "syntax error"))
+    with pytest.raises(module.Failure) as err:
+        _activate(module, env)
+    message = str(err.value)
+    assert "restoring the old config failed too (disk full)" in message
+    assert "untested config" in message and "syntax error" in message
+    assert "old config restored" not in message

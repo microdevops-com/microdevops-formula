@@ -34,6 +34,12 @@ recognises the old shape itself, which says more than a version number could.
 
 ### State and rendering corrections
 
+- `appsvc-activate` restores the old config on any error after writing the
+  live file, not only on a failed test or reload, and decodes command output
+  with replacement. Before, a test printing non-UTF-8 bytes made the helper
+  crash after the live write: the new file stayed live untested and the next
+  apply reported it up to date. A restore that fails is now reported as
+  leaving an untested live file.
 - nginx vhosts and php-fpm pools are staged, tested live and rolled back on
   failure ([ADR 0025](docs/decisions/0025-web-configs-staged-and-rolled-back.md)).
   The config is rendered to `/etc/appsvc/staged/<live path>`; the
