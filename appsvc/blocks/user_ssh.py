@@ -52,6 +52,24 @@ def _manage_user(plan, prefix, user):
     return name, group, home
 
 
+def pubkey_write(key_path):
+    """Derive `<key>.pub` from the private key. Through a temp file, so a
+    failing ssh-keygen never truncates a good public key."""
+    key, pub, tmp = (shlex.quote(p) for p in (key_path, key_path + ".pub", key_path + ".pub.tmp"))
+    return "ssh-keygen -y -f {} > {} && mv {} {}".format(key, tmp, tmp, pub)
+
+
+def pubkey_matches(key_path):
+    """True (exit 0) when `<key>.pub` holds the public half of the private key:
+    the `type base64` fields compared, the comment ignored. Missing, empty or
+    stale after a key rotation -> false, so the key is derived again. A key
+    ssh-keygen can't read (e.g. passphrase-protected) derives nothing and
+    never matches: the write then fails loud."""
+    key, pub = shlex.quote(key_path), shlex.quote(key_path + ".pub")
+    return ("derived=$(ssh-keygen -y -f {} | cut -d' ' -f1,2) && [ -n \"$derived\" ] && "
+            "[ \"$derived\" = \"$(cut -d' ' -f1,2 {} 2>/dev/null)\" ]".format(key, pub))
+
+
 def _manage_ssh(plan, prefix, ssh, name, group, home):
     sid = "_".join(prefix + ["ssh"])
     ssh_dir = home.rstrip("/") + "/.ssh"
@@ -68,9 +86,8 @@ def _manage_ssh(plan, prefix, ssh, name, group, home):
         plan.add("file.managed", sid + "_key_" + key_name, name=key_path, user=name, group=group, mode="600",
                  contents=key, require=[("file", sid + "_dir")])
         plan.add("cmd.run", sid + "_pubkey_" + key_name,
-                 name="ssh-keygen -y -f {} > {}".format(key_path, pubkey_path),
-                 cwd=ssh_dir, runas=name,
-                 unless="test -s {}".format(pubkey_path),
+                 name=pubkey_write(key_path), cwd=ssh_dir, runas=name,
+                 unless=pubkey_matches(key_path),
                  require=[("file", sid + "_key_" + key_name)])
 
     if "authorized_keys" in ssh:

@@ -114,6 +114,12 @@ recognises the old shape itself, which says more than a version number could.
   returned, so a unit that then failed `settle` was only checked, not
   restarted, by the next apply. `appsvc-unit` runs from `salt://`, so the
   update itself restarts nothing.
+- `ssh.keys`: `<key>.pub` is derived again whenever it doesn't match the
+  private key (`type base64` compared, comment ignored), not only when it is
+  missing or empty. Before, rotating a private key left the old public key in
+  place. A stale `.pub` is rewritten on the next apply; the write goes through
+  a temp file and the paths are quoted. A passphrase-protected key now fails
+  this state on every apply instead of being skipped once a `.pub` exists.
 - Each php-fpm pool and nginx vhost requires the directories of its own logs,
   and only those. Before, every pool and vhost of an instance required every
   implicitly created log directory (a failed nginx one blocked the php pools),

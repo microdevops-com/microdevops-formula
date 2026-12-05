@@ -106,10 +106,10 @@
   "run",
   "appsvc_rt_ssh_pubkey_id_ed25519",
   {
-   "name": "ssh-keygen -y -f /home/rt/.ssh/id_ed25519 > /home/rt/.ssh/id_ed25519.pub",
+   "name": "ssh-keygen -y -f /home/rt/.ssh/id_ed25519 > /home/rt/.ssh/id_ed25519.pub.tmp && mv /home/rt/.ssh/id_ed25519.pub.tmp /home/rt/.ssh/id_ed25519.pub",
    "cwd": "/home/rt/.ssh",
    "runas": "rt",
-   "unless": "test -s /home/rt/.ssh/id_ed25519.pub",
+   "unless": "derived=$(ssh-keygen -y -f /home/rt/.ssh/id_ed25519 | cut -d' ' -f1,2) && [ -n \"$derived\" ] && [ \"$derived\" = \"$(cut -d' ' -f1,2 /home/rt/.ssh/id_ed25519.pub 2>/dev/null)\" ]",
    "require": [
     {
      "file": "appsvc_rt_ssh_key_id_ed25519"
