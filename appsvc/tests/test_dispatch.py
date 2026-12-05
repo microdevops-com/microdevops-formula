@@ -5,7 +5,7 @@ import subprocess
 import pytest
 import yaml
 
-from appsvc_lib.core import BLOCKS, expand, lift_dir_specs, merge, split_dir_perms
+from appsvc_lib.core import BLOCKS, expand, merge_settings, split_dir_perms
 from appsvc_lib.dispatch import dispatch
 from appsvc_lib.plan import REQUISITE_KEYS, Plan
 from appsvc_lib.release import version_regex
@@ -64,10 +64,12 @@ VM = {"preset": "vmagent", "install_dir": "/opt/vm", "user": {"manage": True, "n
 
 def _settings(name, instance):
     preset = _yaml("presets/{}.yaml".format(instance["preset"])) if "preset" in instance else {}
-    settings = merge(*(lift_dir_specs(layer) for layer in (_yaml("defaults.yaml"), preset, instance)))
-    settings["name"] = name  # as init.sls does
+    settings = merge_settings(_yaml("defaults.yaml"), preset, instance)   # as lib/build.py does
+    settings["name"] = name
     settings = split_dir_perms(settings)
-    # expand, as init.sls does: top-level keys ({install_dir}) join the scope.
+    # One expand with the fixed SCOPE stands in for lib/build.py's two phases.
+    # Of the settings, only the EXPAND_FOLD keys ({install_dir}) and `vars`
+    # join the scope, as in production.
     return expand(settings, dict(SCOPE, name=name))
 
 

@@ -88,8 +88,13 @@ def test_when_pillar_gates_an_instance_and_logs_it():
 
 
 def test_preset_override_from_pillar():
-    states = _build({"instances": {"vm": VMAGENT}, "presets": {"vmagent": {"svc": {"mode": "700"}}}})
-    assert states      # the override merges without breaking the render
+    # svc.args merge by flag (merge_settings): the override replaces one flag
+    # of the bundled preset and keeps the others.
+    override = {"vmagent": {"svc": {"args": {"httpListenAddr": "0.0.0.0:8429"}}}}
+    states = _build({"instances": {"vm": VMAGENT}, "presets": override})
+    unit = [s for s in states if s["id"] == "appsvc_vm_systemd_main_unit"][0]["kwargs"]["contents"]
+    assert "-httpListenAddr=0.0.0.0:8429" in unit and "127.0.0.1:8429" not in unit
+    assert "-remoteWrite.url=http://127.0.0.1:8428/api/v1/write" in unit
 
 
 def test_errors_name_the_instance():
