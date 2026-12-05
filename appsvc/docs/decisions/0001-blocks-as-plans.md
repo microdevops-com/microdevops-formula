@@ -60,8 +60,10 @@
 
 - **Testing:** `build_plan` and every block run in pytest without Salt or
   fakes.
-- **Snapshot test:** `tests/test_golden.py` pins the full emission (ids,
-  kwargs, kwarg order, requisites, order) for 43 cases (WHITEPAPER §9).
+- **Snapshot test:** `tests/test_golden.py` pins the plan (ids, kwargs,
+  kwarg order, requisites, order) for 43 cases (WHITEPAPER §9). It stops
+  before `init.sls:emit`; `tests/test_emit.py` checks the emitter against a
+  real Salt render (added later, codex item 34).
 - **Proof of no behaviour change:**
   - the snapshots were committed on their own, from the old code, before the
     refactor;

@@ -27,6 +27,8 @@ Don't read every document up front. Open the one the task needs.
   deliberate behaviour change regenerates them in the same commit (WHITEPAPER
   §9).
 - Tests: `~/venv/bin/python -m pytest appsvc/tests -q` from the repo root.
+  After changing `init.sls`, also run with `APPSVC_SALT_IMAGE=<docker image
+  with salt-call>` so `tests/test_emit.py` renders through real Salt.
 - Every new pillar key goes into `pillar.example` (a test checks it).
 - A finished TODO item is deleted. A decision worth keeping becomes a new ADR
   (context, decision, rejected alternatives, consequences) plus one index line

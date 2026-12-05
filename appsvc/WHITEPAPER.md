@@ -266,13 +266,22 @@ production path — these presets are not replacements or a migration invitation
 ## 9. Testing
 
 Run `python -m pytest tests/` with PyYAML and requests. The suite covers
-pure planning, shell guards, the whole `build_plan` with a fake ctx, and the full
-emission of `dispatch` (checked for dangling requisites and pinned by the golden
+pure planning, shell guards, the whole `build_plan` with a fake ctx, and the
+plan `dispatch` builds (checked for dangling requisites and pinned by the golden
 snapshots in `tests/golden/`).
 The Redis checker tests also require redis-py.
 
 **Golden snapshots** (`tests/test_golden.py`, `tests/golden/*.json`) record
-every emitted state: id, kwargs, kwarg order, requisites and emission order.
+every planned state: id, kwargs, kwarg order, requisites and plan order. They
+stop at the plan; `init.sls:emit` is not in them.
+
+**The emitter** is checked by `tests/test_emit.py`: it runs
+`state.show_low_sls appsvc` in a Salt container (no network) and requires
+every low chunk to match the plan `build_plan` makes from the same pillar:
+order, ids, functions, kwargs, and `(module, id)` requisites converted to
+`{module: id}`. It needs docker and an image with `salt-call`
+(`APPSVC_SALT_IMAGE=<image>`, e.g. a client repo's `dbuild` image) and is
+skipped without one. Run it when changing `init.sls`.
 
 - **A refactor must leave them untouched.** A diff is a bug.
 - **A deliberate behaviour change regenerates them in the same commit**
