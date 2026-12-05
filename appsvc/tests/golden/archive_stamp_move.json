@@ -73,6 +73,14 @@
    "user": "root",
    "group": "root",
    "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_ar_user"
+    },
+    {
+     "file": "appsvc_ar_user_home"
+    }
+   ],
    "mode": "755"
   }
  ],

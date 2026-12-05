@@ -75,7 +75,7 @@ def check_dirs_outside_sources(dirs_normalized, sources):
 # `user.home` is not here: user.present creates it with the account.
 
 
-def install_dir(plan, prefix, settings):
+def install_dir(plan, prefix, settings, require=()):
     """file.directory settings["install_dir"], owned by the service user
     unless install_dir.{user,group} say otherwise; install_dir.mode if set
     (the directory itself, never recursive). No-op when install_dir is unset.
@@ -87,6 +87,8 @@ def install_dir(plan, prefix, settings):
 
     sid = "_".join(prefix)
     kwargs = dict(name=entry["name"], user=entry["user"], group=entry["group"], makedirs=True)
+    if require:
+        kwargs["require"] = list(require)     # the account it is owned by
     if entry.get("mode"):
         kwargs["mode"] = entry["mode"]
     return [plan.add("file.directory", sid + "_install_dir", **kwargs)]
@@ -98,7 +100,7 @@ def _owner(settings):
     return name, user.get("group", name)
 
 
-def dirs(plan, prefix, settings):
+def dirs(plan, prefix, settings, require=()):
     """Create the writable/working directories in `settings["dirs"]` (a keyed
     map; string shorthand = path). Does not replace `svc.data_dirs`. Raises if a
     dir lies inside a `sources` target. Returns {normalized path: ref}: the
@@ -113,6 +115,8 @@ def dirs(plan, prefix, settings):
     refs = {}
     for key, kwargs in entries:
         state_id = sid + "_" + key
+        if require:
+            kwargs = dict(kwargs, require=list(require))   # the account it is owned by
         refs[posixpath.normpath(kwargs["name"])] = plan.add("file.directory", state_id, **kwargs)
     return refs
 

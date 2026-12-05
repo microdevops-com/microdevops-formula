@@ -199,7 +199,15 @@
    "name": "/opt/rt",
    "user": "rt",
    "group": "rt",
-   "makedirs": true
+   "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_rt_user"
+    },
+    {
+     "file": "appsvc_rt_user_home"
+    }
+   ]
   }
  ],
  [

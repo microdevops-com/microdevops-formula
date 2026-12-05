@@ -55,7 +55,12 @@
    "name": "/opt/ac",
    "user": "vm",
    "group": "vm",
-   "makedirs": true
+   "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_ac_user"
+    }
+   ]
   }
  ],
  [

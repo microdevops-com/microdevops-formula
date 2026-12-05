@@ -75,6 +75,14 @@
    "user": "helium",
    "group": "www-data",
    "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    }
+   ],
    "mode": "750"
   }
  ],
@@ -215,7 +223,15 @@
   {
    "name": "git@gitlab.example.com:g/back.git",
    "target": "/var/www/helium/crm/back",
-   "user": "helium"
+   "user": "helium",
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    }
+   ]
   }
  ],
  [
@@ -225,7 +241,15 @@
   {
    "name": "git@gitlab.example.com:g/front.git",
    "target": "/var/www/helium/crm/front",
-   "user": "helium"
+   "user": "helium",
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    }
+   ]
   }
  ],
  [

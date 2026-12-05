@@ -75,16 +75,18 @@ def _manage_ssh(plan, prefix, ssh, name, group, home):
     ssh_dir = home.rstrip("/") + "/.ssh"
     user_id = "_".join(prefix + ["user"])
 
-    plan.add("file.directory", sid + "_dir", name=ssh_dir, user=name, group=group, mode="700",
-             require=[("user", user_id)])
+    # What a git checkout over SSH uses: the dir, private keys, config and
+    # known_hosts (not authorized_keys, not the derived .pub).
+    refs = [plan.add("file.directory", sid + "_dir", name=ssh_dir, user=name, group=group, mode="700",
+                     require=[("user", user_id)])]
 
     for key_name, key in ssh.get("keys", {}).items():
         check_map_key("ssh.keys", key_name)   # the file name under ~/.ssh
         key_path = ssh_dir + "/" + key_name
         pubkey_path = key_path + ".pub"
 
-        plan.add("file.managed", sid + "_key_" + key_name, name=key_path, user=name, group=group, mode="600",
-                 contents=key, require=[("file", sid + "_dir")])
+        refs.append(plan.add("file.managed", sid + "_key_" + key_name, name=key_path, user=name, group=group,
+                             mode="600", contents=key, require=[("file", sid + "_dir")]))
         plan.add("cmd.run", sid + "_pubkey_" + key_name,
                  name=pubkey_write(key_path), cwd=ssh_dir, runas=name,
                  unless=pubkey_matches(key_path),
@@ -98,11 +100,11 @@ def _manage_ssh(plan, prefix, ssh, name, group, home):
                  require=[("file", sid + "_dir")])
 
     if "config" in ssh:
-        plan.add("file.managed", sid + "_config",
-                 name=ssh_dir + "/config",
-                 user=name, group=group, mode="600",
-                 contents=ssh["config"],
-                 require=[("file", sid + "_dir")])
+        refs.append(plan.add("file.managed", sid + "_config",
+                             name=ssh_dir + "/config",
+                             user=name, group=group, mode="600",
+                             contents=ssh["config"],
+                             require=[("file", sid + "_dir")]))
 
     if "known_hosts" in ssh:
         known = ssh["known_hosts"]
@@ -112,22 +114,26 @@ def _manage_ssh(plan, prefix, ssh, name, group, home):
         for entry in known.get("hosts", []):
             host, port, enc, key = parse_known_host(entry)
 
-            plan.add("ssh_known_hosts.present", sid + "_known_{}_{}_{}".format(host, port, enc),
-                     name=host, port=port, enc=enc, key=key, config=config,
-                     user=name, hash_known_hosts=False, timeout=timeout,
-                     require=[("file", sid + "_dir")])
+            refs.append(plan.add("ssh_known_hosts.present", sid + "_known_{}_{}_{}".format(host, port, enc),
+                                 name=host, port=port, enc=enc, key=key, config=config,
+                                 user=name, hash_known_hosts=False, timeout=timeout,
+                                 require=[("file", sid + "_dir")]))
+    return refs
 
 
 def user_and_ssh(plan, prefix, settings):
     """Manage the service's system user/group and (optionally) its SSH
     identity. A no-op unless `user.manage` is true - appsvc instances that run
-    as root or an externally-managed user simply omit/disable this block."""
+    as root or an externally-managed user simply omit/disable this block.
+
+    Returns (account refs, ssh refs): the user and its home, for whatever is
+    owned by or runs as the account; the SSH identity a checkout uses."""
 
     user = settings.get("user", {})
     ssh = settings.get("ssh", {})
 
     if not user.get("manage", False):
-        return
+        return [], []
 
     name, group, home = _manage_user(plan, prefix, user)
     refs = [("user", "_".join(prefix + ["user"]))]
@@ -144,6 +150,5 @@ def user_and_ssh(plan, prefix, settings):
         plan.add("file.directory", home_id, **kwargs)
         refs.append(("file", home_id))
 
-    if ssh:
-        _manage_ssh(plan, prefix, ssh, name, group, home)
-    return refs
+    ssh_refs = _manage_ssh(plan, prefix, ssh, name, group, home) if ssh else []
+    return refs, ssh_refs

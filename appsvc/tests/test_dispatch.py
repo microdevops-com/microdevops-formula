@@ -472,3 +472,35 @@ def test_config_inside_install_dir_waits_for_the_extraction():
     # config filtered alone: no fetch selected, nothing to wait for
     _, alone = _states(_emit_plan((("vm", instance),), ["config"]))["file", "appsvc_vm_config_inside"]
     assert "require" not in alone
+
+
+# ── account and SSH identity ──────────────────────────────────────────────────
+
+SSH = {"keys": {"deploy": "PRIVATE"}, "config": "IdentityFile ~/.ssh/deploy\n",
+       "authorized_keys": ["ssh-ed25519 AAAA x"],
+       "known_hosts": {"hosts": ["gitlab.example.com:22:ssh-ed25519:AAAA"]}}
+
+
+def test_dirs_and_checkouts_wait_for_the_account_and_its_ssh_identity():
+    states = _emit_instances(None, [("app", dict(APP, ssh=SSH))])
+    account = [("user", "appsvc_app_user"), ("file", "appsvc_app_user_home")]
+    assert states[("file", "appsvc_app_install_dir")][1]["require"] == account
+    assert states[("file", "appsvc_app_dir_php_log")][1]["require"] == account
+    identity = [("file", "appsvc_app_ssh_dir"), ("file", "appsvc_app_ssh_key_deploy"),
+                ("file", "appsvc_app_ssh_config"),
+                ("ssh_known_hosts", "appsvc_app_ssh_known_gitlab.example.com_22_ssh-ed25519")]
+    for key in ("back", "front"):
+        _, kwargs = states[("git", "appsvc_app_source_" + key)]
+        assert kwargs["require"] == account + identity
+    # a clone uses neither the derived public key nor authorized_keys
+    require = states[("git", "appsvc_app_source_back")][1]["require"]
+    assert ("cmd", "appsvc_app_ssh_pubkey_deploy") not in require
+    assert ("file", "appsvc_app_ssh_authorized_keys") not in require
+    assert dangling(states) == []
+
+
+def test_filtered_out_user_adds_no_requisites():
+    states = _emit_instances({"sources", "dirs", "install_dir"}, [("app", dict(APP, ssh=SSH))])
+    assert "require" not in states[("git", "appsvc_app_source_back")][1]
+    assert "require" not in states[("file", "appsvc_app_install_dir")][1]
+    assert dangling(states) == []

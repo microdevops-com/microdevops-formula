@@ -75,6 +75,14 @@
    "user": "helium",
    "group": "www-data",
    "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    }
+   ],
    "mode": "750"
   }
  ],
@@ -152,6 +160,14 @@
    "user": "root",
    "group": "root",
    "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_vm_user"
+    },
+    {
+     "file": "appsvc_vm_user_home"
+    }
+   ],
    "mode": "755"
   }
  ]

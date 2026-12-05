@@ -41,13 +41,15 @@ def dispatch(plan, prefix, settings, blocks=None, web=None):
     skipped = set(BLOCKS) - blocks if blocks is not None else set()
 
     prepared = []
-    if on("user"):
-        prepared += user_and_ssh(plan, prefix, settings) or []
+    # The account and its SSH identity: what owns the directories and runs the
+    # checkouts must exist as declared, or those don't run.
+    account, ssh_refs = user_and_ssh(plan, prefix, settings) if on("user") else ([], [])
+    prepared += account
     if on("install_dir"):
-        prepared += install_dir(plan, prefix, settings) or []
+        prepared += install_dir(plan, prefix, settings, require=account) or []
     dir_refs = {}
     if on("dirs"):
-        dir_refs = dirs(plan, prefix, settings)
+        dir_refs = dirs(plan, prefix, settings, require=account)
         prepared += list(dir_refs.values())
 
     changed = []
@@ -61,7 +63,7 @@ def dispatch(plan, prefix, settings, blocks=None, web=None):
         if on("shell_env"):
             prepared += env_sh(plan, prefix, settings, runtimes["env_sh"]) or []
 
-    source_refs = sources(plan, prefix, settings) if on("sources") else {}
+    source_refs = sources(plan, prefix, settings, require=account + ssh_refs) if on("sources") else {}
     changed += list(source_refs.values())
 
     # Fetch before config: a config file inside install_dir requires the

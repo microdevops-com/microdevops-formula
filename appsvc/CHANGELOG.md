@@ -114,6 +114,12 @@ recognises the old shape itself, which says more than a version number could.
   returned, so a unit that then failed `settle` was only checked, not
   restarted, by the next apply. `appsvc-unit` runs from `salt://`, so the
   update itself restarts nothing.
+- `install_dir` and the `dirs` entries require the managed user (and its
+  home); `sources` checkouts require the user and its SSH identity (`.ssh`,
+  private keys, `ssh.config`, `known_hosts`). Before, they ran on declaration
+  order alone: a failed `user.present` or key update still let them run as an
+  account with stale groups or an old key. Requisites only; with `user`
+  filtered out nothing changes.
 - `rabbitmq_check` config validation (`--check-config` and start-up) rejects
   an API URL with no hostname or an unusable port (`https://localhost:abc`,
   `:99999`), naming the exact key (`rabbitmq.url`, `rabbitmq.auto_urls[2]`).

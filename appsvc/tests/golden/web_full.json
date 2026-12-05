@@ -55,7 +55,12 @@
    "name": "/var/www/w",
    "user": "w",
    "group": "w",
-   "makedirs": true
+   "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_w_user"
+    }
+   ]
   }
  ],
  [

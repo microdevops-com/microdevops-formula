@@ -49,7 +49,7 @@ def git_source_state(key, source, user_name):
     return ("cloned" if once else "latest"), kwargs
 
 
-def sources(plan, prefix, settings):
+def sources(plan, prefix, settings, require=()):
     """Clone/update the git checkouts declared in `settings["sources"]` (a keyed
     map; see pillar.example). `once: true` -> git.cloned (clone if
     missing, never update); otherwise git.latest.
@@ -57,7 +57,10 @@ def sources(plan, prefix, settings):
     Returns {key: ("git", <state id>)} - a dict, not a list, because commands'
     `onchanges: [sources:<key>]` needs per-key refs. dispatch also folds the
     values into the `changed` list so a daemon deployed from git restarts when
-    its code changes. Returns {} when there are no sources."""
+    its code changes. Returns {} when there are no sources.
+
+    `require`: the account and its SSH identity (user_and_ssh), so a
+    checkout never runs as a half-set-up user or with a stale key."""
     entries = settings.get("sources") or {}
     sid = "_".join(prefix + ["source"])
     user_name = (settings.get("user") or {}).get("name", "root")
@@ -65,6 +68,8 @@ def sources(plan, prefix, settings):
     refs = {}
     for key, source in entries.items():
         fn, kwargs = git_source_state(key, source, user_name)
+        if require:
+            kwargs["require"] = list(require)
         state_id = sid + "_" + key
         if fn == "latest":
             refs[key] = plan.add("git.latest", state_id, **kwargs)
