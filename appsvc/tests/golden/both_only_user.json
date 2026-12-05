@@ -113,5 +113,22 @@
     "vm"
    ]
   }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_vm_user_home",
+  {
+   "name": "/opt/services/t",
+   "user": "root",
+   "group": "root",
+   "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_vm_user"
+    }
+   ],
+   "mode": "755"
+  }
  ]
 ]

@@ -18,7 +18,7 @@
 import yaml
 
 from salt://appsvc/compat.py import check_compat
-from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, PILLAR_MISSING, pillar_gate, resolve_pillar_refs, append_at_path, check_dir_isolation, check_install_dir_set, check_layer_keys, check_no_install_dir_used, check_vars, collect_scrape_jobs, expand, join_args, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
+from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, PILLAR_MISSING, pillar_gate, resolve_pillar_refs, append_at_path, check_dir_isolation, check_svc_root_owned, check_install_dir_set, check_layer_keys, check_no_install_dir_used, check_vars, collect_scrape_jobs, expand, join_args, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
 from salt://appsvc/lib/release.py import expand_release_phase, fetch_target, normalize_osarch
 from salt://appsvc/lib/runtimes.py import RUNTIME_PLACEHOLDERS, runtime_paths
 from salt://appsvc/lib/systemd.py import check_unit_names, systemd_plan
@@ -240,6 +240,7 @@ def build_plan(ctx):
     # A user in the group that guards another instance's 750 home/install_dir
     # (typically www-data) could read it.
     check_dir_isolation(expanded)
+    check_svc_root_owned(expanded)
     web_plans = {}
     if selected and (blocks is None or blocks & {"nginx", "php_fpm", "logrotate"}):
         web_plans = {name: web_plan(settings, name, blocks) for name, settings in expanded.items()}

@@ -10,6 +10,7 @@ from appsvc_lib.core import (
     check_dir_isolation,
     check_install_dir_set,
     check_no_install_dir_used,
+    check_svc_root_owned,
     check_map_key,
     collect_scrape_jobs,
     deep_format,
@@ -587,7 +588,7 @@ def test_home_perms_need_managed_user():
     with pytest.raises(ValueError, match="user.manage"):
         _site(home=dict(LOCK), manage=False)
     with pytest.raises(ValueError, match="unknown key"):
-        _site(home={"name": "/x", "user": "root"})
+        _site(home={"name": "/x", "owner": "root"})
 
 
 def test_check_dir_isolation():
@@ -609,6 +610,57 @@ def test_check_dir_isolation_primary_group():
     c = split_dir_perms({"user": {"manage": True, "name": "c", "group": "www-data"}})
     with pytest.raises(ValueError, match="c: user c is in group www-data, which guards a install_dir"):
         check_dir_isolation({"a": a, "c": c})
+
+
+def _svc_site(install_dir, home=None, user="svc", manage=True, svc=None):
+    settings = _site(user, home=home, install_dir=install_dir, manage=manage)
+    settings["svc"] = {"source": "https://x/a.tar.gz"} if svc is None else svc
+    return settings
+
+
+ROOT = {"user": "root", "group": "root"}
+
+
+def test_home_user_key_sets_the_home_owner():
+    settings = _site(home={"name": "/opt/services/t", "user": "root", "group": "root", "mode": "755"})
+    assert dir_perms(settings)["home"] == {"name": "/opt/services/t", "user": "root",
+                                           "group": "root", "mode": "755"}
+    # and stays the instance user's when not given
+    assert dir_perms(_site(home=dict(LOCK)))["home"]["user"] == "helium"
+
+
+def test_svc_root_owned_rejects_user_owned_install_dir():
+    with pytest.raises(ValueError, match=r"(?s)0023.*a: install_dir /opt/a is owned by svc.*user: root"):
+        check_svc_root_owned({"a": _svc_site("/opt/a")})
+
+
+def test_svc_root_owned_rejects_install_dir_in_user_owned_home():
+    for home in ({"name": "/opt/services/t", "group": "g"}, {"name": "/opt/services/t", "mode": "755"}):
+        with pytest.raises(ValueError, match="a: install_dir /opt/services/t/a is inside the home /opt/services/t"):
+            check_svc_root_owned({"a": _svc_site({"name": "/opt/services/t/a", **ROOT}, home=home)})
+    # install_dir == the home
+    with pytest.raises(ValueError, match="a: install_dir /opt/a is owned by svc"):
+        check_svc_root_owned({"a": _svc_site("/opt/a", home={"name": "/opt/a", "group": "g"})})
+    # the default home /home/<user> of a managed user
+    with pytest.raises(ValueError, match="inside the home /home/svc"):
+        check_svc_root_owned({"a": _svc_site({"name": "/home/svc/app", **ROOT})})
+
+
+def test_svc_root_owned_accepts_root_chain_and_other_shapes():
+    ok = _svc_site({"name": "/opt/services/t/a", **ROOT},
+                   home={"name": "/opt/services/t", **ROOT, "mode": "755"})
+    check_svc_root_owned({"a": ok})
+    check_svc_root_owned({"a": _svc_site("/opt/a", user="root", manage=False)})       # root instance
+    check_svc_root_owned({"a": _svc_site("/opt/a", svc={})})                           # no svc: app-style
+    check_svc_root_owned({"a": _svc_site({"name": "/var/www/a", **ROOT}, manage=False, home="/opt/other")})
+    outside = _svc_site({"name": "/opt/x/a", **ROOT}, home={"name": "/opt/services/t", "group": "g"})
+    check_svc_root_owned({"a": outside})                                               # home elsewhere
+
+
+def test_svc_root_owned_names_every_instance():
+    with pytest.raises(ValueError) as err:
+        check_svc_root_owned({"a": _svc_site("/opt/a"), "b": _svc_site("/opt/b")})
+    assert "a: install_dir" in str(err.value) and "b: install_dir" in str(err.value)
 
 
 def _layered(*layers):

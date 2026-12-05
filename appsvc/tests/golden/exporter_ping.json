@@ -1,5 +1,17 @@
 [
  [
+  "cmd",
+  "run",
+  "appsvc_exporter_ping_root_chain",
+  {
+   "name": "echo 'appsvc: /opt/ping is not in a root-owned chain: a component is not owned by root or is group/world-writable, so its owner could replace what root installs or runs (docs/decisions/0023-root-never-runs-user-controlled-files.md)' >&2; exit 1",
+   "shell": "/bin/bash",
+   "onlyif": [
+    "/bin/bash -c 'bad() { local p=$1 s u m; case $p in /*) ;; *) return 0;; esac; while :; do if [ -L \"$p\" ]; then u=$(stat -c %u -- \"$p\") || return 0; [ \"$u\" = 0 ] || return 0; elif [ -e \"$p\" ]; then s=$(stat -c \"%u %a\" -- \"$p\") || return 0; u=${s% *}; m=${s#* }; [ \"$u\" = 0 ] || return 0; [ $((8#$m & 8#22)) -eq 0 ] || return 0; fi; [ \"$p\" = / ] && return 1; p=$(dirname -- \"$p\"); done; }; for d in \"$@\"; do bad \"$d\" && exit 0; bad \"$(realpath -m -- \"$d\")\" && exit 0; done; exit 1' bash /opt/ping"
+   ]
+  }
+ ],
+ [
   "file",
   "managed",
   "appsvc_exporter_ping_archive",
@@ -20,6 +32,9 @@
    "require": [
     {
      "file": "appsvc_exporter_ping_archive"
+    },
+    {
+     "cmd": "appsvc_exporter_ping_root_chain"
     }
    ],
    "unless": [

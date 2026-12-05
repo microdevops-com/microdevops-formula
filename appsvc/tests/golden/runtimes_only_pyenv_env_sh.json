@@ -185,7 +185,8 @@
     {
      "file": "appsvc_rt_requirements"
     }
-   ]
+   ],
+   "runas": "rt"
   }
  ]
 ]

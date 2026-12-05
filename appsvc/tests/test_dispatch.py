@@ -188,8 +188,10 @@ def test_home_and_install_dir_permissions():
     _, app = states[("file", "appsvc_app_install_dir")]
     assert (app["group"], app["mode"]) == ("www-data", "750")
     _, vm = states[("file", "appsvc_vm_install_dir")]
-    assert (vm["user"], vm["group"]) == ("vm", "vm") and "mode" not in vm
-    assert ("file", "appsvc_vm_user_home") not in states
+    # the vmagent preset: root-owned install_dir and home (ADR 0023)
+    assert (vm["user"], vm["group"], vm["mode"]) == ("root", "root", "755")
+    _, vm_home = states[("file", "appsvc_vm_user_home")]
+    assert (vm_home["name"], vm_home["user"], vm_home["group"], vm_home["mode"]) == ("/opt/services/t", "root", "root", "755")
 
 
 def test_systemd_and_post_commands_require_successful_preparation():
@@ -371,3 +373,16 @@ def test_commands_reject_an_empty_runas(runas):
     app = dict(APP, commands={"bad": {"cmd": "true", "runas": runas}})
     with pytest.raises(ValueError, match="commands:bad: `runas` must be a user name"):
         _emit_instances(None, [("app", app)])
+
+
+def test_bundled_svc_presets_pass_the_root_owned_rule():
+    import glob
+    from appsvc_lib.core import check_svc_root_owned
+    names = sorted(os.path.basename(f)[:-5] for f in glob.glob(os.path.join(os.path.dirname(__file__), "..", "presets", "*.yaml")))
+    checked = []
+    for name in names:
+        settings = _settings("x", {"preset": name})
+        if settings.get("svc"):
+            check_svc_root_owned({"x": settings})
+            checked.append(name)
+    assert len(checked) == 12

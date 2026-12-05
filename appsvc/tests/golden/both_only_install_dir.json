@@ -17,9 +17,10 @@
   "appsvc_vm_install_dir",
   {
    "name": "/opt/vm",
-   "user": "vm",
-   "group": "vm",
-   "makedirs": true
+   "user": "root",
+   "group": "root",
+   "makedirs": true,
+   "mode": "755"
   }
  ]
 ]

@@ -47,9 +47,11 @@ def python_venv(plan, prefix, settings, fetch_refs=()):
 
     paths = venv_requirement_paths(venv, install_dir)
 
-    # The helper runs as Salt's execution account, usually root. Keep the
-    # venv under a directory the service account can read and traverse without
-    # write access. Use svc.data_dirs for service-writable data.
+    # The helper runs pip and the venv's interpreters, which the instance user
+    # can replace, so it runs as that user (ADR 0023): root never executes
+    # code from a path the service account controls. The venv directory must
+    # therefore be writable by that user. The requirements file is written as
+    # root and only read by the helper.
     require = list(fetch_refs)
     if venv.get("pkgs"):
         # Guarded: an operator whose base state already installs python3-venv
@@ -84,7 +86,11 @@ def python_venv(plan, prefix, settings, fetch_refs=()):
         args.append("--upgrade-pip")
     if not venv.get("recreate_on_change", True):
         args.append("--no-recreate-on-change")
+    extra = {}
+    runas = (settings.get("user") or {}).get("name")
+    if runas and runas != "root":
+        extra["runas"] = runas
     run_script(plan, sid + "_venv", "appsvc_venv/appsvc_venv.py", " ".join(shlex.quote(a) for a in args),
-               require=require)
+               require=require, **extra)
 
     return [("cmd", sid + "_venv")]

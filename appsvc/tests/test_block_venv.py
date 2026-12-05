@@ -1,6 +1,7 @@
 import pytest
 
-from appsvc_blocks.venv import VENV_INLINE_REQUIREMENTS_NAME, venv_requirement_paths
+from appsvc_blocks.venv import VENV_INLINE_REQUIREMENTS_NAME, python_venv, venv_requirement_paths
+from appsvc_lib.plan import Plan
 
 
 def test_venv_requirement_paths_inline_only():
@@ -31,3 +32,21 @@ def test_venv_requirement_paths_raises_when_both_empty():
 def test_venv_requirement_paths_strips_trailing_slash_on_install_dir():
     paths = venv_requirement_paths({"requirements": ["redis>=4.2"]}, "/opt/app/")
     assert paths == ["/opt/app/" + VENV_INLINE_REQUIREMENTS_NAME]
+
+
+def _venv_state(user):
+    plan = Plan()
+    settings = {"install_dir": "/opt/app", "user": user,
+                "venv": {"manage": True, "dir": "/opt/app/venv", "requirements": ["x"], "pkgs": []}}
+    python_venv(plan, ["app"], settings)
+    (state,) = [e for e in plan.states if e["id"] == "app_venv"]
+    return state["kwargs"]
+
+
+def test_venv_helper_runs_as_the_instance_user():
+    assert _venv_state({"name": "app"})["runas"] == "app"
+
+
+def test_venv_helper_has_no_runas_for_root():
+    assert "runas" not in _venv_state({"name": "root"})
+    assert "runas" not in _venv_state({})

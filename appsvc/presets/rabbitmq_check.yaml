@@ -19,7 +19,13 @@
 #     "https://{pillar:rabbitmq:management_domain}:{pillar:rabbitmq:management_port}"}}}}
 
 type: rabbitmq_check
-install_dir: "/opt/services/{type}/{name}"
+# Program files are root-owned and so is every directory above them (ADR 0023):
+# the service user must not be able to replace what root installs or runs.
+install_dir:
+  name: "/opt/services/{type}/{name}"
+  user: root
+  group: root
+  mode: "755"
 when_pillar:
   - rabbitmq:admin:name
   - rabbitmq:admin:password

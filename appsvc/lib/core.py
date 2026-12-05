@@ -389,7 +389,7 @@ def user_home(user):
 # render {install_dir} as its repr).
 
 INSTALL_DIR_KEYS = ("name", "user", "group", "mode")
-HOME_KEYS = ("name", "group", "mode")
+HOME_KEYS = ("name", "user", "group", "mode")
 _MODE_RE = re.compile(r"^0?[0-7]{3}$")
 
 
@@ -575,6 +575,43 @@ def check_dir_isolation(expanded):
                                     instance_name, name, group, ", ".join(others), group))
     if problems:
         raise ValueError("appsvc: directory isolation broken:\n  " + "\n  ".join(problems))
+
+
+def check_svc_root_owned(expanded):
+    """An instance with `svc` has program files that root installs and, via
+    the guard states, relies on staying root-owned (ADR 0023): its install_dir
+    must be owned by root, and must not lie in a managed home the service user
+    owns - that user could rename or replace anything below it. Raise naming
+    each offending instance and the fix. Instances without svc, or without an
+    install_dir, are not checked."""
+    problems = []
+    for instance_name, settings in sorted(expanded.items()):
+        if not settings.get("svc") or not settings.get("install_dir"):
+            continue
+        perms = dir_perms(settings)
+        entry = perms["install_dir"]
+        if entry["user"] != "root":
+            problems.append("{}: install_dir {} is owned by {} but holds program files that root "
+                            "installs".format(instance_name, entry["name"], entry["user"]))
+            continue
+        home = perms.get("home")
+        if not home and (settings.get("user") or {}).get("manage"):
+            user = settings["user"]
+            home = {"name": user_home(user), "user": user.get("name", "root")}
+        if home and home["user"] != "root":
+            path = entry["name"].rstrip("/")
+            home_path = home["name"].rstrip("/")
+            if path == home_path or path.startswith(home_path + "/"):
+                problems.append("{}: install_dir {} is inside the home {} owned by {}".format(
+                    instance_name, entry["name"], home["name"], home["user"]))
+    if problems:
+        raise ValueError(
+            "appsvc: root must not run or write into paths the service user controls "
+            "(docs/decisions/0023-root-never-runs-user-controlled-files.md):\n  "
+            + "\n  ".join(problems)
+            + "\nFix: set install_dir: {name: ..., user: root, group: root}; set user.home: "
+              "{user: root, group: root, mode: \"755\"} when install_dir lies in the managed home; "
+              "move what the service writes to svc.data_dirs / dirs")
 
 
 # ── keyed-map keys ────────────────────────────────────────────────────────────

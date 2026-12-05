@@ -5,11 +5,23 @@
 # archive-only preset shape. Exporter presets use `exporter_<name>` identity.
 
 type: exporter_node
-install_dir: "/opt/services/{type}/{name}"
+# Program files are root-owned and so is every directory above them (ADR 0023):
+# the service user must not be able to replace what root installs or runs.
+install_dir:
+  name: "/opt/services/{type}/{name}"
+  user: root
+  group: root
+  mode: "755"
 
 user:
   manage: true
-  home: "/opt/services/{type}"
+  # The parent of install_dir: root-owned too, or the service user could rename
+  # install_dir. The service writes only to its declared data dirs.
+  home:
+    name: "/opt/services/{type}"
+    user: root
+    group: root
+    mode: "755"
   name: exporter_node
   group: exporter_node
 
