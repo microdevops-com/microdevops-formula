@@ -1,6 +1,6 @@
 # vim: set ft=python:
 
-from salt://appsvc/lib/core.py import dir_perms, user_home
+from salt://appsvc/lib/core.py import check_map_key, dir_perms, user_home
 
 import shlex
 
@@ -61,6 +61,7 @@ def _manage_ssh(plan, prefix, ssh, name, group, home):
              require=[("user", user_id)])
 
     for key_name, key in ssh.get("keys", {}).items():
+        check_map_key("ssh.keys", key_name)   # the file name under ~/.ssh
         key_path = ssh_dir + "/" + key_name
         pubkey_path = key_path + ".pub"
 

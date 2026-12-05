@@ -11,7 +11,7 @@ import fnmatch
 import posixpath
 import re
 
-from salt://appsvc/lib/core.py import _KEY_RE, _check_unknown_keys, check_map_key, deep_format, merge
+from salt://appsvc/lib/core.py import _check_unknown_keys, check_map_key, is_safe_key, deep_format, merge
 
 
 # ── php-fpm ───────────────────────────────────────────────────────────────────
@@ -112,9 +112,10 @@ def normalize_php_pools(pools, instance_name, user_name, user_group, defaults=No
                              "got {!r}".format(key, version))
 
         name = deep_format(item.get("name", "{}_{}".format(instance_name, key)), {"pool": key})
-        if not isinstance(name, str) or not _KEY_RE.match(name):
+        if not is_safe_key(name):
             raise ValueError("php_fpm.pools:{}: invalid `name` {!r} - it becomes the pool "
-                             "section and file name, allowed characters are [A-Za-z0-9_.-]"
+                             "section and file name, allowed characters are [A-Za-z0-9_.-], "
+                             "not \".\" or \"..\""
                              .format(key, name))
         item = deep_format(item, {"pool": key, "pool_name": name, "php_version": version})
 
@@ -201,10 +202,10 @@ def normalize_nginx_vhosts(nginx, instance_name):
         item = merge(defaults, _entry("nginx.vhosts", key, item, NGINX_VHOST_KEYS))
 
         name = deep_format(item.get("name", "{}_{}".format(instance_name, key)), {"vhost": key})
-        if not isinstance(name, str) or not _KEY_RE.match(name):
+        if not is_safe_key(name):
             raise ValueError("nginx.vhosts:{}: invalid `name` {!r} - it becomes the file, "
                              "upstream, ACME and log name, allowed characters are "
-                             "[A-Za-z0-9_.-]".format(key, name))
+                             "[A-Za-z0-9_.-], not \".\" or \"..\"".format(key, name))
         item = deep_format(item, {"vhost": key, "vhost_name": name})
         log = _log_map("nginx.vhosts", key, item, NGINX_LOG_KEYS)
 

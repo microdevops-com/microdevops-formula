@@ -80,7 +80,7 @@ appsvc:
 
   instances:                    # required: one entry per instance
 
-    example:                    # required: the instance key ({name}) - [A-Za-z0-9_.-]
+    example:                    # required: the instance key ({name}) - [A-Za-z0-9_.-], not "." or ".."
 
       # ── identity ──────────────────────────────────────────────────────────────
       # preset: vmagent         # optional, default none (everything from here). A

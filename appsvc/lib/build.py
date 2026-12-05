@@ -18,7 +18,7 @@
 import yaml
 
 from salt://appsvc/compat.py import check_compat
-from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, PILLAR_MISSING, pillar_gate, resolve_pillar_refs, append_at_path, check_dir_isolation, check_svc_root_owned, check_install_dir_set, check_layer_keys, check_no_install_dir_used, check_vars, collect_scrape_jobs, expand, join_args, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
+from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, PILLAR_MISSING, check_map_key, pillar_gate, resolve_pillar_refs, append_at_path, check_dir_isolation, check_svc_root_owned, check_install_dir_set, check_layer_keys, check_no_install_dir_used, check_vars, collect_scrape_jobs, expand, join_args, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
 from salt://appsvc/lib/release.py import expand_release_phase, fetch_target, normalize_osarch
 from salt://appsvc/lib/runtimes.py import RUNTIME_PLACEHOLDERS, runtime_paths
 from salt://appsvc/lib/systemd.py import check_unit_names, systemd_plan
@@ -109,6 +109,13 @@ def build_plan(ctx):
     # or empty is dropped here, as if it weren't in pillar - no states, no unit-name
     # or scrape participation, and nothing it deployed earlier is removed. Old-shape
     # checks above still cover it.
+    # Every instance, before gating and filtering: the key is {name} in paths
+    # (install_dir, logrotate, vhost/pool names) and the preset key is {type}.
+    for instance_name, instance in instances.items():
+        check_map_key("appsvc:instances", instance_name)
+        if (instance or {}).get("preset") is not None:
+            check_map_key("appsvc:instances:{}: preset".format(instance_name), instance["preset"])
+
     gated = {}
     for instance_name, instance in instances.items():
         instance = instance or {}
@@ -172,6 +179,7 @@ def build_plan(ctx):
         if no_install_dir:
             settings.pop("install_dir")
         settings.setdefault("type", preset_name or instance_name)
+        check_map_key("appsvc:instances:{}: type".format(instance_name), settings["type"])
 
         identity = dict(
             name=instance_name,

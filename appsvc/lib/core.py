@@ -626,17 +626,25 @@ def check_svc_root_owned(expanded):
 
 
 # ── keyed-map keys ────────────────────────────────────────────────────────────
-# The key of sources/dirs/cron entries becomes part of a Salt state ID (and, for
-# cron, of the crontab identifier), so restrict its charset.
+# Instance, preset and map keys (and explicit vhost/pool names) become part of
+# Salt state IDs, crontab identifiers and file paths ({name}, {type},
+# {confname}, ~/.ssh/<key>, /etc/nginx/htpasswd/<name>), so each must be one
+# safe path component: no "/", and not "." or "..".
 
 _KEY_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
+def is_safe_key(key):
+    """True for a non-empty [A-Za-z0-9_.-]+ string other than "." and ".."."""
+    return isinstance(key, str) and bool(_KEY_RE.match(key)) and key not in (".", "..")
+
+
 def check_map_key(what, key):
-    """Raise ValueError unless `key` is a non-empty [A-Za-z0-9_.-]+ string."""
-    if not isinstance(key, str) or not _KEY_RE.match(key):
-        raise ValueError("{}: invalid key {!r} - keys become part of a state ID, "
-                         "allowed characters are [A-Za-z0-9_.-]".format(what, key))
+    """Raise ValueError unless `key` is_safe_key."""
+    if not is_safe_key(key):
+        raise ValueError("{}: invalid key {!r} - keys become part of state IDs and file "
+                         "paths: allowed characters are [A-Za-z0-9_.-], not \".\" or \"..\""
+                         .format(what, key))
     return key
 
 

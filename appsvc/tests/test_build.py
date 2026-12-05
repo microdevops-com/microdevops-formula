@@ -101,3 +101,66 @@ def test_missing_subtree_is_an_empty_plan():
     assert _build({}) == []
     assert build_plan({"appsvc": None, "pillar_lookup": lambda path: PILLAR_MISSING, "grains": GRAINS,
                        "load_file": load_file, "log": Log()}) == []
+
+
+# ── keys that become path components (codex item 6) ───────────────────────────
+
+BAD_KEYS = ["a/b", "..", ".", "", "a b"]
+PLAIN = {"install_dir": "/srv/x"}
+
+
+@pytest.mark.parametrize("key", BAD_KEYS)
+def test_instance_key_must_be_a_safe_path_component(key):
+    # No units, no preset: nothing else would look at the key.
+    with pytest.raises(ValueError, match="appsvc:instances: invalid key"):
+        _build({"instances": {key: dict(PLAIN)}})
+
+
+def test_bad_instance_key_fails_even_when_filtered_out_or_gated():
+    with pytest.raises(ValueError, match=r"invalid key '\.\.'"):
+        _build({"instances": {"shop": SHOP, "..": dict(PLAIN)}, "filter": "name: shop"})
+    with pytest.raises(ValueError, match=r"invalid key '\.\.'"):
+        _build({"instances": {"..": dict(PLAIN, when_pillar="nope:missing")}})
+
+
+@pytest.mark.parametrize("instance, match", [
+    ({"preset": "../vmagent"}, "x: preset: invalid key"),
+    ({"preset": 5}, "x: preset: invalid key"),
+    (dict(PLAIN, type=".."), "x: type: invalid key"),
+])
+def test_preset_and_type_are_safe_path_components(instance, match):
+    with pytest.raises(ValueError, match=match):
+        _build({"instances": {"x": instance}})
+
+
+@pytest.mark.parametrize("section, entry", [
+    ("config", {"name": "/srv/x/{confname}", "contents": "x"}),
+    ("commands", {"cmd": "true"}),
+])
+@pytest.mark.parametrize("key", ["..", "a/b"])
+def test_config_and_command_keys_are_checked(section, entry, key):
+    with pytest.raises(ValueError, match="{}: invalid key".format(section)):
+        _build({"instances": {"x": dict(PLAIN, **{section: {key: entry}})}})
+
+
+@pytest.mark.parametrize("key", ["..", "a/b", "."])
+def test_ssh_key_names_are_checked(key):
+    instance = dict(PLAIN, user={"manage": True, "name": "x"}, ssh={"keys": {key: "PRIVATE"}})
+    with pytest.raises(ValueError, match="ssh.keys: invalid key"):
+        _build({"instances": {"x": instance}})
+
+
+@pytest.mark.parametrize("section, name", [("vhost", ".."), ("pool", "..")])
+def test_explicit_web_names_reject_dot_dot(section, name):
+    if section == "vhost":
+        web = {"nginx": {"manage": True, "vhosts": {"v": {"name": name, "names": ["a.example"],
+                                                           "upstream": "127.0.0.1:1"}}}}
+    else:
+        web = {"php_fpm": {"pools": {"p": {"name": name, "version": "8.3"}}}}
+    with pytest.raises(ValueError, match=r"invalid `name` '\.\.'"):
+        _build({"instances": {"x": dict(PLAIN, **web)}})
+
+
+def test_dotted_keys_stay_valid():
+    _build({"instances": {"a.b-c_1": dict(PLAIN, config={"x.yaml": {"name": "/srv/x/{confname}",
+                                                                     "contents": "x"}})}})

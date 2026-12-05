@@ -6,7 +6,7 @@ import json
 
 import yaml
 
-from salt://appsvc/lib/core.py import absolute_path, deep_format, sources_containing
+from salt://appsvc/lib/core.py import absolute_path, check_map_key, deep_format, sources_containing
 
 # Renders the instance's config file(s) from `settings["config"]`, a dict of
 # named entries each describing one file. The entry's key is available as
@@ -89,6 +89,7 @@ def config_files(plan, prefix, settings, source_refs=None):
     changed = []
 
     for key, item in config.items():
+        check_map_key("config", key)   # {confname} in file paths
         if not isinstance(item, dict) or "name" not in item:
             continue
 

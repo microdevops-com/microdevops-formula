@@ -1,5 +1,7 @@
 # vim: set ft=python:
 
+from salt://appsvc/lib/core.py import check_map_key
+
 # Pure selection logic for the commands block (`commands`, `onchanges`).
 
 
@@ -11,6 +13,7 @@ def select_commands(commands, phase, settings):
     """
     selected = []
     for name, item in (commands or {}).items():
+        check_map_key("commands", name)   # part of the state ID
         if not isinstance(item, dict) or "cmd" not in item:
             continue
         if item.get("phase", "post") != phase:

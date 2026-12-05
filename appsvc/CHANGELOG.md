@@ -72,6 +72,12 @@ recognises the old shape itself, which says more than a version number could.
   group is the instance's default group: two users sharing primary group
   `www-data` with `750` directories now fail the render. A lock is still
   allowed for its owner and for its own instance's user (`750 root:svc`).
+- Keys that become state IDs or file paths are checked for every instance,
+  before `when_pillar` and the filter: instance keys, `preset`, `type`, and
+  the keys of `config`, `commands` and `ssh.keys` (new), on top of the maps
+  already checked. Allowed: `[A-Za-z0-9_.-]`, but not `.` or `..`, which the
+  old check let through (e.g. a vhost `name: ".."` made `file.absent
+  /etc/nginx/htpasswd/..`, i.e. `/etc/nginx`).
 - Units are activated by the `appsvc-unit` script, run from `salt://` by
   `cmd.script` (nothing installed on the host). Per unit the states are now `<prefix>_systemd_<key>_unit`,
   `_mark` and `_reconcile` (`_delete` for `delete: true`). The old
