@@ -114,6 +114,15 @@ recognises the old shape itself, which says more than a version number could.
   returned, so a unit that then failed `settle` was only checked, not
   restarted, by the next apply. `appsvc-unit` runs from `salt://`, so the
   update itself restarts nothing.
+- New placeholders `{tag_re}` and `{tag_vstrip_re}`: the tag as an exact-match
+  bash regex (dots escaped, bounded by anything but a digit or a dot). The
+  bundled presets' `svc.version_check` use them. Before, `=~ {tag}` was
+  unanchored: a requested 1.2.3 matched an installed 1.2.30, so a downgrade
+  skipped the extraction. Installed binaries still match their own version,
+  so the update re-extracts nothing (checked on a host with vmagent and the
+  exporters). An own `version_check` with `=~ {tag}` keeps working but has
+  the same flaw: switch it to `{tag_re}`. Versions are matched exactly; a
+  prefix pin such as `1.2` no longer matches 1.2.x.
 - `ssh.keys`: `<key>.pub` is derived again whenever it doesn't match the
   private key (`type base64` compared, comment ignored), not only when it is
   missing or empty. Before, rotating a private key left the old public key in

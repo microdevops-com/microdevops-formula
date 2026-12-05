@@ -20,6 +20,10 @@
 #   {version}       svc.version, resolved when "latest"
 #   {tag}           release tag (usually == version, e.g. "v1.9.0")
 #   {tag_vstrip}    {tag} without a leading "v" ("1.9.0")
+#   {tag_re}        {tag} as an exact-match bash regex for svc.version_check:
+#                   dots escaped, bounded by anything but a digit or a dot, so
+#                   1.2.3 does not match 1.2.30, 11.2.3 or 1.2.3.4
+#   {tag_vstrip_re} the same for {tag_vstrip}
 #   {osarch}        GOARCH-style arch: amd64, arm64, ...
 #   {kernel_lower}  lowercased kernel grain ("linux")
 #   {cpuarch}       cpuarch grain
@@ -227,9 +231,11 @@ appsvc:
       #   move:                 # optional: rename after extraction ({file} = archive)
       #     src: "{install_dir}/app-prod"
       #     dst: "{install_dir}/app"
-      #   version_check: "[[ $({binary} --version 2>&1) =~ {tag_vstrip} ]]"
+      #   version_check: "[[ $({binary} --version 2>&1) =~ {tag_vstrip_re} ]]"
       #                         # optional, default none: exit 0 = already current, skip
-      #                         # extraction. Without it or version_stamp the archive
+      #                         # extraction. Use {tag_re}/{tag_vstrip_re}, not the bare
+      #                         # tag: unanchored, 1.2.3 matches an installed 1.2.30.
+      #                         # Without it or version_stamp the archive
       #                         # re-extracts and the units restart on every run. Runs
       #                         # as the instance user (runuser), never as root
       #   version_stamp: false  # optional, default false; true: {install_dir}/
@@ -416,7 +422,7 @@ appsvc:
         tar:
           args: "--strip-components=1"
         exec: "{install_dir}/my_exporter"
-        version_check: "[[ $({binary} --version 2>&1) =~ {version} ]]"
+        version_check: "[[ $({binary} --version 2>&1) =~ {tag_re} ]]"
         args_prefix: "--"
         args:
           - web.listen-address: "127.0.0.1:9200"

@@ -355,6 +355,16 @@ def resolve_latest(svc_settings, resolver_name, context=None):
     return resolved
 
 
+def version_regex(text):
+    """A bash `[[ ... =~ ]]` regex (unquoted) matching `text` exactly as a
+    version inside a binary's version output: every non-alphanumeric char
+    escaped (a `.` is a dot, not any char) and bounded by anything but a digit
+    or a dot, so 1.2.3 matches "version 1.2.3 (" and "tags-v1.2.3-0" but not
+    1.2.30, 11.2.3 or 1.2.3.4. A `v` before it is allowed."""
+    escaped = "".join(c if c.isalnum() else "\\" + c for c in text)
+    return "(^|[^0-9.])" + escaped + "($|[^0-9.])"
+
+
 def expand_release_phase(settings, identity, context=None):
     """Resolve selection inputs, then expand settings with the resulting release identity.
     A filtered-out instance gets no resolver context and skips the lookup."""
@@ -379,5 +389,6 @@ def expand_release_phase(settings, identity, context=None):
     version = svc.get("version", "")
     tag = deep_format(svc.get("tag", version), {"version": version})
     _check_release_input("svc.tag", tag)
-    scope = dict(identity, version=version, tag=tag, tag_vstrip=tag.lstrip("v"))
+    scope = dict(identity, version=version, tag=tag, tag_vstrip=tag.lstrip("v"),
+                 tag_re=version_regex(tag), tag_vstrip_re=version_regex(tag.lstrip("v")))
     return expand(settings, scope), scope

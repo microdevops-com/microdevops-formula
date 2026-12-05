@@ -36,7 +36,7 @@ svc:
   exec: "{install_dir}/vlserver"
   # Opt-in idempotency guard (no default): skip re-extract when the binary
   # already reports {tag}. {binary} = exec's first token.
-  version_check: "[[ $({binary} -version 2>&1) =~ {tag} ]]"
+  version_check: "[[ $({binary} -version 2>&1) =~ {tag_re} ]]"
   args:
     - httpListenAddr: "127.0.0.1:9428"
     - storageDataPath: "{install_dir}/data"

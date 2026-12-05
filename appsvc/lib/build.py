@@ -27,7 +27,8 @@ from salt://appsvc/lib/dispatch.py import dispatch
 from salt://appsvc/lib/plan.py import Plan
 
 # Phase-1 placeholders (see the main loop).
-PHASE1_PLACEHOLDERS = ("name", "type", "version", "tag", "tag_vstrip", "osarch", "kernel_lower",
+PHASE1_PLACEHOLDERS = ("name", "type", "version", "tag", "tag_vstrip", "tag_re", "tag_vstrip_re",
+                       "osarch", "kernel_lower",
                        "cpuarch", "grain_id")
 # Placeholder names injected into the phase-2 scope (see below).
 PHASE2_PLACEHOLDERS = ("install_dir", "exec", "args", "user_name", "user_group", "svc_target", "venv_dir", "home",

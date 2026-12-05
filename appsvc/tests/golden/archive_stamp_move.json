@@ -126,7 +126,7 @@
     }
    ],
    "unless": [
-    "runuser -u vm -- /bin/bash -c '[[ $(/opt/ar/vmagent -version 2>&1) =~ v1.0.0 ]]'"
+    "runuser -u vm -- /bin/bash -c '[[ $(/opt/ar/vmagent -version 2>&1) =~ (^|[^0-9.])v1\\.0\\.0($|[^0-9.]) ]]'"
    ],
    "cwd": "/"
   }

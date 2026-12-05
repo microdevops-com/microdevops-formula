@@ -33,7 +33,7 @@ svc:
   exec: "{install_dir}/bin/grafana server --homepath={install_dir}"
   # Opt-in idempotency guard (no default): skip re-extract when grafana already
   # reports {tag}. {binary} = exec's first token ({install_dir}/bin/grafana).
-  version_check: "[[ $({binary} -version 2>&1) =~ {tag} ]]"
+  version_check: "[[ $({binary} -version 2>&1) =~ {tag_re} ]]"
   # Extraction is root-owned; Grafana needs to write its sqlite db, plugins and
   # logs (all default to under {homepath}/data) - so that tree must be grafana-owned.
   data_dirs:

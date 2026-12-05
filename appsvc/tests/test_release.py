@@ -10,6 +10,7 @@ from appsvc_lib.release import (
     _cache_path,
     _get_json,
     cached_get_json,
+    version_regex,
     expand_release_phase,
     fetch_target,
     latest_from_release,
@@ -83,7 +84,8 @@ def test_expand_release_phase_selects_using_vars_and_formats_with_final_tag(rele
 def test_expand_release_phase_preserves_explicit_tag(version, tag):
     settings = {"svc": {"version": version, "tag": tag}, "vars": {"pin": "v1.2"}}
     result, scope = expand_release_phase(settings, {})
-    assert scope == {"version": "1.2", "tag": "v1.2", "tag_vstrip": "1.2"}
+    assert scope == {"version": "1.2", "tag": "v1.2", "tag_vstrip": "1.2",
+                     "tag_re": version_regex("v1.2"), "tag_vstrip_re": version_regex("1.2")}
     assert result["svc"] == {"version": "1.2", "tag": "v1.2"}
 
 

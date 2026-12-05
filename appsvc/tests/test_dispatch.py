@@ -8,6 +8,7 @@ import yaml
 from appsvc_lib.core import BLOCKS, expand, lift_dir_specs, merge, split_dir_perms
 from appsvc_lib.dispatch import dispatch
 from appsvc_lib.plan import REQUISITE_KEYS, Plan
+from appsvc_lib.release import version_regex
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 
@@ -21,7 +22,8 @@ SCOPE = {"type": "t", "user_name": "helium", "user_group": "helium", "home": "/h
          "nvm_dir": "/home/helium/.nvm", "pyenv_root": "/home/helium/.pyenv",
          "tools_dir": "/home/helium/.local/bin", "env_sh": "/home/helium/.appsvc/app.sh",
          "exec": "/opt/vm/vmagent", "args": "-a=1", "svc_target": "/opt/vm/x.tar.gz",
-         "tag": "v1.0.0", "version": "1.0.0", "osarch": "amd64", "venv_dir": "/opt/vm/venv"}
+         "tag": "v1.0.0", "version": "1.0.0", "osarch": "amd64", "venv_dir": "/opt/vm/venv",
+         "tag_re": version_regex("v1.0.0"), "tag_vstrip_re": version_regex("1.0.0")}
 
 # Every block with something to emit, and every cross-block link: config inside
 # a source (require), commands onchanges on a source, pre/post commands, nvm +

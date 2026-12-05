@@ -35,7 +35,7 @@ svc:
   exec: "{install_dir}/redis_exporter"
   # Opt-in idempotency guard (no default): redis_exporter release archives keep
   # the leading "v" in the asset name, so match {tag}.
-  version_check: "[[ $({binary} --version 2>&1) =~ {tag} ]]"
+  version_check: "[[ $({binary} --version 2>&1) =~ {tag_re} ]]"
   args_prefix: "--"
   args:
     - web.listen-address: "127.0.0.1:9121"
