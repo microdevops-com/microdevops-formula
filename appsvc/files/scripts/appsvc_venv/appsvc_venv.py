@@ -8,8 +8,9 @@
                                   [--pip-args="ARGS"] [--upgrade-pip]
                                   [--no-recreate-on-change] [--dry-run]
 
-The venv is current when DIR/bin/python reports the same version as PY and the
-stamp FILE holds the digest of the inputs: `PY -V`, the pip args, the
+The venv is current when DIR/bin/python reports the same version as PY, runs
+on the same base interpreter (resolved path: two builds of one release are
+told apart; asked live, not stamped) and the stamp FILE holds the digest of the inputs: `PY -V`, the pip args, the
 upgrade-pip flag and the sha256 of every requirements file in order. Anything
 else rebuilds it: the stamp is removed first, written last, so a failed build
 is retried on the next run. recreate_on_change (default) rebuilds with
@@ -66,6 +67,24 @@ def version(python):
     return result.stdout if result.returncode == 0 else None
 
 
+# The interpreter a python really runs: for a venv's, the base it was created
+# from (sys._base_executable; on 3.9/3.10 the venv binary is a symlink to the
+# base, so realpath of sys.executable lands there too).
+BASE_CODE = "import os, sys; print(os.path.realpath(getattr(sys, '_base_executable', None) or sys.executable))"
+
+
+def base_interpreter(python):
+    """Resolved path of the base interpreter behind `python`, or None when it
+    can't run. Two builds of one release print the same `-V`, not this."""
+    try:
+        result = subprocess.run([python, "-c", BASE_CODE], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.decode().strip() or None
+
+
 def _sha256sum_line(path):
     """One line of GNU `sha256sum -- path`, escaping included. Only backslash
     and newline are escaped; GNU also escapes a carriage return, so a
@@ -111,7 +130,11 @@ def ensure(args):
             return True, "would build or rebuild once interpreter {} is runnable".format(args.python)
         raise Failure("interpreter {} not runnable".format(args.python))
     have = version(venv_python) if os.access(venv_python, os.X_OK) else None
-    interpreter_ok = have == wanted
+    # Same release is not enough: switching venv.python between two builds of
+    # it must rebuild too. Asked live from the venv, so no stamp migration.
+    wanted_base = base_interpreter(args.python)
+    have_base = base_interpreter(venv_python) if have is not None else None
+    interpreter_ok = have == wanted and have_base == wanted_base
 
     try:
         current = digest(wanted, args.pip_args, args.upgrade_pip, args.requirement)
@@ -125,8 +148,10 @@ def ensure(args):
 
     if have is None:
         reason = "new venv"
-    elif not interpreter_ok:
+    elif have != wanted:
         reason = "interpreter {} -> {}".format(have.decode().strip(), wanted.decode().strip())
+    elif not interpreter_ok:
+        reason = "interpreter {} -> {}".format(have_base, wanted_base)
     elif missing is not None:
         reason = "requirements file {} not present".format(missing)
     elif stamp is None:

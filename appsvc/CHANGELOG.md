@@ -114,6 +114,11 @@ recognises the old shape itself, which says more than a version number could.
   returned, so a unit that then failed `settle` was only checked, not
   restarted, by the next apply. `appsvc-unit` runs from `salt://`, so the
   update itself restarts nothing.
+- `venv`: switching `venv.python` to another build of the same release (same
+  `python -V`, e.g. the system 3.12.4 and a pyenv 3.12.4) rebuilds the venv.
+  Before, the venv stayed on the old interpreter. The resolved base
+  interpreter is asked live from the venv and from `venv.python`, not
+  stamped: existing stamps stay valid, and an unchanged venv is not rebuilt.
 - New placeholders `{tag_re}` and `{tag_vstrip_re}`: the tag as an exact-match
   bash regex (dots escaped, bounded by anything but a digit or a dot). The
   bundled presets' `svc.version_check` use them. Before, `=~ {tag}` was

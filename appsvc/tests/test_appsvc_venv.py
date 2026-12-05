@@ -12,17 +12,21 @@ import pytest
 
 SCRIPT = str(Path(__file__).resolve().parents[1] / "files/scripts/appsvc_venv/appsvc_venv.py")
 
-# A stand-in for python3: `-V` prints the version from $STUB_VERSION, and
+# A stand-in for python3: `-V` prints the version from $STUB_VERSION, `-c`
+# (the base-interpreter query) its own resolved path, and
 # `-m venv [--clear] DIR` creates DIR/bin/{python,pip}, its python frozen at
-# the version it was built with. pip logs its argv and
+# the version and base it was built with. pip logs its argv and
 # fails when $STUB_PIP_FAIL is set.
 STUB = r'''#!/bin/sh
 if [ "$1" = "-V" ]; then echo "Python ${STUB_VERSION:-3.11.2}"; exit 0; fi
+if [ "$1" = "-c" ]; then readlink -f "$0"; exit 0; fi
 if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
     shift 2
     [ "$1" = "--clear" ] && { shift; rm -rf "$1"; echo clear >> "$STUB_LOG"; }
     mkdir -p "$1/bin"
-    printf '#!/bin/sh\necho "Python %s"\n' "${STUB_VERSION:-3.11.2}" > "$1/bin/python"
+    # frozen like a real venv: the version and the base it was created from
+    printf '#!/bin/sh\n[ "$1" = "-c" ] && { echo "%s"; exit 0; }\necho "Python %s"\n' \
+        "$(readlink -f "$0")" "${STUB_VERSION:-3.11.2}" > "$1/bin/python"
     chmod 755 "$1/bin/python"
     printf '#!/bin/sh\necho "pip $*" >> "$STUB_LOG"\n[ -z "$STUB_PIP_FAIL" ]\n' > "$1/bin/pip"
     chmod 755 "$1/bin/pip"
@@ -225,3 +229,41 @@ def test_relative_paths_fail():
     proc = subprocess.run([sys.executable, SCRIPT, "ensure", "--dir", "venv", "--python", "python3",
                            "--stamp", "/x/s", "--requirement", "/x/r"], capture_output=True, text=True)
     assert proc.returncode == 1 and "--dir must be absolute" in result(proc)[1]
+
+
+# --- base interpreter -----------------------------------------------------------
+
+def test_other_build_of_the_same_release_rebuilds(env):
+    assert env.call().returncode == 0
+    other = env.base / "other-build" / "python3"         # same `-V`, another binary
+    other.parent.mkdir()
+    other.write_text(STUB)
+    other.chmod(0o755)
+    env.python = other
+    env.reset_log()
+    proc = env.call()
+    assert proc.returncode == 0, proc.stderr
+    changed, comment = result(proc)
+    assert changed and str(env.base / "python3") in comment and str(other) in comment
+    assert "clear" in env.steps()
+    env.reset_log()
+    assert result(env.call()) == (False, "up to date")
+
+
+def test_same_base_through_a_symlink_is_up_to_date(env):
+    assert env.call().returncode == 0
+    link = env.base / "python3-link"
+    link.symlink_to(env.python)
+    env.python = link
+    env.reset_log()
+    assert result(env.call()) == (False, "up to date") and env.steps() == []
+
+
+def test_base_query_on_a_real_venv(tmp_path):
+    spec = importlib.util.spec_from_file_location("appsvc_venv", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    base = module.base_interpreter(sys.executable)
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(tmp_path / "v")], check=True)
+    assert module.base_interpreter(str(tmp_path / "v" / "bin" / "python")) == base
+    assert module.base_interpreter(str(tmp_path / "missing")) is None
