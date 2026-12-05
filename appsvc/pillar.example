@@ -274,7 +274,7 @@ appsvc:
       # php_fpm:
       #   defaults: {}          # optional: merged under every pool (the pool wins)
       #   pools:                # optional, default none. One pool.d file per key;
-      #     web:                # reload per PHP version when a pool file changed
+      #     web:                # staged, tested and reloaded per pool (ADR 0025)
       #       version: "8.3"    # required, a quoted string
       #       name: "{name}_web"   # optional, default "<instance>_<key>" ({pool_name})
       #       user: "{user_name}"   # optional, default: the instance user

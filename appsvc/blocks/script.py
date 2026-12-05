@@ -1,5 +1,7 @@
 # vim: set ft=python:
 
+import shlex
+
 def run_script(plan, state_id, script, args, **kwargs):
     """cmd.script `salt://appsvc/files/scripts/<script>` with `args` (an
     already shell-quoted string). The arguments ride in `name` on purpose:
@@ -16,3 +18,24 @@ def run_script(plan, state_id, script, args, **kwargs):
              source=source, template="jinja", cwd="/var/tmp",
              stateful=[{"test_name": "{} {} --dry-run".format(source, args)}],
              **kwargs)
+
+
+STAGED_ROOT = "/etc/appsvc/staged"
+
+
+def staged_path(live):
+    """Where a config for `live` is rendered before it goes live (ADR 0025)."""
+    return STAGED_ROOT + live
+
+
+def activate_staged(plan, state_id, live, test, reload, link=None, **kwargs):
+    """cmd.script appsvc_activate: put `staged_path(live)` live, run `test`,
+    then `reload`; roll back on failure. Always runs and decides itself, so a
+    failed activation is retried on the next apply. `require` in `kwargs`
+    must name the staged file's state."""
+    parts = ["--staged", staged_path(live), "--live", live]
+    if link:
+        parts += ["--link", link]
+    parts += ["--test", test, "--reload", reload]
+    run_script(plan, state_id, "appsvc_activate/appsvc_activate.py", " ".join(shlex.quote(p) for p in parts),
+               **kwargs)

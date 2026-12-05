@@ -42,8 +42,8 @@ Step 4 (docker) has its own plan: see the `docker` block item below.
 - **ACME webroot accounts:** only DNS accounts work (the vhost needs the cert
   files before `nginx -t`; there is no snakeoil first pass for webroot
   validation).
-- **php-fpm reload on code change** (opcache) is not done: pool reload is
-  `onchanges` of the pool file only; deploys own reloading after a release.
+- **php-fpm reload on code change** (opcache) is not done: a pool reloads only
+  when its config changes; deploys own reloading after a release.
 
 ### [ ] Shared runtime for the checker daemons (redis_check, rabbitmq_check)
 

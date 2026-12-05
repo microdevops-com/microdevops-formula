@@ -168,9 +168,9 @@ def test_nginx_alone_still_gets_php_sockets():
     without_require = lambda state: {k: v for k, v in state[1].items() if k != "require"}  # noqa: E731
     assert without_require(alone[key]) == without_require(full[key])
     assert alone[key][1]["context"]["php_fpm_sockets"] == {"back": "/run/php/php8.3-fpm-app_back.sock"}
-    # alone, the `dirs` block doesn't run: the vhost waits for its own log dir
+    # alone, the `dirs` block doesn't run: going live waits for its own log dir
     assert ("file", "appsvc_app_log_dir_/var/www/helium/crm/log/nginx") \
-        in alone[key][1]["require"]
+        in alone[("cmd", "appsvc_app_nginx_back_activate")][1]["require"]
 
 
 def test_systemd_alone_restarts_only_on_unit_file():
@@ -321,8 +321,8 @@ def test_log_dirs_created_if_missing_unless_dirs_declares_them():
                    "mode": "755", "makedirs": True,
                    "unless": "test -d /var/www/helium/crm/log/php"}
     refs = [("file", state_id) for state_id in dirs]
-    assert states[("file", "appsvc_app_php_fpm_back")][1]["require"] == refs
-    assert states[("file", "appsvc_app_nginx_back_vhost")][1]["require"][:2] == refs
+    assert states[("cmd", "appsvc_app_php_fpm_back_activate")][1]["require"][1:] == refs
+    assert states[("cmd", "appsvc_app_nginx_back_activate")][1]["require"][1:3] == refs
     assert dangling(states) == []
 
 

@@ -513,7 +513,7 @@
   "managed",
   "appsvc_app_nginx_back_vhost",
   {
-   "name": "/etc/nginx/sites-available/app_back.conf",
+   "name": "/etc/appsvc/staged/etc/nginx/sites-available/app_back.conf",
    "source": "salt://x/back.conf",
    "template": "jinja",
    "context": {
@@ -531,39 +531,32 @@
      "back": "/run/php/php8.3-fpm-app_back.sock"
     }
    },
-   "require": [
-    {
-     "cmd": "appsvc_app_nginx_back_acme"
-    }
-   ]
-  }
- ],
- [
-  "file",
-  "symlink",
-  "appsvc_app_nginx_back_enabled",
-  {
-   "name": "/etc/nginx/sites-enabled/app_back.conf",
-   "target": "/etc/nginx/sites-available/app_back.conf",
-   "require": [
-    {
-     "file": "appsvc_app_nginx_back_vhost"
-    }
-   ]
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "makedirs": true
   }
  ],
  [
   "cmd",
-  "run",
-  "appsvc_app_nginx_reload",
+  "script",
+  "appsvc_app_nginx_back_activate",
   {
-   "name": "nginx -t && nginx -s reload",
-   "onchanges": [
+   "name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/nginx/sites-available/app_back.conf --live /etc/nginx/sites-available/app_back.conf --link /etc/nginx/sites-enabled/app_back.conf --test 'nginx -t' --reload 'nginx -s reload'",
+   "source": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/nginx/sites-available/app_back.conf --live /etc/nginx/sites-available/app_back.conf --link /etc/nginx/sites-enabled/app_back.conf --test 'nginx -t' --reload 'nginx -s reload' --dry-run"
+    }
+   ],
+   "require": [
     {
      "file": "appsvc_app_nginx_back_vhost"
     },
     {
-     "file": "appsvc_app_nginx_back_enabled"
+     "cmd": "appsvc_app_nginx_back_acme"
     }
    ]
   }

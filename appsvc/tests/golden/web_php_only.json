@@ -17,12 +17,32 @@
   "managed",
   "appsvc_w_php_fpm_one",
   {
-   "name": "/etc/php/8.3/fpm/pool.d/w_one.conf",
+   "name": "/etc/appsvc/staged/etc/php/8.3/fpm/pool.d/w_one.conf",
    "user": "root",
    "group": "root",
    "mode": "644",
-   "contents": "[w_one]\nuser = w\ngroup = w\n\nlisten = /run/php/php8.3-fpm-w_one.sock\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660\n",
+   "makedirs": true,
+   "contents": "[w_one]\nuser = w\ngroup = w\n\nlisten = /run/php/php8.3-fpm-w_one.sock\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660\n"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_w_php_fpm_one_activate",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/php/8.3/fpm/pool.d/w_one.conf --live /etc/php/8.3/fpm/pool.d/w_one.conf --test 'php-fpm8.3 -t' --reload 'systemctl reload php8.3-fpm'",
+   "source": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/php/8.3/fpm/pool.d/w_one.conf --live /etc/php/8.3/fpm/pool.d/w_one.conf --test 'php-fpm8.3 -t' --reload 'systemctl reload php8.3-fpm' --dry-run"
+    }
+   ],
    "require": [
+    {
+     "file": "appsvc_w_php_fpm_one"
+    },
     {
      "file": "appsvc_w_log_dir_/var/www/w"
     }
@@ -34,12 +54,32 @@
   "managed",
   "appsvc_w_php_fpm_two",
   {
-   "name": "/etc/php/8.2/fpm/pool.d/w_two.conf",
+   "name": "/etc/appsvc/staged/etc/php/8.2/fpm/pool.d/w_two.conf",
    "user": "root",
    "group": "root",
    "mode": "644",
-   "contents": "[w_two]\nuser = w\ngroup = w\n\nlisten = /run/php/php8.2-fpm-w_two.sock\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660\n\nphp_admin_value[error_log] = /var/www/w/e.log\nphp_admin_flag[log_errors] = on\n",
+   "makedirs": true,
+   "contents": "[w_two]\nuser = w\ngroup = w\n\nlisten = /run/php/php8.2-fpm-w_two.sock\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660\n\nphp_admin_value[error_log] = /var/www/w/e.log\nphp_admin_flag[log_errors] = on\n"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_w_php_fpm_two_activate",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/php/8.2/fpm/pool.d/w_two.conf --live /etc/php/8.2/fpm/pool.d/w_two.conf --test 'php-fpm8.2 -t' --reload 'systemctl reload php8.2-fpm'",
+   "source": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/php/8.2/fpm/pool.d/w_two.conf --live /etc/php/8.2/fpm/pool.d/w_two.conf --test 'php-fpm8.2 -t' --reload 'systemctl reload php8.2-fpm' --dry-run"
+    }
+   ],
    "require": [
+    {
+     "file": "appsvc_w_php_fpm_two"
+    },
     {
      "file": "appsvc_w_log_dir_/var/www/w"
     }
@@ -51,43 +91,34 @@
   "managed",
   "appsvc_w_php_fpm_three",
   {
-   "name": "/etc/php/8.3/fpm/pool.d/w_three.conf",
+   "name": "/etc/appsvc/staged/etc/php/8.3/fpm/pool.d/w_three.conf",
    "user": "root",
    "group": "root",
    "mode": "644",
-   "contents": "[w_three]\nuser = w\ngroup = w\n\nlisten = /run/php/php8.3-fpm-w_three.sock\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660\n",
+   "makedirs": true,
+   "contents": "[w_three]\nuser = w\ngroup = w\n\nlisten = /run/php/php8.3-fpm-w_three.sock\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660\n"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_w_php_fpm_three_activate",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/php/8.3/fpm/pool.d/w_three.conf --live /etc/php/8.3/fpm/pool.d/w_three.conf --test 'php-fpm8.3 -t' --reload 'systemctl reload php8.3-fpm'",
+   "source": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/php/8.3/fpm/pool.d/w_three.conf --live /etc/php/8.3/fpm/pool.d/w_three.conf --test 'php-fpm8.3 -t' --reload 'systemctl reload php8.3-fpm' --dry-run"
+    }
+   ],
    "require": [
     {
-     "file": "appsvc_w_log_dir_/var/www/w"
-    }
-   ]
-  }
- ],
- [
-  "cmd",
-  "run",
-  "appsvc_w_php_fpm_reload_8_3",
-  {
-   "name": "php-fpm8.3 -t && systemctl reload php8.3-fpm",
-   "onchanges": [
-    {
-     "file": "appsvc_w_php_fpm_one"
+     "file": "appsvc_w_php_fpm_three"
     },
     {
-     "file": "appsvc_w_php_fpm_three"
-    }
-   ]
-  }
- ],
- [
-  "cmd",
-  "run",
-  "appsvc_w_php_fpm_reload_8_2",
-  {
-   "name": "php-fpm8.2 -t && systemctl reload php8.2-fpm",
-   "onchanges": [
-    {
-     "file": "appsvc_w_php_fpm_two"
+     "file": "appsvc_w_log_dir_/var/www/w"
     }
    ]
   }

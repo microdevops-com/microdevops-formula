@@ -2,6 +2,8 @@
 
 import hashlib
 
+from salt://appsvc/blocks/script.py import activate_staged, staged_path
+
 # SHA-512-crypt ($6$), pure Python (ADR 0024). nginx hands any hash it does not
 # implement itself to the system crypt(), which knows $6$.
 _B64 = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -112,7 +114,8 @@ def nginx_template_context(vhost, php_sockets=None):
 
 
 def nginx_vhost(plan, prefix, vhosts, php_sockets, require=None):
-    """Render and enable vhosts, then reload nginx after their states change.
+    """Render vhosts to the staging dir, then activate each one: live file,
+    sites-enabled link, `nginx -t`, reload, rollback on failure (ADR 0025).
     `require`: the log directories (blocks/dirs.py:log_dirs)."""
     if not vhosts:
         return
@@ -121,7 +124,6 @@ def nginx_vhost(plan, prefix, vhosts, php_sockets, require=None):
     if any(v["auth_basic"] for v in vhosts):
         plan.add("file.directory", auth_dir, name="/etc/nginx/htpasswd")
 
-    changed = []
     for vhost in vhosts:
         vid = "{}_{}".format(sid, vhost["key"])
         vhost_path = "/etc/nginx/sites-available/{}.conf".format(vhost["name"])
@@ -162,18 +164,15 @@ def nginx_vhost(plan, prefix, vhosts, php_sockets, require=None):
             source = "salt://appsvc/files/nginx/vhost.jinja"
             context = {"vhost": vhost}
 
+        # Rendered to the staging path only: nothing reads it. The helper puts
+        # it live, runs `nginx -t`, reloads, and rolls back on failure (ADR 0025).
         plan.add("file.managed", vid + "_vhost",
-                 name=vhost_path,
+                 name=staged_path(vhost_path),
                  source=source,
                  template="jinja",
                  context=context,
-                 require=vhost_requires)
+                 user="root", group="root", mode="644", makedirs=True)
 
-        plan.add("file.symlink", vid + "_enabled", name=enabled_path, target=vhost_path,
-                 require=[("file", vid + "_vhost")])
-
-        changed += [("file", vid + "_vhost"), ("file", vid + "_enabled")]
-
-    plan.add("cmd.run", sid + "_reload",
-             name="nginx -t && nginx -s reload",
-             onchanges=changed)
+        activate_staged(plan, vid + "_activate", vhost_path, "nginx -t", "nginx -s reload",
+                        link=enabled_path,
+                        require=[("file", vid + "_vhost")] + vhost_requires)

@@ -1,5 +1,7 @@
 # vim: set ft=python:
 
+from salt://appsvc/blocks/script.py import activate_staged, staged_path
+
 def render_php_pool(pool):
     """Render one normalized pool to a pool.d file body (same shape as
     app/files/php-generic/pool.conf). error_log / slowlog lines only when set;
@@ -31,11 +33,6 @@ def render_php_pool(pool):
     return body
 
 
-def php_reload_command(version):
-    """Validate the config, then reload the versioned php-fpm unit."""
-    return "php-fpm{v} -t && systemctl reload php{v}-fpm".format(v=version)
-
-
 # php-fpm pools only - this block never installs PHP. Driven by
 # `settings["php_fpm"]["pools"]` (keyed map, see pillar.example):
 #
@@ -52,23 +49,21 @@ def php_reload_command(version):
 
 
 def php_fpm(plan, prefix, pools, require=None):
-    """Write the planned pool files and reload affected PHP versions.
+    """Render the planned pool files to the staging dir, then activate each:
+    live file, `php-fpm<v> -t`, reload, rollback on failure (ADR 0025).
+    `reload: false` keeps the test but reloads nothing.
     `require`: the log directories (blocks/dirs.py:log_dirs)."""
     sid = "_".join(prefix + ["php_fpm"])
-    reloading = {}
     for pool in pools:
         file_id = "{}_{}".format(sid, pool["key"])
+        version = pool["version"]
         plan.add("file.managed", file_id,
-                 name=pool["path"],
+                 name=staged_path(pool["path"]),
                  user="root",
                  group="root",
                  mode="644",
-                 contents=render_php_pool(pool),
-                 **({"require": list(require)} if require else {}))
-        if pool["reload"]:
-            reloading.setdefault(pool["version"], []).append(("file", file_id))
-
-    for version, refs in reloading.items():
-        plan.add("cmd.run", "{}_reload_{}".format(sid, version.replace(".", "_")),
-                 name=php_reload_command(version),
-                 onchanges=refs)
+                 makedirs=True,
+                 contents=render_php_pool(pool))
+        reload_cmd = "systemctl reload php{}-fpm".format(version) if pool["reload"] else "true"
+        activate_staged(plan, file_id + "_activate", pool["path"], "php-fpm{} -t".format(version), reload_cmd,
+                        require=[("file", file_id)] + list(require or []))

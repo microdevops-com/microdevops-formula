@@ -1,4 +1,5 @@
-from appsvc_blocks.php_fpm import php_reload_command, render_php_pool
+from appsvc_blocks.php_fpm import php_fpm, render_php_pool
+from appsvc_lib.plan import Plan
 from appsvc_lib.web import normalize_php_pools
 
 
@@ -20,5 +21,35 @@ def test_render_php_pool_with_and_without_error_log():
     assert "error_log" not in out and out.endswith("listen.mode = 0660\n\npm = static\n")
 
 
-def test_php_reload_command():
-    assert php_reload_command("8.3") == "php-fpm8.3 -t && systemctl reload php8.3-fpm"
+def _states(pools, require=None):
+    plan = Plan()
+    php_fpm(plan, ["inst"], _pools(pools), require=require)
+    return {(e["state"], e["id"]): e["kwargs"] for e in plan.states}
+
+
+def test_pool_is_staged_and_activated():
+    logs = [("file", "inst_dirs_log")]
+    states = _states({"a": {"version": "8.3"}}, require=logs)
+    assert set(states) == {("file.managed", "inst_php_fpm_a"), ("cmd.script", "inst_php_fpm_a_activate")}
+    staged = states[("file.managed", "inst_php_fpm_a")]
+    assert staged["name"] == "/etc/appsvc/staged/etc/php/8.3/fpm/pool.d/inst_a.conf"
+    assert (staged["user"], staged["group"], staged["mode"], staged["makedirs"]) == ("root", "root", "644", True)
+    assert "require" not in staged
+    act = states[("cmd.script", "inst_php_fpm_a_activate")]
+    assert act["require"] == [("file", "inst_php_fpm_a")] + logs
+    assert ("--staged /etc/appsvc/staged/etc/php/8.3/fpm/pool.d/inst_a.conf "
+            "--live /etc/php/8.3/fpm/pool.d/inst_a.conf "
+            "--test 'php-fpm8.3 -t' --reload 'systemctl reload php8.3-fpm'") in act["name"]
+    assert "--link" not in act["name"]
+
+
+def test_pool_reload_false_keeps_the_test_but_reloads_nothing():
+    states = _states({"a": {"version": "8.3", "reload": False}})
+    act = states[("cmd.script", "inst_php_fpm_a_activate")]
+    assert "--test 'php-fpm8.3 -t' --reload true" in act["name"]
+    assert act["require"] == [("file", "inst_php_fpm_a")]
+
+
+def test_each_pool_has_its_own_activation():
+    states = _states({"a": {"version": "8.3"}, "b": {"version": "8.2"}})
+    assert [k[1] for k in states if k[0] == "cmd.script"] == ["inst_php_fpm_a_activate", "inst_php_fpm_b_activate"]

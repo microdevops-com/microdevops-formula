@@ -36,7 +36,7 @@
   "managed",
   "appsvc_n_nginx_x_vhost",
   {
-   "name": "/etc/nginx/sites-available/n_x.conf",
+   "name": "/etc/appsvc/staged/etc/nginx/sites-available/n_x.conf",
    "source": "salt://appsvc/files/nginx/vhost.jinja",
    "template": "jinja",
    "context": {
@@ -60,39 +60,32 @@
      "htpasswd_file": null
     }
    },
-   "require": [
-    {
-     "file": "appsvc_n_log_dir_/var/log/nginx"
-    }
-   ]
-  }
- ],
- [
-  "file",
-  "symlink",
-  "appsvc_n_nginx_x_enabled",
-  {
-   "name": "/etc/nginx/sites-enabled/n_x.conf",
-   "target": "/etc/nginx/sites-available/n_x.conf",
-   "require": [
-    {
-     "file": "appsvc_n_nginx_x_vhost"
-    }
-   ]
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "makedirs": true
   }
  ],
  [
   "cmd",
-  "run",
-  "appsvc_n_nginx_reload",
+  "script",
+  "appsvc_n_nginx_x_activate",
   {
-   "name": "nginx -t && nginx -s reload",
-   "onchanges": [
+   "name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/nginx/sites-available/n_x.conf --live /etc/nginx/sites-available/n_x.conf --link /etc/nginx/sites-enabled/n_x.conf --test 'nginx -t' --reload 'nginx -s reload'",
+   "source": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/nginx/sites-available/n_x.conf --live /etc/nginx/sites-available/n_x.conf --link /etc/nginx/sites-enabled/n_x.conf --test 'nginx -t' --reload 'nginx -s reload' --dry-run"
+    }
+   ],
+   "require": [
     {
      "file": "appsvc_n_nginx_x_vhost"
     },
     {
-     "file": "appsvc_n_nginx_x_enabled"
+     "file": "appsvc_n_log_dir_/var/log/nginx"
     }
    ]
   }

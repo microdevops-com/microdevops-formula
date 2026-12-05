@@ -34,6 +34,23 @@ recognises the old shape itself, which says more than a version number could.
 
 ### State and rendering corrections
 
+- nginx vhosts and php-fpm pools are staged, tested live and rolled back on
+  failure ([ADR 0025](docs/decisions/0025-web-configs-staged-and-rolled-back.md)).
+  The config is rendered to `/etc/appsvc/staged/<live path>`; the
+  `appsvc-activate` script (`cmd.script`, always runs) copies it live, links
+  `sites-enabled` (nginx), runs `nginx -t` / `php-fpm<ver> -t` and reloads. If the
+  test or reload fails, the old file (or absence) and the new link are restored,
+  the apply fails with the command output, and the next apply retries. Before, a
+  failed test left the broken file live (the next reload or a reboot broke every
+  site) and a second apply reported success. Reloads are now per vhost/pool, not
+  per instance/version; `reload: false` on a pool keeps the test and skips the
+  reload. Migration: the first apply finds live == staged and the link present
+  and does nothing (no reload). State ids: removed `<prefix>_nginx_reload`,
+  `<prefix>_nginx_<key>_enabled` and `<prefix>_php_fpm_reload_<ver>`; added
+  `<prefix>_nginx_<key>_activate` and `<prefix>_php_fpm_<key>_activate` (`cmd.script`).
+  `<prefix>_nginx_<key>_vhost` and `<prefix>_php_fpm_<key>` now manage the staged
+  file: outside requisites that meant "vhost/pool is live" or "nginx reloaded"
+  must point to the `_activate` ids.
 - `nginx.vhosts.<key>.auth_basic` manages the whole htpasswd file
   (`/etc/nginx/htpasswd/<name>`) with one `file.managed`
   (`<prefix>_nginx_<key>_htpasswd`), hashed at render ([ADR 0024](docs/decisions/0024-htpasswd-hashed-at-render.md)).

@@ -91,9 +91,8 @@ def test_no_auth_basic_emits_file_absent_and_no_managed(kw):
     assert states[("file.absent", "app_nginx_w_htpasswd")] == {"name": "/etc/nginx/htpasswd/app_w"}
     assert not [k for k in states if k[0] == "file.managed" and k[1].endswith("_htpasswd")]
     assert ("file.directory", "app_nginx_htpasswd_dir") not in states
-    # standalone: neither required by the vhost nor a reload trigger
-    assert ("file", "app_nginx_w_htpasswd") not in states[("file.managed", "app_nginx_w_vhost")]["require"]
-    assert ("file", "app_nginx_w_htpasswd") not in states[("cmd.run", "app_nginx_reload")]["onchanges"]
+    # standalone: the activation does not wait for it
+    assert ("file", "app_nginx_w_htpasswd") not in states[("cmd.script", "app_nginx_w_activate")]["require"]
 
 
 def test_auth_basic_emits_managed_htpasswd_file():
@@ -105,8 +104,9 @@ def test_auth_basic_emits_managed_htpasswd_file():
         "user": "root", "group": "www-data", "mode": "0640", "show_changes": False,
         "require": [("file", "app_nginx_htpasswd_dir")]}
     assert not [k for k in states if k[0] == "file.absent"]
-    assert ("file", "app_nginx_w_htpasswd") in states[("file.managed", "app_nginx_w_vhost")]["require"]
-    assert ("file", "app_nginx_w_htpasswd") not in states[("cmd.run", "app_nginx_reload")]["onchanges"]
+    # gates going live, not rendering; no reload trigger of its own
+    assert ("file", "app_nginx_w_htpasswd") in states[("cmd.script", "app_nginx_w_activate")]["require"]
+    assert "require" not in states[("file.managed", "app_nginx_w_vhost")]
 
 
 @pytest.mark.parametrize("auth,match", [
