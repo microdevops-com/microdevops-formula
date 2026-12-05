@@ -545,6 +545,9 @@ class Tracker:
         self.saved = None
         self.uncounted = set()      # queues listed without counts by the previous poll
         self.api = {"error": None, "wall": None, "sent": None, "sent_at": None}
+        # sent: None until the first stats alert of this process. Not saved:
+        # a warning sent before a restart may still be open in Alerta, so the
+        # first settled poll sends a baseline (see queues_result).
         self.stats = {"sent": None, "sent_at": None}
 
     async def _send(self, alert):
@@ -618,7 +621,10 @@ class Tracker:
         affected = len(uncounted & self.uncounted)
         self.uncounted = uncounted
         stats_key = bool(affected)
-        if (stats_key or self.stats["sent"]) and self._due(self.stats, stats_key, now):
+        # The first poll in which every queue has its counts sends one ok, as
+        # a baseline: it clears a warning left open by an earlier run.
+        baseline = self.stats["sent"] is None and not uncounted
+        if (stats_key or self.stats["sent"] or baseline) and self._due(self.stats, stats_key, now):
             await self._send(build_stats_alert(self.config, missing, affected))
             self.stats.update(sent=stats_key, sent_at=now)
         self._save()

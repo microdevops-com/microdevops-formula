@@ -287,6 +287,7 @@ def test_tracker_live_values_first_seen_heartbeat_hold_and_ok(rc, sent, monkeypa
     config = _config(rc, check={"rules": [{"ready_warning": 10, "ready_critical": 100}]},
                      reporting={"heartbeat_interval": 100, "recovery_hold": 30})
     rules, tracker = rc.compile_rules(config), rc.Tracker(config, print_only=False)
+    tracker.stats["sent"] = False   # no start-up stats baseline here
     run = lambda queues, now: asyncio.run(tracker.queues_result(queues, rules, now))  # noqa: E731
     walls = iter("T{}".format(n) for n in range(100))
     monkeypatch.setattr(rc, "wall_now", lambda: next(walls))
@@ -323,6 +324,7 @@ def test_tracker_assumes_delivery(rc, sent):
     config = _config(rc, check={"rules": [{"ready_warning": 10}]},
                      reporting={"heartbeat_interval": 1000, "recovery_hold": 300})
     rules, tracker = rc.compile_rules(config), rc.Tracker(config, print_only=False)
+    tracker.stats["sent"] = False   # no start-up stats baseline here
     sent.result["ok"] = False
     asyncio.run(tracker.queues_result([_q("v", "a", ready=50)], rules, 0))
     asyncio.run(tracker.queues_result([_q("v", "a", ready=50)], rules, 1))
@@ -342,6 +344,7 @@ def test_tracker_saves_only_open_alert_identities(rc, sent, tmp_path, monkeypatc
                      reporting={"heartbeat_interval": 1000, "recovery_hold": 30})
     rules = rc.compile_rules(config)
     tracker = rc.Tracker(config, False, str(path))
+    tracker.stats["sent"] = False   # no start-up stats baseline here
     asyncio.run(tracker.queues_result([_q("v", "a", ready=50), _q("v", "b")], rules, 100.0))
     assert json.loads(path.read_text()) == {
         "queues": [{"vhost": "v", "queue": "a", "first_seen": "FIRST", "last_bad": 100.0}]}
@@ -349,14 +352,15 @@ def test_tracker_saves_only_open_alert_identities(rc, sent, tmp_path, monkeypatc
     monkeypatch.setattr(rc, "wall_now", lambda: "LATER")
     tracker = rc.Tracker(config, False, str(path))             # restart: resent at once,
     asyncio.run(tracker.queues_result([_q("v", "a", ready=70)], rules, 110.0))   # first_seen kept
-    assert [a["attributes"]["datetime"] for a in sent] == ["FIRST", "FIRST"]
-    assert sent[-1]["attributes"]["messages-ready"] == 70
+    queue_alerts = lambda: _queue_alerts(sent)   # noqa: E731 - each restart adds a stats baseline
+    assert [a["attributes"]["datetime"] for a in queue_alerts()] == ["FIRST", "FIRST"]
+    assert queue_alerts()[-1]["attributes"]["messages-ready"] == 70
 
     tracker = rc.Tracker(config, False, str(path))             # restart while clean: hold kept
     asyncio.run(tracker.queues_result([_q("v", "a")], rules, 120.0))
-    assert len(sent) == 2
+    assert len(queue_alerts()) == 2
     asyncio.run(tracker.queues_result([_q("v", "a")], rules, 140.0))
-    assert _events(sent)[-1] == ("rabbitmq_check_queue_ok", "v(v)/q(a)", "ok")
+    assert _events(queue_alerts())[-1] == ("rabbitmq_check_queue_ok", "v(v)/q(a)", "ok")
     assert json.loads(path.read_text()) == {"queues": []}
     assert rc.Tracker(config, False, str(path)).queues == {}
 
@@ -374,6 +378,7 @@ def test_tracker_ignores_bad_queue_state(rc, tmp_path, content):
 def test_missing_counts_one_alert_per_checker_and_keep_open_queue_alerts(rc, sent):
     config = _config(rc, reporting={"recovery_hold": 0, "heartbeat_interval": 5})
     tracker = rc.Tracker(config, print_only=False)
+    tracker.stats["sent"] = False   # no start-up stats baseline here
     rules = rc.compile_rules(config)
     bad = _q("/", "active", ready=12000, consumers=1)
     incomplete = _q("/", "active", consumers=1)
@@ -437,6 +442,7 @@ def test_partial_counts_never_downgrade_or_recover_an_open_alert(rc, sent):
                                            "unacked_warning": 10, "unacked_critical": 100}]},
                      reporting={"heartbeat_interval": 5, "recovery_hold": 0})
     rules, tracker = rc.compile_rules(config), rc.Tracker(config, print_only=False)
+    tracker.stats["sent"] = False   # no start-up stats baseline here
     run = lambda queues, now: asyncio.run(tracker.queues_result(queues, rules, now))  # noqa: E731
     run([_q("/", "q", ready=20, unacked=500, consumers=1)], 0)          # critical from unacked
     assert _events(sent) == [("rabbitmq_check_queue", "v(/)/q(q)", "critical")]
@@ -450,6 +456,20 @@ def test_partial_counts_never_downgrade_or_recover_an_open_alert(rc, sent):
     # a complete healthy sample recovers as before
     run([_q("/", "q", consumers=1)], 11)
     assert _queue_alerts(sent)[-1]["event"] == "rabbitmq_check_queue_ok"
+
+
+def test_stats_ok_baseline_once_after_start(rc, sent):
+    config = _config(rc, reporting={"heartbeat_interval": 5, "recovery_hold": 0})
+    rules, tracker = rc.compile_rules(config), rc.Tracker(config, print_only=False)
+    run = lambda now: asyncio.run(tracker.queues_result([_q("/", "q", consumers=1)], rules, now))  # noqa: E731
+    incomplete = _partial(_q("/", "q", consumers=1), "messages_ready")
+    asyncio.run(tracker.queues_result([incomplete], rules, 0))
+    assert sent == []                       # not every queue counted: no verdict yet
+    run(1)
+    assert _events(sent) == [("rabbitmq_check_stats_ok", "statistics", "ok")]
+    run(2)
+    run(10)
+    assert len(sent) == 1                   # a baseline, not an ok heartbeat
 
 
 @pytest.mark.parametrize("override, message", [
