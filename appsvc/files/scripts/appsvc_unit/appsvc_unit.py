@@ -28,10 +28,16 @@ reads as a success. Without its own restart/start, a unit found waiting to
 auto-restart (crash loop) fails too. The failure comment carries `systemctl
 status`. The restart marker is removed only once the unit settled healthy, so
 a restart that fails or doesn't settle is retried by the next reconcile.
+
+`delete` of a user unit goes through the user manager when it runs
+(`user@<uid>.service` active; linger is irrelevant, a login session keeps it
+up), and removes the file, marker and *.wants/*.requires links offline when
+it doesn't.
 Standard library only.
 """
 
 import argparse
+import glob
 import json
 import os
 import pwd
@@ -135,6 +141,7 @@ class Unit:
                 # the same run, which a dry run doesn't apply either.
                 return None
             raise Failure("user {} does not exist".format(self.user))
+        self.uid = uid
         lingering = os.path.exists(os.path.join(linger_dir(), self.user))
         if not lingering and enable_linger:
             if self.dry_run:
@@ -148,6 +155,11 @@ class Unit:
                 self.did("enabled linger for " + self.user)
                 self.wait_user_manager(uid)
         return lingering
+
+    def user_manager_active(self, uid):
+        # System scope: needs no user bus, works whether or not linger is on.
+        return subprocess.run(["systemctl", "is-active", "--quiet", "user@{}.service".format(uid)],
+                              capture_output=True, text=True).returncode == 0
 
     def wait_user_manager(self, uid):
         deadline = time.monotonic() + 15
@@ -261,40 +273,62 @@ class Unit:
         if not self.changed:
             self.did("{}, {}".format(state or "enabled", props["ActiveState"]), changed=False)
 
+    def enablement_links(self, path):
+        """Symlinks `enable` made for this unit next to its file (WantedBy=,
+        RequiredBy=); a running manager removes them itself on disable."""
+        unit_dir = os.path.dirname(path)
+        found = []
+        for kind in ("*.wants", "*.requires"):
+            found += [p for p in glob.glob(os.path.join(unit_dir, kind, self.unit)) if os.path.islink(p)]
+        return sorted(found)
+
     def delete(self, path):
+        online = True
         if self.user:
-            lingering = self.preflight(enable_linger=False)
-            if lingering is None:  # dry run, no such user: nothing of theirs to delete
+            if self.preflight(enable_linger=False) is None:  # dry run, no such user: nothing of theirs to delete
                 self.did("user {} does not exist".format(self.user), changed=False)
                 return
-        else:
-            lingering = True
+            # Linger only says whether the manager outlives logins; a session
+            # can keep it running with linger off, and it can be down with
+            # linger on. Act on whether it actually runs.
+            online = self.user_manager_active(self.uid)
         if not os.path.exists(path):
             self.did("{} absent".format(path), changed=False)
             return
-        if not lingering:
-            self.did("linger is off, user manager not running: skipped disable", changed=False)
-        elif self.query()["LoadState"] != "not-found":
+        links = [] if online else self.enablement_links(path)
+        if online and self.query()["LoadState"] != "not-found":
             self.act("disable", "--now", self.unit)
         if self.dry_run:
-            self.did("would remove {} and {}".format(path, self.marker()))
-            self.did("would daemon-reload", changed=True)
+            if online:
+                self.did("would remove {} and {}".format(path, self.marker()))
+                self.did("would daemon-reload")
+            else:
+                self.did("user manager not running: would remove offline {}".format(
+                    ", ".join([path, self.marker()] + links)))
             return
-        for target in (path, self.marker()):
+        for target in [path, self.marker()] + links:
             try:
                 os.remove(target)
             except FileNotFoundError:
                 pass
-        self.did("removed " + path)
-        if lingering:
+        if online:
+            self.did("removed " + path)
             self.systemctl("daemon-reload")
             self.did("daemon-reload")
+        else:
+            self.did("user manager not running: removed offline {}".format(", ".join([path] + links)))
 
     def status(self):
         lines = []
         if self.user:
             lines.append("systemd_version={}".format(self.systemd_version()))
             lines.append("linger={}".format("yes" if os.path.exists(os.path.join(linger_dir(), self.user)) else "no"))
+            try:
+                uid = pwd.getpwnam(self.user).pw_uid
+            except KeyError:
+                lines.append("user_manager=no such user")
+            else:
+                lines.append("user_manager={}".format("active" if self.user_manager_active(uid) else "inactive"))
         props = self.query()
         lines += ["{}={}".format(k, props[k]) for k in PROPS]
         lines.append("restart_marker={}".format("pending" if os.path.exists(self.marker()) else "none"))

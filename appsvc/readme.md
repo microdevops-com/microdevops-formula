@@ -322,6 +322,9 @@ or run time:
 - `Install.WantedBy: default.target`: `multi-user.target` is rejected, with no automatic
   translation, so an instance relying on `defaults.yaml`'s value must override it;
 - linger is enabled automatically (`loginctl enable-linger`) on `reconcile`, never by `delete`.
+  `delete` acts on whether the user manager is running, not on linger: it stops and disables
+  the unit through a running manager, and removes the file and its enablement links offline
+  when the manager is down.
 
 Unit names are unique per `(scope, user, name)`; distro-name checks are skipped for user units.
 

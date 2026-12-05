@@ -114,6 +114,15 @@ recognises the old shape itself, which says more than a version number could.
   returned, so a unit that then failed `settle` was only checked, not
   restarted, by the next apply. `appsvc-unit` runs from `salt://`, so the
   update itself restarts nothing.
+- `appsvc-unit delete` of a user unit acts on whether the user manager is
+  running (`systemctl is-active user@<uid>.service`), not on the linger file.
+  Before, linger off meant "manager not running": the unit file was removed
+  without `disable --now`, so a login session that kept the manager up left
+  the process running. Now a running manager gets `disable --now` and
+  `daemon-reload`; a stopped one gets offline cleanup of the file, the restart
+  marker and the unit's `*.wants`/`*.requires` links. With linger on but the
+  manager down, delete no longer fails. `appsvc-unit status` shows
+  `user_manager=active|inactive`.
 - Units are activated by the `appsvc-unit` script, run from `salt://` by
   `cmd.script` (nothing installed on the host). Per unit the states are now `<prefix>_systemd_<key>_unit`,
   `_mark` and `_reconcile` (`_delete` for `delete: true`). The old

@@ -51,7 +51,7 @@ elif verb == "daemon-reload":
         state["unit"]["NeedDaemonReload"] = "no"
         json.dump(state, open(os.path.join(base, "state.json"), "w"))
 elif verb == "is-active":
-    sys.exit(0)
+    sys.exit(0 if state.get("manager", True) else 3)
 sys.exit(0)
 '''
 
@@ -72,9 +72,9 @@ class Env:
         self.state()
 
     def state(self, load="loaded", active="active", ufs="enabled", reload="no", version=252,
-              fail=(), reload_fixes=False, after_start=None, **unit):
+              fail=(), reload_fixes=False, after_start=None, manager=True, **unit):
         (self.base / "state.json").write_text(json.dumps({
-            "version": version, "fail": list(fail), "reload_fixes": reload_fixes,
+            "version": version, "manager": manager, "fail": list(fail), "reload_fixes": reload_fixes,
             "after_start": after_start,
             "unit": dict({"LoadState": load, "ActiveState": active, "UnitFileState": ufs,
                           "NeedDaemonReload": reload}, **unit)}))
@@ -333,14 +333,51 @@ def test_delete_dry_run(env, tmp_path):
     assert path.exists() and env.mutating() == []
 
 
-def test_delete_user_unit_without_linger_only_removes_file(env, tmp_path):
-    path = tmp_path / UNIT
+def user_unit_tree(tmp_path):
+    """A user unit dir with the unit, its WantedBy= link and an unrelated link."""
+    unit_dir = tmp_path / "user"
+    path = unit_dir / UNIT
+    (unit_dir / "default.target.wants").mkdir(parents=True)
     path.write_text("x")
+    (unit_dir / "default.target.wants" / UNIT).symlink_to(path)
+    (unit_dir / "default.target.wants" / "other.service").symlink_to(unit_dir / "other.service")
+    return path, unit_dir / "default.target.wants" / UNIT
+
+
+def test_delete_user_unit_without_linger_but_running_manager_disables(env, tmp_path):
+    # linger off, yet a login session keeps the manager (and the unit) running
+    path, link = user_unit_tree(tmp_path)
+    env.set_marker(USER)
     proc = env.call("--user", USER, "delete", UNIT, "--path", str(path))
     assert proc.returncode == 0, proc.stderr
-    assert result(proc)[0] is True and "linger is off" in result(proc)[1]
-    assert not path.exists()
-    assert env.mutating() == [] and not any(c[0] == "loginctl" for c in env.calls())
+    assert [v for v in env.verbs() if v in MUTATING] == ["disable", "daemon-reload"]
+    assert not path.exists() and not env.marker(USER).exists()
+    assert not any(c[0] == "loginctl" for c in env.calls())
+
+
+@pytest.mark.parametrize("linger", [False, True])
+def test_delete_user_unit_with_manager_down_removes_offline(env, tmp_path, linger):
+    if linger:
+        (env.linger / USER).write_text("")
+    env.state(manager=False)
+    path, link = user_unit_tree(tmp_path)
+    env.set_marker(USER)
+    proc = env.call("--user", USER, "delete", UNIT, "--path", str(path))
+    assert proc.returncode == 0, proc.stderr
+    changed, comment = result(proc)
+    assert changed is True and "removed offline" in comment and str(link) in comment
+    assert not path.exists() and not os.path.lexists(link) and not env.marker(USER).exists()
+    assert os.path.lexists(link.parent / "other.service")
+    assert env.mutating() == [] and not any("--user" in c for c in env.calls())  # user manager untouched
+
+
+def test_delete_user_unit_with_manager_down_dry_run(env, tmp_path):
+    env.state(manager=False)
+    path, link = user_unit_tree(tmp_path)
+    proc = env.call("--user", USER, "--dry-run", "delete", UNIT, "--path", str(path))
+    assert proc.returncode == 0, proc.stderr
+    assert "would remove offline" in result(proc)[1] and str(link) in result(proc)[1]
+    assert path.exists() and os.path.lexists(link) and env.mutating() == []
 
 
 def test_status_is_read_only(env):
@@ -348,6 +385,7 @@ def test_status_is_read_only(env):
     assert proc.returncode == 0
     assert "ActiveState=active" in proc.stdout and "systemd_version=252" in proc.stdout
     assert "linger=no" in proc.stdout and "restart_marker=none" in proc.stdout
+    assert "user_manager=active" in proc.stdout
     assert env.mutating() == []
 
 
