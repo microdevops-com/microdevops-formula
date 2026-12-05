@@ -114,6 +114,11 @@ recognises the old shape itself, which says more than a version number could.
   returned, so a unit that then failed `settle` was only checked, not
   restarted, by the next apply. `appsvc-unit` runs from `salt://`, so the
   update itself restarts nothing.
+- `rabbitmq_check` config validation (`--check-config` and start-up) rejects
+  an API URL with no hostname or an unusable port (`https://localhost:abc`,
+  `:99999`), naming the exact key (`rabbitmq.url`, `rabbitmq.auto_urls[2]`).
+  Before, only scheme and a non-empty authority were checked, and the bad URL
+  surfaced at run time as an API error alert.
 - `redis_check` sets the `reason` and `rtt-ms` attributes on every alert,
   `null` on ok. Before, only the error alert had them, and Alerta's attribute
   merge on correlation kept the failure's values on the recovered alert.

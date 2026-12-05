@@ -153,11 +153,23 @@ def load_config(path: str) -> dict:
     return config
 
 
-def _is_url(value) -> bool:
+def _url_problem(value):
+    """Why `value` is no usable http(s) API URL, or None. Offline: the parse
+    the client does, so --check-config catches a port it could never use."""
     if not isinstance(value, str):
-        return False
+        return "must be an http(s):// URL, got {!r}".format(value)
     parsed = urllib.parse.urlsplit(value)
-    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+    # userinfo (if any) hidden: the message lands in logs
+    label = value.replace(parsed.netloc, parsed.netloc.rpartition("@")[2]) if "@" in parsed.netloc else value
+    if parsed.scheme not in ("http", "https"):
+        return "must be an http(s):// URL, got {!r}".format(label)
+    if not parsed.hostname:
+        return "no hostname in {!r}".format(label)
+    try:
+        parsed.port                      # non-numeric or out of 0-65535 raises
+    except ValueError:
+        return "invalid port in {!r}".format(label)
+    return None
 
 
 def _finite(value, positive: bool) -> bool:
@@ -173,11 +185,17 @@ def validate_config(config: dict) -> list:
     if errors:
         raise ValueError("; ".join(errors))
     api = config["rabbitmq"]
-    if api["url"] != "auto" and not _is_url(api["url"]):
-        errors.append("rabbitmq.url: must be auto or an http(s):// URL")
-    if api["url"] == "auto" and not (isinstance(api["auto_urls"], list) and api["auto_urls"]
-                                     and all(_is_url(url) for url in api["auto_urls"])):
+    if api["url"] != "auto":
+        problem = _url_problem(api["url"])
+        if problem:
+            errors.append("rabbitmq.url: must be auto or a usable URL: " + problem)
+    elif not (isinstance(api["auto_urls"], list) and api["auto_urls"]):
         errors.append("rabbitmq.auto_urls: must be a non-empty list of http(s):// URLs")
+    else:
+        for index, url in enumerate(api["auto_urls"]):
+            problem = _url_problem(url)
+            if problem:
+                errors.append("rabbitmq.auto_urls[{}]: {}".format(index, problem))
     for key in ("user", "password"):
         if not isinstance(api[key], str):
             errors.append("rabbitmq.{}: must be a string".format(key))

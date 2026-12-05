@@ -476,7 +476,15 @@ def test_stats_ok_baseline_once_after_start(rc, sent):
     ({"check": {"interval": "never"}}, "check.interval: must be a number > 0"),
     ({"check": {"interval": 0}}, "check.interval: must be a number > 0"),
     ({"rabbitmq": {"timeout": float("inf")}}, "rabbitmq.timeout: must be a number > 0"),
-    ({"rabbitmq": {"url": "ftp://x"}}, "rabbitmq.url: must be auto or an http(s):// URL"),
+    ({"rabbitmq": {"url": "ftp://x"}}, "rabbitmq.url: must be auto or a usable URL: must be an http(s):// URL"),
+    ({"rabbitmq": {"url": "https://localhost:abc"}}, "rabbitmq.url: must be auto or a usable URL: "
+                                                     "invalid port in 'https://localhost:abc'"),
+    ({"rabbitmq": {"url": "http://h:99999"}}, "invalid port in 'http://h:99999'"),
+    ({"rabbitmq": {"url": "http://:15672"}}, "no hostname in 'http://:15672'"),
+    ({"rabbitmq": {"url": "http://u:s3cret@h:x"}}, "invalid port in 'http://h:x'"),
+    ({"rabbitmq": {"auto_urls": ["http://a:15672", "http://b:15672", "https://c:abc"]}},
+     "rabbitmq.auto_urls[2]: invalid port in 'https://c:abc'"),
+    ({"rabbitmq": {"auto_urls": ["http://a:15672", 5]}}, "rabbitmq.auto_urls[1]: must be an http(s):// URL"),
     ({"rabbitmq": {"auto_urls": []}}, "rabbitmq.auto_urls: must be a non-empty list"),
     ({"rabbitmq": {"password": None}}, "rabbitmq.password: must be a string"),
     ({"reporting": {"recovery_hold": -1}}, "reporting.recovery_hold: must be a number >= 0"),
@@ -487,6 +495,18 @@ def test_validate_config_rejects_unusable_values(rc, override, message):
     config = rc.deep_merge(rc.DEFAULTS, override)
     with pytest.raises(ValueError, match=re.escape(message)):
         rc.validate_config(config)
+
+
+@pytest.mark.parametrize("url", ["http://rmq", "https://rmq:15671/", "http://[::1]:15672", "http://10.0.0.1:15672"])
+def test_validate_config_accepts_usable_urls(rc, url):
+    rc.validate_config(_config(rc, rabbitmq={"url": url}))
+    rc.validate_config(_config(rc, rabbitmq={"url": "auto", "auto_urls": [url]}))
+
+
+def test_invalid_url_message_never_shows_the_password(rc):
+    with pytest.raises(ValueError) as exc:
+        rc.validate_config(_config(rc, rabbitmq={"url": "http://u:s3cret@h:x"}))
+    assert "s3cret" not in str(exc.value)
 
 
 def test_validate_config_accepts_defaults_and_zero_reporting(rc):
