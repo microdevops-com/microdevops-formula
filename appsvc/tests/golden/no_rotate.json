@@ -25,6 +25,14 @@
  ],
  [
   "file",
+  "absent",
+  "appsvc_n_nginx_x_htpasswd",
+  {
+   "name": "/etc/nginx/htpasswd/n_x"
+  }
+ ],
+ [
+  "file",
   "managed",
   "appsvc_n_nginx_x_vhost",
   {

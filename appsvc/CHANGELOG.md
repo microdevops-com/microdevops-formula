@@ -34,6 +34,16 @@ recognises the old shape itself, which says more than a version number could.
 
 ### State and rendering corrections
 
+- `nginx.vhosts.<key>.auth_basic` manages the whole htpasswd file
+  (`/etc/nginx/htpasswd/<name>`) with one `file.managed`
+  (`<prefix>_nginx_<key>_htpasswd`), hashed at render ([ADR 0024](docs/decisions/0024-htpasswd-hashed-at-render.md)).
+  Users added by hand are removed, and a user dropped from pillar loses access.
+  Hashes are `$6$` (SHA-512-crypt) instead of apr1; the `htpasswd` binary is no
+  longer needed on the target, and the `webutil` states are gone. Mode is
+  `0640 root:www-data`. An empty or missing `auth_basic` removes the file
+  (`file.absent`). Duplicate usernames, `:` or a newline in a username, and an
+  empty or non-string password fail the render. No client used `auth_basic`
+  with appsvc at the time of the change.
 - Units are activated by the `appsvc-unit` script, run from `salt://` by
   `cmd.script` (nothing installed on the host). Per unit the states are now `<prefix>_systemd_<key>_unit`,
   `_mark` and `_reconcile` (`_delete` for `delete: true`). The old

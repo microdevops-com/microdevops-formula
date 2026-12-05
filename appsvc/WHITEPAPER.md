@@ -66,7 +66,7 @@ blocks share, what `build`/`dispatch` need, and `core` ([ADR 0022](docs/decision
 - **Emitter**: one `StateFactory(module)` per module, built explicitly. No
   block depends on the factories pyobjects injects (those exist only for state
   modules that load on the *rendering* host, which under salt-ssh may lack the
-  binary a module's `__virtual__` needs: `crontab`, `git`, `htpasswd`).
+  binary a module's `__virtual__` needs: `crontab`, `git`).
 
 ### How files reach each other (no sys.path, no hardcoded paths)
 
@@ -313,6 +313,7 @@ for the area you are changing; open items live in `TODO.md`.
 - [0021](docs/decisions/0021-pillar-compat-by-shape-detection.md): Old pillar formats are detected by shape, not by a schema version.
 - [0022](docs/decisions/0022-single-block-helpers-live-in-the-block.md): A helper used by one block lives in that block, not in `lib/`.
 - [0023](docs/decisions/0023-root-never-runs-user-controlled-files.md): Root never runs, or writes into, what a service user controls.
+- [0024](docs/decisions/0024-htpasswd-hashed-at-render.md): `auth_basic` manages the whole htpasswd file, hashed (`$6$`) at render.
 
 ## 11. Where to look for what
 

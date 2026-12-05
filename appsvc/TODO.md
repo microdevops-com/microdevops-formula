@@ -82,10 +82,6 @@ Plan and decisions: [todos/2026-12-04-docker-block.md](todos/2026-12-04-docker-b
 
 Plan and decisions: [todos/2026-12-04-systemd-timers.md](todos/2026-12-04-systemd-timers.md).
 
-### [ ] `auth_basic`: hash at render (`$6$`), manage the whole htpasswd file
-
-Plan, decisions and tested code: [todos/2026-12-04-htpasswd-render-hashing.md](todos/2026-12-04-htpasswd-render-hashing.md).
-
 ### [ ] Root writes into user-owned directories (follow-up to ADR 0023)
 
 [ADR 0023](docs/decisions/0023-root-never-runs-user-controlled-files.md) stops

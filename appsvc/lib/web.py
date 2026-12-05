@@ -246,7 +246,21 @@ def normalize_nginx_vhosts(nginx, instance_name):
             if (not isinstance(auth, dict) or not auth.get("username")
                     or "password" not in auth):
                 raise ValueError("nginx.vhosts:{}: each auth_basic entry needs `username` "
-                                 "and `password`, got {!r}".format(key, auth))
+                                 "and `password`, got keys {}".format(
+                                     key, sorted(auth) if isinstance(auth, dict) else type(auth).__name__))
+        seen = set()
+        for auth in auth_basic:
+            user = auth["username"]
+            if not isinstance(user, str) or any(c in user for c in ":\n\r"):
+                raise ValueError("nginx.vhosts:{}: auth_basic username {!r} must be a string "
+                                 "without ':' or newline".format(key, user))
+            if user in seen:
+                raise ValueError("nginx.vhosts:{}: duplicate auth_basic username {!r}"
+                                 .format(key, user))
+            seen.add(user)
+            if not isinstance(auth["password"], str) or not auth["password"]:
+                raise ValueError("nginx.vhosts:{}: auth_basic password for {!r} must be a "
+                                 "non-empty string".format(key, user))
 
         entry = {
             "key": key,

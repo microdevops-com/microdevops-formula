@@ -50,7 +50,7 @@ def emit(states):
     (StateFactory(module)), not taken from pyobjects' injected globals: those
     exist only for state modules that load on the *rendering* host, and under
     salt-ssh that is the master/container, which may lack the binary a module's
-    __virtual__ needs (crontab, git, htpasswd). The target still runs the real
+    __virtual__ needs (crontab, git). The target still runs the real
     state; render does not depend on the master.
 
     Requisite refs, (module, id) tuples in the plan, become the {module: id}

@@ -21,30 +21,16 @@
   }
  ],
  [
-  "webutil",
-  "user_exists",
-  "appsvc_w_nginx_proxy_basic_auth_u1",
+  "file",
+  "managed",
+  "appsvc_w_nginx_proxy_htpasswd",
   {
-   "name": "u1",
-   "password": "p1",
-   "htpasswd_file": "/etc/nginx/htpasswd/w_proxy",
-   "force": true,
-   "require": [
-    {
-     "file": "appsvc_w_nginx_htpasswd_dir"
-    }
-   ]
-  }
- ],
- [
-  "webutil",
-  "user_exists",
-  "appsvc_w_nginx_proxy_basic_auth_u2",
-  {
-   "name": "u2",
-   "password": "p2",
-   "htpasswd_file": "/etc/nginx/htpasswd/w_proxy",
-   "force": true,
+   "name": "/etc/nginx/htpasswd/w_proxy",
+   "contents": "u1:$6$QWo.VJGzArQooQKD$Tf.3c1lWxgn3vUvccnSIN/HTh4UMcPDjS11LaUM59W33ZgdsAa0todcxjltHTMc6hoWfhjRJIpJL2R7Z/1WKf1\nu2:$6$rerXP6MuFf9I/iob$M1cCe5ewF9QNZd/MKsi10gV03bdnAyRpfSYMUfDnwQjoIBgFDQImhOCH1W/1k2ReK9mtdgSEh9KeEQkRdH9yf/\n",
+   "user": "root",
+   "group": "www-data",
+   "mode": "0640",
+   "show_changes": false,
    "require": [
     {
      "file": "appsvc_w_nginx_htpasswd_dir"
@@ -108,10 +94,7 @@
      "file": "appsvc_w_log_dir_/var/log/nginx"
     },
     {
-     "webutil": "appsvc_w_nginx_proxy_basic_auth_u1"
-    },
-    {
-     "webutil": "appsvc_w_nginx_proxy_basic_auth_u2"
+     "file": "appsvc_w_nginx_proxy_htpasswd"
     },
     {
      "cmd": "appsvc_w_nginx_proxy_acme"
@@ -131,6 +114,14 @@
      "file": "appsvc_w_nginx_proxy_vhost"
     }
    ]
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_w_nginx_tls_htpasswd",
+  {
+   "name": "/etc/nginx/htpasswd/w_tls"
   }
  ],
  [
@@ -181,6 +172,14 @@
      "file": "appsvc_w_nginx_tls_vhost"
     }
    ]
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_w_nginx_plain_htpasswd",
+  {
+   "name": "/etc/nginx/htpasswd/w_plain"
   }
  ],
  [

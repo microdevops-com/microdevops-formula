@@ -512,6 +512,14 @@
  ],
  [
   "file",
+  "absent",
+  "appsvc_app_nginx_back_htpasswd",
+  {
+   "name": "/etc/nginx/htpasswd/app_back"
+  }
+ ],
+ [
+  "file",
   "managed",
   "appsvc_app_nginx_back_vhost",
   {

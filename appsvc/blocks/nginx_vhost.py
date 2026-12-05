@@ -1,5 +1,70 @@
 # vim: set ft=python:
 
+import hashlib
+
+# SHA-512-crypt ($6$), pure Python (ADR 0024). nginx hands any hash it does not
+# implement itself to the system crypt(), which knows $6$.
+_B64 = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+_PERM = ((0, 21, 42), (22, 43, 1), (44, 2, 23), (3, 24, 45), (25, 46, 4), (47, 5, 26),
+         (6, 27, 48), (28, 49, 7), (50, 8, 29), (9, 30, 51), (31, 52, 10), (53, 11, 32),
+         (12, 33, 54), (34, 55, 13), (56, 14, 35), (15, 36, 57), (37, 58, 16), (59, 17, 38),
+         (18, 39, 60), (40, 61, 19), (62, 20, 41))
+
+
+def _b64(value, n):
+    out = ""
+    for _ in range(n):
+        out += _B64[value & 0x3f]
+        value >>= 6
+    return out
+
+
+def sha512_crypt(password, salt, rounds=5000):
+    """crypt(3) SHA-512 ($6$), per Drepper's spec. salt: up to 16 chars of _B64."""
+    p, s = password.encode(), salt[:16].encode()
+    b = hashlib.sha512(p + s + p).digest()
+    a = hashlib.sha512(p + s)
+    a.update((b * (len(p) // 64 + 1))[:len(p)])
+    i = len(p)
+    while i:
+        a.update(b if i & 1 else p)
+        i >>= 1
+    a = a.digest()
+    dp = hashlib.sha512(p * len(p)).digest()
+    pb = (dp * (len(p) // 64 + 1))[:len(p)]
+    ds = hashlib.sha512(s * (16 + a[0])).digest()
+    sb = (ds * (len(s) // 64 + 1))[:len(s)]
+    for r in range(rounds):
+        c = hashlib.sha512()
+        c.update(pb if r & 1 else a)
+        if r % 3:
+            c.update(sb)
+        if r % 7:
+            c.update(pb)
+        c.update(a if r & 1 else pb)
+        a = c.digest()
+    out = "".join(_b64((a[x] << 16) | (a[y] << 8) | a[z], 4) for x, y, z in _PERM)
+    out += _b64(a[63], 2)
+    prefix = "$6$" if rounds == 5000 else "$6$rounds={}$".format(rounds)
+    return prefix + salt[:16] + "$" + out
+
+
+def htpasswd_salt(htpasswd_file, username):
+    """Deterministic per (file, user) salt: same input, same hash, so the file
+    only changes when a password or the user list changes. Never derive it from
+    the password: the salt is stored in clear text."""
+    digest = hashlib.sha256("{}:{}".format(htpasswd_file, username).encode()).digest()
+    return "".join(_B64[b & 0x3f] for b in digest[:16])
+
+
+def htpasswd_contents(htpasswd_file, auth_basic):
+    """Full file contents for one vhost: one `user:$6$...` line per entry,
+    in pillar order."""
+    return "".join("{}:{}\n".format(a["username"],
+                                    sha512_crypt(a["password"], htpasswd_salt(htpasswd_file, a["username"])))
+                   for a in auth_basic)
+
+
 NGINX_RESERVED_CONTEXT = ("vhost_name", "domain", "names", "ssl_cert", "ssl_key",
                           "access_log", "error_log", "htpasswd_file", "php_fpm_sockets")
 
@@ -63,13 +128,21 @@ def nginx_vhost(plan, prefix, vhosts, php_sockets, require=None):
         enabled_path = "/etc/nginx/sites-enabled/{}.conf".format(vhost["name"])
 
         vhost_requires = list(require or [])
-        for auth in vhost["auth_basic"]:
-            auth_id = vid + "_basic_auth_" + auth["username"]
-            plan.add("webutil.user_exists", auth_id,
-                     name=auth["username"], password=auth["password"],
-                     htpasswd_file=vhost["htpasswd_file"],
-                     force=True, require=[("file", auth_dir)])
-            vhost_requires.append(("webutil", auth_id))
+        if vhost["auth_basic"]:
+            # The file holds exactly the listed users. nginx reads it on every
+            # request, so no reload: not in `changed`.
+            plan.add("file.managed", vid + "_htpasswd",
+                     name=vhost["htpasswd_file"],
+                     contents=htpasswd_contents(vhost["htpasswd_file"], vhost["auth_basic"]),
+                     user="root", group="www-data", mode="0640",
+                     show_changes=False,
+                     require=[("file", auth_dir)])
+            vhost_requires.append(("file", vid + "_htpasswd"))
+        else:
+            # auth_basic dropped: remove the file this block would have made.
+            # Standalone: a failed removal must not block the site.
+            plan.add("file.absent", vid + "_htpasswd",
+                     name="/etc/nginx/htpasswd/{}".format(vhost["name"]))
 
         if vhost["acme_account"]:
             plan.add("cmd.run", vid + "_acme",

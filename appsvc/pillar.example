@@ -365,7 +365,9 @@ appsvc:
       #       # ssl_cert: /etc/ssl/certs/app.pem   # optional: or own cert + key;
       #       # ssl_key: /etc/ssl/private/app.key  #   neither = plain HTTP
       #       log: {access: ..., error: ...}   # optional, default nginx.defaults.log
-      #       auth_basic:       # optional, default none
+      #       auth_basic:       # optional, default none. The htpasswd file holds exactly
+      #                         # the listed users (hashed at render); removing the list
+      #                         # removes the file
       #         - {username: admin, password: change-me}
       #       vars: {}          # optional, `template` only: extra template context,
       #                         # next to vhost_name, domain, names, ssl_cert, ssl_key,
