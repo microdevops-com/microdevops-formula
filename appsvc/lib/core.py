@@ -773,6 +773,15 @@ def absolute_path(path, where):
     return posixpath.normpath("/" + path.lstrip("/"))
 
 
+def path_inside(path, root):
+    """True when absolute `path` equals `root` or lies under it with a `/`
+    boundary (/a/b is not inside /a/bc). Both are normalized with
+    absolute_path, so `..`, `.` and repeated slashes can't hide containment."""
+    path = absolute_path(path, "path {!r}".format(path))
+    root = absolute_path(root, "path {!r}".format(root))
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
 def sources_containing(path, sources):
     """Sorted keys of the `sources` entries whose `target` contains `path`:
     equal to it, or under it with a `/` boundary (/a/b is not inside /a/bc).
@@ -781,11 +790,11 @@ def sources_containing(path, sources):
     `sources` is the expanded settings["sources"] map (may be empty/None)."""
     if not sources:
         return []
-    path = absolute_path(path, "path {!r}".format(path))
+    absolute_path(path, "path {!r}".format(path))
     found = []
     for key, source in sources.items():
         target = source.get("target") if isinstance(source, dict) else None
         target = absolute_path(target, "sources:{}: `target`".format(key))
-        if path == target or path.startswith(target.rstrip("/") + "/"):
+        if path_inside(path, target):
             found.append(key)
     return sorted(found)

@@ -179,7 +179,7 @@ that block. Examples include `{file}` and `{binary}` for archive fetching,
 
 ```
 user_and_ssh → install_dir → dirs → pyenv → nvm → tools → env_sh → sources
-  → config_files → fetch_source → venv → php_fpm → commands(pre) → systemd_unit(watch=changed) → commands(post) → cron
+  → fetch_source → config_files → venv → php_fpm → commands(pre) → systemd_unit(watch=changed) → commands(post) → cron
   → nginx_vhost(php_sockets) → logrotate
 ```
 
@@ -188,11 +188,13 @@ Order matters: the runtimes (`pyenv`/`nvm`/`tools`/`env_sh`) need only the user 
 `sources` returns a `{key: ref}` dict whose values join `changed` and whose
 per-key refs gate `commands.onchanges`; `install_dir` runs ahead of `config_files` on purpose — a config
 entry with `makedirs: True` would otherwise create the install dir root-owned
-before the service user's ownership is applied; `venv` runs after `fetch_source`
+before the service user's ownership is applied; `fetch_source` precedes
+`config_files`, and a config entry inside `install_dir` requires the fetch, so
+an extraction can't restore the vendor's copy over it; `venv` runs after `fetch_source`
 because `venv.requirements_files` can point at a `requirements.txt` that arrives
 inside the fetched archive, whose contents render time cannot know; `systemd_unit`
 requires successful deployment and pre commands before enabling or starting a
-unit. Post commands depend on all managed units reaching their running state. `install_dir` is **not** gated on `svc` — a venv-only instance with no
+unit. Post commands depend on all managed units reaching their running state, or, without a kept unit, on everything prepared and changed. `install_dir` is **not** gated on `svc` — a venv-only instance with no
 `svc` block at all still needs its install dir owned.
 
 **The contract.** Source, config, fetch, runtime and venv state references

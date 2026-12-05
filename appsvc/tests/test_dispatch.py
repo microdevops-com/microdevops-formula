@@ -431,3 +431,19 @@ def test_data_dirs_gate_startup_but_never_restart():
     for ref in data:
         assert all(ref in r["require"] for r in reconcile), ref
         assert all(ref not in m["onchanges_any"] for m in marks), ref
+
+
+def test_config_inside_install_dir_waits_for_the_extraction():
+    instance = dict(VM, config={"inside": {"name": "/opt/vm/conf/vm.yaml", "contents": "a: 1\n"},
+                                "outside": {"name": "/etc/vm.yaml", "contents": "a: 1\n"}})
+    plan = _emit_plan((("vm", instance),), None)
+    ids = [entry["id"] for entry in plan.states]
+    states = _states(plan)
+    _, inside = states["file", "appsvc_vm_config_inside"]
+    _, outside = states["file", "appsvc_vm_config_outside"]
+    assert ("cmd", "appsvc_vm_extract") in inside["require"]
+    assert "require" not in outside
+    assert ids.index("appsvc_vm_extract") < ids.index("appsvc_vm_config_inside")
+    # config filtered alone: no fetch selected, nothing to wait for
+    _, alone = _states(_emit_plan((("vm", instance),), ["config"]))["file", "appsvc_vm_config_inside"]
+    assert "require" not in alone

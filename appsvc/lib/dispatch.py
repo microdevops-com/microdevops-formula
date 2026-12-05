@@ -61,14 +61,16 @@ def dispatch(plan, prefix, settings, blocks=None, web=None):
 
     source_refs = sources(plan, prefix, settings) if on("sources") else {}
     changed += list(source_refs.values())
-    if on("config"):
-        changed += list(config_files(plan, prefix, settings, source_refs) or [])
 
+    # Fetch before config: a config file inside install_dir requires the
+    # extraction, which could otherwise restore the vendor's copy over it.
     fetch_refs = []
     if settings.get("svc") and on("svc"):
         fetch_refs, data_refs = fetch_source(plan, prefix, settings, require=prepared)
         changed += fetch_refs
         prepared += data_refs
+    if on("config"):
+        changed += list(config_files(plan, prefix, settings, source_refs, fetch_refs) or [])
     if on("venv"):
         changed = list(python_venv(plan, prefix, settings, fetch_refs) or []) + changed
 

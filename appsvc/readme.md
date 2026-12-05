@@ -103,7 +103,7 @@ For every entry under `appsvc:instances`:
    with `mode: "0600"` it stays private; in a command it shows in state output.
 4. **Dispatch** the building blocks that apply, in a fixed order:
    `user_ssh` -> `install_dir` -> `dirs` -> `pyenv` -> `nvm` -> `tools` -> `env_sh` ->
-   `sources` -> `config_file` -> `fetch` -> `venv` -> log dirs -> `php_fpm` -> `commands(pre)` -> `systemd_unit` ->
+   `sources` -> `fetch` -> `config_file` -> `venv` -> log dirs -> `php_fpm` -> `commands(pre)` -> `systemd_unit` ->
    `commands(post)` -> `cron` -> `nginx_vhost` (which receives `php_fpm`'s
    `{pool_key: socket}` map) -> `logrotate`.
    `install_dir` runs ahead of `config_file` on purpose: a config entry with
@@ -113,7 +113,9 @@ For every entry under `appsvc:instances`:
    entry can write into a checkout (e.g. a `.env.local`); such an entry (its `name`
    inside a source `target`) also `require`s that source, so a failed clone skips it
    instead of leaving a makedirs-created target behind, and a `dirs` entry inside a
-   source target fails loud at render. `venv` runs after `fetch`: its
+   source target fails loud at render. `fetch` runs before `config_file`, and a
+   config entry inside `install_dir` `require`s it, so an archive extracted
+   later can't put the vendor's copy back over a managed config. `venv` runs after `fetch`: its
    `venv.requirements_files` may point at a `requirements.txt` that arrives
    inside the fetched archive. All three directory steps (`install_dir`,
    `dirs`, log dirs) live in `blocks/dirs.py`.

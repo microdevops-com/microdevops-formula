@@ -6,7 +6,7 @@ import json
 
 import yaml
 
-from salt://appsvc/lib/core.py import absolute_path, check_map_key, deep_format, sources_containing
+from salt://appsvc/lib/core.py import absolute_path, check_map_key, deep_format, path_inside, sources_containing
 
 # Renders the instance's config file(s) from `settings["config"]`, a dict of
 # named entries each describing one file. The entry's key is available as
@@ -73,15 +73,20 @@ def _render_ini(contents):
     return buf.getvalue()
 
 
-def config_files(plan, prefix, settings, source_refs=None):
+def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
     """Render the instance's config file(s). Returns the list of refs that should trigger a restart when they change.
 
     An entry whose `name` lies inside a `sources` target requires that
     source's state (`source_refs`, {key: ref}): otherwise a failed clone still
     lets the entry's makedirs create the target, and every later git.cloned
-    refuses the non-empty non-repo directory."""
+    refuses the non-empty non-repo directory.
+
+    An entry inside `install_dir` requires the fetch (`fetch_refs`, the svc
+    block's restart refs): an archive extracted after it could overwrite it
+    with the vendor's copy, and the service would start with that."""
 
     source_refs = source_refs or {}
+    install_dir = settings.get("install_dir")
 
     config = settings.get("config", {})
     owner = settings.get("user") or {}
@@ -117,6 +122,8 @@ def config_files(plan, prefix, settings, source_refs=None):
 
         needs = [source_refs[k] for k in sources_containing(item["name"], settings.get("sources"))
                  if k in source_refs]
+        if fetch_refs and install_dir and path_inside(item["name"], install_dir):
+            needs += [ref for ref in fetch_refs if ref not in needs]
         if needs:
             kwargs["require"] = needs
 

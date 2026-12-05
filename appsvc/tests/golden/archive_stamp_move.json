@@ -77,19 +77,6 @@
   }
  ],
  [
-  "file",
-  "managed",
-  "appsvc_ar_config_promscrape.yml",
-  {
-   "name": "/opt/ar/promscrape.yml",
-   "user": "vm",
-   "group": "vm",
-   "mode": "644",
-   "makedirs": true,
-   "contents": "global:\n  scrape_interval: 15s\n  scrape_timeout: 10s\nscrape_configs: []\n"
-  }
- ],
- [
   "cmd",
   "run",
   "appsvc_ar_root_chain",
@@ -235,6 +222,33 @@
  [
   "file",
   "managed",
+  "appsvc_ar_config_promscrape.yml",
+  {
+   "name": "/opt/ar/promscrape.yml",
+   "user": "vm",
+   "group": "vm",
+   "mode": "644",
+   "makedirs": true,
+   "contents": "global:\n  scrape_interval: 15s\n  scrape_timeout: 10s\nscrape_configs: []\n",
+   "require": [
+    {
+     "cmd": "appsvc_ar_extract"
+    },
+    {
+     "file": "appsvc_ar_move"
+    },
+    {
+     "file": "appsvc_ar_executable"
+    },
+    {
+     "file": "appsvc_ar_version_stamp"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
   "appsvc_ar_systemd_main_unit",
   {
    "name": "/etc/systemd/system/appsvc_ar.service",
@@ -263,9 +277,6 @@
      "file": "appsvc_ar_systemd_main_unit"
     },
     {
-     "file": "appsvc_ar_config_promscrape.yml"
-    },
-    {
      "cmd": "appsvc_ar_extract"
     },
     {
@@ -276,6 +287,9 @@
     },
     {
      "file": "appsvc_ar_version_stamp"
+    },
+    {
+     "file": "appsvc_ar_config_promscrape.yml"
     }
    ]
   }
@@ -302,9 +316,6 @@
      "cmd": "appsvc_ar_systemd_main_mark"
     },
     {
-     "file": "appsvc_ar_config_promscrape.yml"
-    },
-    {
      "cmd": "appsvc_ar_extract"
     },
     {
@@ -315,6 +326,9 @@
     },
     {
      "file": "appsvc_ar_version_stamp"
+    },
+    {
+     "file": "appsvc_ar_config_promscrape.yml"
     },
     {
      "user": "appsvc_ar_user"

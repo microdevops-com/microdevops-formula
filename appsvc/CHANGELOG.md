@@ -95,6 +95,10 @@ recognises the old shape itself, which says more than a version number could.
   restarts. The old flat files stay: remove them with
   `find /var/cache/salt/appsvc -mindepth 2 -maxdepth 2 -type f -delete`
   (it also empties the `resolve/` cache of `latest` lookups, which refills).
+- `fetch` runs before `config`, and a `config` entry inside `install_dir`
+  `require`s the fetch states: an archive that ships a file appsvc also
+  manages can no longer overwrite the managed copy after it was written. The
+  first apply only changes the order; nothing is re-extracted.
 - Units are activated by the `appsvc-unit` script, run from `salt://` by
   `cmd.script` (nothing installed on the host). Per unit the states are now `<prefix>_systemd_<key>_unit`,
   `_mark` and `_reconcile` (`_delete` for `delete: true`). The old
