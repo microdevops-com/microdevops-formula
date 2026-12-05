@@ -419,3 +419,15 @@ def test_post_commands_with_systemd_filtered_out_require_preparation():
     assert ("cmd", "appsvc_app_cmd_composer_install") not in states
     _, post = states["cmd", "appsvc_app_cmd_warmup"]
     assert "require" not in post
+
+
+def test_data_dirs_gate_startup_but_never_restart():
+    states = {k: v for k, v in _emit(None).items() if k[1].startswith("appsvc_vm_")}
+    data = sorted(k for k in states if "_data_dir_" in k[1])
+    assert data, "the vmagent preset declares svc.data_dirs"
+    reconcile = [v for k, (_, v) in states.items() if k[1].endswith("_reconcile")]
+    marks = [v for k, (_, v) in states.items() if k[1].endswith("_mark")]
+    assert reconcile and marks
+    for ref in data:
+        assert all(ref in r["require"] for r in reconcile), ref
+        assert all(ref not in m["onchanges_any"] for m in marks), ref

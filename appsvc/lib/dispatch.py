@@ -66,8 +66,9 @@ def dispatch(plan, prefix, settings, blocks=None, web=None):
 
     fetch_refs = []
     if settings.get("svc") and on("svc"):
-        fetch_refs = fetch_source(plan, prefix, settings, require=prepared)
+        fetch_refs, data_refs = fetch_source(plan, prefix, settings, require=prepared)
         changed += fetch_refs
+        prepared += data_refs
     if on("venv"):
         changed = list(python_venv(plan, prefix, settings, fetch_refs) or []) + changed
 

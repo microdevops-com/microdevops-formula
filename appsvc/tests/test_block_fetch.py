@@ -178,6 +178,6 @@ def test_chain_check_runs_for_real():
 
 def test_guard_is_never_returned_as_a_restart_trigger():
     plan = Plan()
-    refs = fetch_source(plan, ["t"], {"type": "t", "install_dir": "/opt/t", "user": {"name": "root"},
+    refs, _ = fetch_source(plan, ["t"], {"type": "t", "install_dir": "/opt/t", "user": {"name": "root"},
                                       "svc": {"source": "https://x/a.tar.gz", "executable": False}})
     assert ("cmd", "t_root_chain") not in refs and refs == [("file", "t_archive")]

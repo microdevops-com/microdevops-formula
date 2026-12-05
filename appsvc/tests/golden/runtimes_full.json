@@ -734,6 +734,12 @@
     },
     {
      "file": "appsvc_rt_env_sh_profile_line"
+    },
+    {
+     "file": "appsvc_rt_data_dir_0"
+    },
+    {
+     "file": "appsvc_rt_data_dir_1"
     }
    ]
   }

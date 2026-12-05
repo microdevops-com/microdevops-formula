@@ -324,6 +324,9 @@
     },
     {
      "file": "appsvc_ar_install_dir"
+    },
+    {
+     "file": "appsvc_ar_data_dir_0"
     }
    ]
   }

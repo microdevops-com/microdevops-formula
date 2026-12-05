@@ -83,6 +83,9 @@ recognises the old shape itself, which says more than a version number could.
   everything prepared and changed: user, dirs, checkouts, config, fetch, pre
   commands. Before they had no requisite, so e.g. a migration could run after
   a failed checkout, against the previous code.
+- `svc.data_dirs` states gate startup: the units' `_reconcile` and pre
+  commands `require` them, so a failed ownership fix of e.g. Grafana's data
+  dir no longer lets the service start. They are still not restart triggers.
 - Units are activated by the `appsvc-unit` script, run from `salt://` by
   `cmd.script` (nothing installed on the host). Per unit the states are now `<prefix>_systemd_<key>_unit`,
   `_mark` and `_reconcile` (`_delete` for `delete: true`). The old

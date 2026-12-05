@@ -131,9 +131,11 @@ def fetch_source(plan, prefix, settings, require=()):
     """Fetch settings["svc"]["source"] per its detected kind (fetch_kind):
     "file" downloads/compares a single script or binary in place; "archive"
     downloads into a local cache and optionally tar-extracts and/or moves it
-    into install_dir, stamps its version, and ensures it's executable. Returns
-    the list of refs that should trigger a restart
-    when they change - the dispatcher wires these into the systemd block.
+    into install_dir, stamps its version, and ensures it's executable.
+    Returns (changed, prepared): `changed` are the refs that trigger a restart
+    when they change (the dispatcher wires them into the systemd block);
+    `prepared` are the svc.data_dirs states, which gate startup and pre
+    commands but never restart anything (see _data_dirs).
     `require`: the instance's preparation states (home, install_dir), which
     the root-chain guard waits for, so a first apply that fixes ownership
     passes it."""
@@ -177,8 +179,7 @@ def fetch_source(plan, prefix, settings, require=()):
                  makedirs=True, require=[guard],
                  **({"source_hash": source_hash} if source_hash else {"skip_verify": True}))
         changed = [("file", sid + "_file")]
-        _data_dirs(plan, sid, svc, owner, changed)
-        return changed
+        return changed, _data_dirs(plan, sid, svc, owner, changed)
 
     if not install_dir:
         raise ValueError("svc: a kind: archive source extracts into install_dir, "
@@ -274,26 +275,22 @@ def fetch_source(plan, prefix, settings, require=()):
         dependencies = [("file", sid + "_version_stamp")]
         changed += dependencies
 
-    _data_dirs(plan, sid, svc, owner, dependencies)
+    prepared = _data_dirs(plan, sid, svc, owner, dependencies)
     # The guard only gates; it is never a restart trigger.
-    return changed or [ref for ref in dependencies if ref != guard]
+    return changed or [ref for ref in dependencies if ref != guard], prepared
 
 
-def _data_dirs(plan, sid, svc, owner, changed):
-    """Service-owned writable state. Emitted for *both* fetch kinds: what a
-    service must be able to write into has nothing to do with how its code
-    arrived, and a silently-ignored data_dirs on the "file" path would be a
-    permission bug discovered at runtime instead of at render.
+def _data_dirs(plan, sid, svc, owner, after):
+    """svc.data_dirs: the service-owned writable dirs (e.g. Grafana's data/db,
+    plugins), recursively owned by the instance user, after the fetch states
+    in `after`. Both fetch kinds. Fetching runs as root, so what an archive
+    ships lands root-owned; these stay separate from the root-owned program
+    files (ADR 0023).
 
-    Fetching runs as root (extraction with --no-same-owner), so anything the
-    archive *ships* lands root-owned; dirs the service must write into (e.g.
-    Grafana's data/db, plugins, logs) must be the service user's. Kept distinct
-    from the root-owned program files on purpose - a compromised service can't
-    rewrite its own binary. recurse fixes ownership of any contents the tarball
-    shipped. Not added to `changed`: an ownership fixup isn't a "new binary"
-    restart trigger. data_dirs are already concrete here (init.sls expands
-    {install_dir}/... before dispatch)."""
+    Returns their refs as preparation: they gate startup and pre commands,
+    but are not restart triggers - an ownership fix needs no restart."""
 
+    refs = []
     for index, data_dir in enumerate(svc.get("data_dirs", [])):
         plan.add("file.directory", sid + "_data_dir_" + str(index),
                  name=data_dir,
@@ -301,4 +298,6 @@ def _data_dirs(plan, sid, svc, owner, changed):
                  group=owner.get("group", owner.get("name", "root")),
                  makedirs=True,
                  recurse=["user", "group"],
-                 require=changed)
+                 require=after)
+        refs.append(("file", sid + "_data_dir_" + str(index)))
+    return refs
