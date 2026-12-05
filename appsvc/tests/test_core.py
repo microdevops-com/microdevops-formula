@@ -23,8 +23,8 @@ from appsvc_lib.core import (
     check_layer_keys,
     check_vars,
     parse_filter,
-    parse_known_host,
     select_instances,
+    sources_containing,
     selected_blocks,
     split_dir_perms,
     user_home,
@@ -511,25 +511,6 @@ def test_check_map_key_accepts_and_rejects():
             check_map_key("x", bad)
 
 
-# --- parse_known_host ---------------------------------------------------------
-
-def test_parse_known_host_port_is_int():
-    # A string "22" made Salt write "[host]:22", which OpenSSH never matches.
-    assert parse_known_host("gitlab.example.com:22") == ("gitlab.example.com", 22, "ssh-ed25519", None)
-
-
-def test_parse_known_host_defaults_and_full_form():
-    assert parse_known_host("example.com") == ("example.com", 22, "ssh-ed25519", None)
-    assert parse_known_host("example.com:2222:ssh-rsa") == ("example.com", 2222, "ssh-rsa", None)
-    assert parse_known_host("example.com:22:ssh-ed25519:AAAA") == ("example.com", 22, "ssh-ed25519", "AAAA")
-
-
-@pytest.mark.parametrize("entry", ["", ":22", "h:x", "h:22:e:k:extra"])
-def test_parse_known_host_rejects_bad_entries(entry):
-    with pytest.raises(ValueError):
-        parse_known_host(entry)
-
-
 def test_env_sh_placeholder_not_shadowed_by_shell_env_settings():
     # The override key is `shell_env`, so an instance that sets it still gets the
     # resolved path for "{env_sh}" (a same-named settings key would be folded into
@@ -825,3 +806,49 @@ def test_pillar_gate(when, expected):
 def test_pillar_gate_rejects_bad_shape(when):
     with pytest.raises(ValueError, match="when_pillar must be a pillar path or a list of them"):
         pillar_gate(when, _lookup)
+
+
+# ── source containment ────────────────────────────────────────────────────────
+
+SRC = {"back": {"git": "g", "target": "/var/www/app/back"},
+       "front": {"git": "g", "target": "/var/www/app/front/"}}
+
+
+def test_sources_containing_boundaries_and_equal_path():
+    assert sources_containing("/var/www/app/back/.env", SRC) == ["back"]
+    assert sources_containing("/var/www/app/back", SRC) == ["back"]
+    assert sources_containing("/var/www/app/backend/.env", SRC) == []
+    assert sources_containing("/var/www/app/front/x/y", SRC) == ["front"]
+    assert sources_containing("/var/www/app", SRC) == []
+
+
+def test_sources_containing_trailing_slash_sorted_and_empty():
+    assert sources_containing("/var/www/app/front/", SRC) == ["front"]
+    nested = {"z": {"target": "/a"}, "b": {"target": "/a/b"}}
+    assert sources_containing("/a/b/c", nested) == ["b", "z"]
+    assert sources_containing("/a/b", None) == [] and sources_containing("/a/b", {}) == []
+
+
+def test_sources_containing_normalizes_dot_segments_and_slashes():
+    assert sources_containing("/var/www/app/front/../back/.env", SRC) == ["back"]
+    assert sources_containing("//var/www//app/./back/x", SRC) == ["back"]
+    assert sources_containing("/var/www/app/back/../log", SRC) == []
+    dotted = {"back": {"git": "g", "target": "/var/www/app/x/../back/"}}
+    assert sources_containing("/var/www/app/back/.env", dotted) == ["back"]
+
+
+@pytest.mark.parametrize("path, sources, where", [
+    ("var/www/app/back/.env", SRC, "path"),
+    ("~/app/.env", SRC, "path"),
+    ("/var/www/app/back/.env", {"back": {"git": "g", "target": "app/back"}}, r"sources:back: `target`"),
+    ("/var/www/app/back/.env", {"back": {"git": "g"}}, r"sources:back: `target`"),
+])
+def test_sources_containing_rejects_relative_paths(path, sources, where):
+    with pytest.raises(ValueError, match=where + ".*absolute path after expansion"):
+        sources_containing(path, sources)
+
+
+def test_source_containment_normalizes_dot_segments():
+    sources = {"app": {"target": "/srv/app"}}
+    assert sources_containing("//srv/./app/config/../settings", sources) == ["app"]
+    assert sources_containing("/srv/app/../other", sources) == []

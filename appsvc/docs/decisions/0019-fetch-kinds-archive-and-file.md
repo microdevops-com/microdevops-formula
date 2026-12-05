@@ -1,7 +1,7 @@
 # 0019. Fetch has two kinds: `archive` and `file`; `install_dir` is its own block
 
 - Status: accepted (moved from TODO.md item 16 on 2026-12-05; decided 2026-08-20)
-- Where: `blocks/fetch.py`, `blocks/dirs.py` (`install_dir`), `lib/release.py` (`fetch_kind`)
+- Where: `blocks/fetch.py` (`fetch_kind`), `blocks/dirs.py` (`install_dir`)
 
 **Why:** appsvc assumed every install was "download a tarball and extract
 it". That broke for the first Python daemon (a single plaintext script from a

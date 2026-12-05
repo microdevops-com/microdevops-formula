@@ -2,8 +2,36 @@
 
 import shlex
 
-from salt://appsvc/lib/release.py import venv_requirement_paths, VENV_STAMP_NAME
 from salt://appsvc/blocks/script.py import run_script
+
+
+# Managed Python virtualenv for a Python-based daemon: blocks/venv.py hands
+# the work to files/scripts/appsvc_venv (run from salt://), which decides
+# "current or rebuild" on the MINION at runtime - interpreter version, pip
+# args and the sha256 of every requirements file, so a requirements.txt that
+# arrives inside a fetched archive is covered too. Only the paths are planned
+# here.
+
+VENV_INLINE_REQUIREMENTS_NAME = ".appsvc-requirements.txt"
+VENV_STAMP_NAME = ".appsvc-requirements.sha256"
+
+
+def venv_requirement_paths(venv_conf, install_dir):
+    """Ordered list of `-r` paths: the inline requirements file
+    ("{install_dir}/.appsvc-requirements.txt", only when venv["requirements"]
+    is non-empty) followed by venv["requirements_files"]. Raises ValueError
+    when both are empty - a managed venv with nothing to install is a
+    preset/pillar bug, not a silently-empty no-op."""
+    paths = []
+    if venv_conf.get("requirements"):
+        paths.append("{}/{}".format(install_dir.rstrip("/"), VENV_INLINE_REQUIREMENTS_NAME))
+    paths.extend(venv_conf.get("requirements_files") or [])
+    if not paths:
+        raise ValueError(
+            "venv.manage is true but venv.requirements and venv.requirements_files "
+            "are both empty - nothing to install")
+    return paths
+
 
 def python_venv(plan, prefix, settings, fetch_refs=()):
     """Ensure the venv exists and matches the declared requirement set.

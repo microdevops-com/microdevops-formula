@@ -1,6 +1,6 @@
 """appsvc lib/systemd.py
 
-Systemd units (`systemd.units` planning, unit-name checks) and INI rendering.
+Systemd units (`systemd.units` planning, unit-name checks).
 
 Pure Python, no Salt imports: init.sls and the blocks import it with
 `from salt://appsvc/lib/systemd.py import ...` (one line per import - that is all
@@ -155,21 +155,3 @@ def check_unit_names(plans):
             "{}{}.service <- {}".format("user {}: ".format(ident[1]) if ident[0] == "user" else "",
                                         ident[2], ", ".join(who))
             for ident, who in sorted(clashes.items(), key=lambda kv: (kv[0][0], kv[0][1] or "", kv[0][2]))))
-
-
-# ── unit rendering ────────────────────────────────────────────────────────────
-# Unit file rendering and args-list helpers.
-
-
-def render_unit(sections):
-    """Render an INI-style systemd unit from an ordered {section: {key: value}}
-    mapping. A list value produces one `key=item` line per item (repeatable
-    directives, e.g. multiple `After=`)."""
-    lines = []
-    for section, options in sections.items():
-        lines.append("[{}]".format(section))
-        for key, value in options.items():
-            for item in (value if isinstance(value, list) else [value]):
-                lines.append("{}={}".format(key, item))
-        lines.append("")
-    return "\n".join(lines).rstrip("\n") + "\n"

@@ -3,7 +3,78 @@
 import shlex
 
 from salt://appsvc/lib/core.py import deep_format
-from salt://appsvc/lib/release.py import archive_path, tar_extract_command, fetch_kind, fetch_target
+from salt://appsvc/lib/release.py import fetch_target, source_basename
+
+
+def archive_path(cache_dir, kind, source):
+    """Local cache path for a downloaded file: <cache_dir>/<kind>/<basename>,
+    the basename without ?query/#fragment (a signed URL's token never lands in
+    the file name). The basename is also what Salt matches in a source_hash
+    manifest. Two sources of one kind with the same basename share the file."""
+    basename = source_basename(source)
+    if basename in ("", ".", ".."):
+        raise ValueError("svc.source needs a filename")
+    return "{}/{}/{}".format(cache_dir.rstrip("/"), kind, basename)
+
+
+def tar_extract_command(archive, install_dir, args="", unpack=""):
+    """`tar` invocation extracting `archive` into `install_dir`."""
+    parts = ["tar"]
+    if args:
+        parts.append(args)
+    parts += ["--no-same-owner", "--directory", shlex.quote(install_dir), "--extract", "--file", shlex.quote(archive)]
+    if unpack:
+        parts.append(unpack)
+    return " ".join(parts)
+
+
+# `blocks/fetch.py` (formerly `fetch_archive.sls`) covers two fetch strategies:
+# "archive" (download, cache, optionally tar-extract - the original shape, and
+# still the right one for release tarballs) and "file" (a single script or
+# binary compared as-is via File.managed - the shape a plaintext daemon like
+# redis_check.py, or a bare binary, actually has). fetch_kind picks between
+# them; fetch_target computes the "file" destination.
+
+ARCHIVE_SUFFIXES = (".tar.gz", ".tgz", ".tar.bz2", ".tbz2",
+                    ".tar.xz", ".txz", ".tar.zst", ".tar")
+
+# Recognized-but-unsupported: appsvc extracts with `tar` only. Failing loud
+# beats silently "downloading" a .zip and calling it an executable.
+UNSUPPORTED_ARCHIVE_SUFFIXES = (".zip", ".7z", ".rar", ".gz", ".bz2", ".xz")
+
+
+def fetch_kind(svc):
+    """Return "archive" or "file".
+
+    Precedence (explicit beats inferred):
+      1. svc["kind"] if set - must be "archive" or "file", else ValueError.
+      2. "tar" in svc            -> "archive"
+      3. basename ends with an ARCHIVE_SUFFIXES entry -> "archive"
+      4. basename ends with an UNSUPPORTED_ARCHIVE_SUFFIXES entry -> ValueError
+         naming the suffix and pointing at svc.kind as the override.
+      5. otherwise -> "file"
+
+    3 is checked before 4 so ".tar.gz" (which also ends in ".gz") resolves to
+    archive rather than tripping the unsupported-".gz" check.
+    """
+    kind = svc.get("kind")
+    if kind is not None:
+        if kind not in ("archive", "file"):
+            raise ValueError("svc.kind must be 'archive' or 'file', got {!r}".format(kind))
+        return kind
+
+    if "tar" in svc:
+        return "archive"
+
+    basename = source_basename(svc.get("source", ""))
+    if basename.endswith(ARCHIVE_SUFFIXES):
+        return "archive"
+    if basename.endswith(UNSUPPORTED_ARCHIVE_SUFFIXES):
+        raise ValueError(
+            "source {!r} looks like an archive appsvc can't extract (tar only); "
+            "set svc.kind explicitly to override".format(basename))
+    return "file"
+
 
 ARCHIVE_ONLY_KEYS = ("tar", "move", "version_check", "version_stamp", "executable")
 
@@ -29,7 +100,7 @@ def fetch_source(plan, prefix, settings):
             raise ValueError(
                 "svc.{} only applies to kind: archive, but this instance's "
                 "svc.kind is (or resolves to) 'file' - see fetch_kind in "
-                "lib/release.py".format(bad[0]))
+                "blocks/fetch.py".format(bad[0]))
 
         if not svc.get("source"):
             raise ValueError(

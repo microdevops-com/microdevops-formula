@@ -1,18 +1,16 @@
 import pytest
 from appsvc_lib.core import merge
 
+from appsvc_blocks.logrotate import render_logrotate
+from appsvc_blocks.php_fpm import render_php_pool
 from appsvc_lib.web import (
     acme_cert_paths,
     logrotate_plan,
-    nginx_template_context,
     normalize_nginx_vhosts,
     normalize_php_pools,
     check_web_ownership,
     web_plan,
-    php_reload_command,
     php_reopen_command,
-    render_logrotate,
-    render_php_pool,
 )
 
 
@@ -138,29 +136,6 @@ def test_nginx_vhost_defaults_merge_and_placeholders():
         normalize_nginx_vhosts(dict(nginx, defaults={"names2": 1}), "inst")
 
 
-def test_nginx_template_context_has_reserved_names_and_vars_on_top():
-    [v] = _norm({"w": _vh(name="svc", upstream=None, template="salt://t.conf",
-                          acme_account="a", vars={"port": 1})}, "app")
-    ctx = nginx_template_context(v, {"w": "/run/php/x.sock"})
-    assert ctx == {
-        "vhost_name": "svc", "domain": "a.example.com", "names": ["a.example.com"],
-        "ssl_cert": "/opt/acme/cert/svc_a.example.com_fullchain.cer",
-        "ssl_key": "/opt/acme/cert/svc_a.example.com_key.key",
-        "access_log": "/var/log/nginx/svc.access.log",
-        "error_log": "/var/log/nginx/svc.error.log",
-        "htpasswd_file": "", "php_fpm_sockets": {"w": "/run/php/x.sock"}, "port": 1,
-    }
-
-
-def test_nginx_template_context_empty_strings_without_tls_and_reserved_clash():
-    [v] = _norm({"w": _vh(upstream=None, template="salt://t.conf")})
-    ctx = nginx_template_context(v)
-    assert ctx["ssl_cert"] == "" and ctx["ssl_key"] == "" and ctx["php_fpm_sockets"] == {}
-    [bad] = _norm({"w": _vh(upstream=None, template="salt://t.conf", vars={"domain": "x"})})
-    with pytest.raises(ValueError, match="collide with reserved"):
-        nginx_template_context(bad)
-
-
 # ── php-fpm ───────────────────────────────────────────────────────────────────
 
 def _pools(pools, instance="inst"):
@@ -205,20 +180,6 @@ def test_php_pools_validation():
         _pools({"a": {"version": "8.3", "name": "a b"}})
     with pytest.raises(ValueError, match="listen_mode"):
         _pools({"a": {"version": "8.3", "listen_mode": 660}})
-
-
-def test_render_php_pool_with_and_without_error_log():
-    [p] = _pools({"a": {"version": "8.3", "log": {"error": "/l/e.log"},
-                        "config": "pm = dynamic\npm.max_children = 20\n"}})
-    assert render_php_pool(p) == (
-        "[inst_a]\nuser = web\ngroup = webgrp\n\n"
-        "listen = /run/php/php8.3-fpm-inst_a.sock\nlisten.owner = www-data\n"
-        "listen.group = www-data\nlisten.mode = 0660\n\n"
-        "php_admin_value[error_log] = /l/e.log\nphp_admin_flag[log_errors] = on\n\n"
-        "pm = dynamic\npm.max_children = 20\n")
-    [q] = _pools({"a": {"version": "8.3", "config": "pm = static"}})
-    out = render_php_pool(q)
-    assert "error_log" not in out and out.endswith("listen.mode = 0660\n\npm = static\n")
 
 
 def test_php_slow_log():
@@ -283,10 +244,6 @@ def test_php_pool_defaults_merge_and_placeholders():
 def test_php_old_error_log_key_rejected():
     with pytest.raises(ValueError, match="unknown key.*error_log"):
         _pools({"a": {"version": "8.3", "error_log": "/l/e.log"}})
-
-
-def test_php_reload_command():
-    assert php_reload_command("8.3") == "php-fpm8.3 -t && systemctl reload php8.3-fpm"
 
 
 

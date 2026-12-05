@@ -158,42 +158,6 @@ def normalize_php_pools(pools, instance_name, user_name, user_group, defaults=No
     return result
 
 
-def render_php_pool(pool):
-    """Render one normalized pool to a pool.d file body (same shape as
-    app/files/php-generic/pool.conf). error_log / slowlog lines only when set;
-    `config` is appended verbatim after a blank line; ends with a newline."""
-    lines = [
-        "[{}]".format(pool["name"]),
-        "user = {}".format(pool["user"]),
-        "group = {}".format(pool["group"]),
-        "",
-        "listen = {}".format(pool["listen"]),
-        "listen.owner = {}".format(pool["listen_owner"]),
-        "listen.group = {}".format(pool["listen_group"]),
-        "listen.mode = {}".format(pool["listen_mode"]),
-    ]
-    if pool["error_log"]:
-        lines += ["",
-                  "php_admin_value[error_log] = {}".format(pool["error_log"]),
-                  "php_admin_flag[log_errors] = on"]
-    if pool["slow_log"]:
-        lines += ["",
-                  "slowlog = {}".format(pool["slow_log"]),
-                  "request_slowlog_timeout = {}".format(pool["slow_timeout"]),
-                  "request_slowlog_trace_depth = {}".format(pool["slow_trace_depth"])]
-    body = "\n".join(lines) + "\n"
-    if pool["config"]:
-        body += "\n" + pool["config"]
-        if not body.endswith("\n"):
-            body += "\n"
-    return body
-
-
-def php_reload_command(version):
-    """Validate the config, then reload the versioned php-fpm unit."""
-    return "php-fpm{v} -t && systemctl reload php{v}-fpm".format(v=version)
-
-
 # ── nginx ─────────────────────────────────────────────────────────────────────
 # Pure nginx-vhost normalization used by blocks/nginx_vhost.py.
 
@@ -202,8 +166,6 @@ ACME_CERT_DIR = "/opt/acme/cert"
 NGINX_VHOST_KEYS = ("name", "names", "acme_account", "ssl_cert", "ssl_key", "upstream",
                     "template", "vars", "log", "auth_basic")
 NGINX_LOG_KEYS = ("access", "error")
-NGINX_RESERVED_CONTEXT = ("vhost_name", "domain", "names", "ssl_cert", "ssl_key",
-                          "access_log", "error_log", "htpasswd_file", "php_fpm_sockets")
 
 
 def acme_cert_paths(vhost_name, first_domain, cert_dir=ACME_CERT_DIR):
@@ -312,31 +274,6 @@ def normalize_nginx_vhosts(nginx, instance_name):
     return result
 
 
-def nginx_template_context(vhost, php_sockets=None):
-    """The jinja `context` for a vhost's custom template: vhost_name, domain,
-    names, ssl_cert, ssl_key (empty strings without TLS), access_log, error_log,
-    htpasswd_file ("" without auth_basic), php_fpm_sockets ({pool_key: socket}),
-    with `vars` merged on top. A `vars` key shadowing a reserved name raises."""
-    clash = sorted(k for k in vhost["vars"] if k in NGINX_RESERVED_CONTEXT)
-    if clash:
-        raise ValueError("nginx.vhosts:{}: `vars` key(s) {} collide with reserved template "
-                         "variables ({})".format(vhost["key"], ", ".join(clash),
-                                                 ", ".join(NGINX_RESERVED_CONTEXT)))
-    context = {
-        "vhost_name": vhost["name"],
-        "domain": vhost["domain"],
-        "names": vhost["names"],
-        "ssl_cert": vhost["ssl_cert"] or "",
-        "ssl_key": vhost["ssl_key"] or "",
-        "access_log": vhost["access_log"],
-        "error_log": vhost["error_log"],
-        "htpasswd_file": vhost["htpasswd_file"] or "",
-        "php_fpm_sockets": dict(php_sockets or {}),
-    }
-    context.update(vhost["vars"])
-    return context
-
-
 # ── logrotate ─────────────────────────────────────────────────────────────────
 # One /etc/logrotate.d/appsvc-<instance> composed from the logs the pillar
 # already declares (php pool error_log, nginx vhost access/error logs) - no
@@ -423,30 +360,6 @@ def logrotate_plan(conf, php_pools, nginx_vhosts, user_name, user_group):
         "stanzas": stanzas,
     }
 
-
-def render_logrotate(plan, instance_name):
-    """logrotate.d body for logrotate_plan's output."""
-    opts = plan["options"]
-    lines = ["# Managed by salt (appsvc instance {}) - do not edit.".format(instance_name)]
-    for stanza in plan["stanzas"]:
-        lines.append("")
-        lines.extend(stanza["paths"][:-1])
-        lines.append(stanza["paths"][-1] + " {")
-        lines += [
-            "    " + opts["frequency"],
-            "    rotate {}".format(opts["rotate"]),
-            "    missingok",
-            "    notifempty",
-            "    compress",
-            "    delaycompress",
-            "    create {} {} {}".format(opts["mode"], opts["user"], opts["group"]),
-            "    sharedscripts",
-            "    postrotate",
-            "        " + stanza["postrotate"],
-            "    endscript",
-            "}",
-        ]
-    return "\n".join(lines) + "\n"
 
 def log_dirs(pools, vhosts):
     """Parent directories of the php-fpm pools' and nginx vhosts' logs, in

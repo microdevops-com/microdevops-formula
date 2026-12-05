@@ -1,7 +1,7 @@
 # 0011. `config_file` is intentionally narrow
 
 - Status: accepted (moved from WHITEPAPER §10 on 2026-12-05; decided earlier)
-- Where: `blocks/config_file.py`, `lib/app.py` (`render_config`)
+- Where: `blocks/config_file.py` (`render_config`)
 
 — one or two managed files per
 instance. `contents` renders through `render_config` as yaml/ini/json, or an

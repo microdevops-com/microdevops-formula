@@ -1,5 +1,33 @@
 # vim: set ft=python:
-from salt://appsvc/lib/web.py import nginx_template_context
+
+NGINX_RESERVED_CONTEXT = ("vhost_name", "domain", "names", "ssl_cert", "ssl_key",
+                          "access_log", "error_log", "htpasswd_file", "php_fpm_sockets")
+
+
+def nginx_template_context(vhost, php_sockets=None):
+    """The jinja `context` for a vhost's custom template: vhost_name, domain,
+    names, ssl_cert, ssl_key (empty strings without TLS), access_log, error_log,
+    htpasswd_file ("" without auth_basic), php_fpm_sockets ({pool_key: socket}),
+    with `vars` merged on top. A `vars` key shadowing a reserved name raises."""
+    clash = sorted(k for k in vhost["vars"] if k in NGINX_RESERVED_CONTEXT)
+    if clash:
+        raise ValueError("nginx.vhosts:{}: `vars` key(s) {} collide with reserved template "
+                         "variables ({})".format(vhost["key"], ", ".join(clash),
+                                                 ", ".join(NGINX_RESERVED_CONTEXT)))
+    context = {
+        "vhost_name": vhost["name"],
+        "domain": vhost["domain"],
+        "names": vhost["names"],
+        "ssl_cert": vhost["ssl_cert"] or "",
+        "ssl_key": vhost["ssl_key"] or "",
+        "access_log": vhost["access_log"],
+        "error_log": vhost["error_log"],
+        "htpasswd_file": vhost["htpasswd_file"] or "",
+        "php_fpm_sockets": dict(php_sockets or {}),
+    }
+    context.update(vhost["vars"])
+    return context
+
 
 # nginx vhosts, one server group per `nginx.vhosts.<key>`: a built-in
 # reverse-proxy template (`upstream`) or a custom jinja `template`, optional TLS

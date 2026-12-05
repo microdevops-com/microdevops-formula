@@ -1,8 +1,9 @@
 """appsvc lib/core.py
 
 Shared helpers: placeholder expansion (expand/deep_format), the deep merge,
-cross-instance scrape collection, the apply filter, user home / known_hosts,
-keyed-map key validation, and svc.args merging/joining.
+cross-instance scrape collection, the apply filter, user home,
+keyed-map key validation, source containment (`sources` targets), and svc.args
+merging/joining.
 
 Pure Python, no Salt imports: init.sls and the blocks import it with
 `from salt://appsvc/lib/core.py import ...` (one line per import - that is all
@@ -11,6 +12,7 @@ the pyobjects renderer parses), and tests load it through tests/conftest.py.
 
 import copy
 import fnmatch
+import posixpath
 import re
 
 
@@ -367,27 +369,6 @@ def select_instances(merged_instances, filter_spec):
 # The {home} placeholder: apps live in the service user's home directory.
 
 
-def parse_known_host(entry):
-    """Parse an `ssh.known_hosts.hosts` entry "host[:port[:enc[:key]]]" into
-    (host, port, enc, key). port is an int (default 22), enc defaults to
-    ssh-ed25519, key to None (ssh-keyscan fetches it).
-
-    The int matters: Salt's ssh_known_hosts writes "[host]:port" whenever
-    port != 22, so a string "22" produced an entry OpenSSH never matches for
-    the default port ("Host key verification failed")."""
-    parts = str(entry).split(":")
-    if len(parts) > 4 or not parts[0]:
-        raise ValueError("ssh.known_hosts entry {!r} is not host[:port[:enc[:key]]]".format(entry))
-    host = parts[0]
-    try:
-        port = int(parts[1]) if len(parts) > 1 and parts[1] else 22
-    except ValueError:
-        raise ValueError("ssh.known_hosts entry {!r}: port {!r} is not a number".format(entry, parts[1]))
-    enc = parts[2] if len(parts) > 2 and parts[2] else "ssh-ed25519"
-    key = parts[3] if len(parts) > 3 and parts[3] else None
-    return host, port, enc, key
-
-
 def user_home(user):
     """Home directory of the instance user: `user.home` if set, else /root for
     root (or an empty `user`), else /home/<name>."""
@@ -717,3 +698,38 @@ def join_args(args, prefix="-"):
             else:
                 items.extend(flag(key, value) for key, value in entry.items())
     return " ".join(items)
+
+
+# ── source containment ────────────────────────────────────────────────────────
+# Which `sources` checkouts contain a path (config files, dirs).
+
+
+def absolute_path(path, where):
+    """`path` normalized (dot segments, repeated and trailing slashes), which
+    must be absolute after expansion: a relative path in pillar has no obvious
+    root, so build it from a placeholder ({install_dir}, {home}, ...) instead.
+    Raises ValueError naming `where`."""
+    if not isinstance(path, str) or not path.startswith("/"):
+        raise ValueError("{}: must be an absolute path after expansion (build it from "
+                         "{{install_dir}}, {{home}}, ...; not ~ or a relative path), got {!r}"
+                         .format(where, path))
+    # normpath keeps a leading "//" (POSIX leaves it implementation-defined).
+    return posixpath.normpath("/" + path.lstrip("/"))
+
+
+def sources_containing(path, sources):
+    """Sorted keys of the `sources` entries whose `target` contains `path`:
+    equal to it, or under it with a `/` boundary (/a/b is not inside /a/bc).
+    Both sides are normalized with absolute_path, so `..`, `.` and repeated
+    slashes can't hide containment; a relative `path` or `target` raises.
+    `sources` is the expanded settings["sources"] map (may be empty/None)."""
+    if not sources:
+        return []
+    path = absolute_path(path, "path {!r}".format(path))
+    found = []
+    for key, source in sources.items():
+        target = source.get("target") if isinstance(source, dict) else None
+        target = absolute_path(target, "sources:{}: `target`".format(key))
+        if path == target or path.startswith(target.rstrip("/") + "/"):
+            found.append(key)
+    return sorted(found)

@@ -41,6 +41,9 @@ factories: they add entries to a `Plan` (`lib/plan.py`) and return refs. Only
 Salt, so everything else is importable and pytest-able as plain Python, and the
 whole render (`build_plan`) can be run in a test with a fake ctx.
 
+A helper used by exactly one block lives in that block; `lib/` keeps what several
+blocks share, what `build`/`dispatch` need, and `core` ([ADR 0022](docs/decisions/0022-single-block-helpers-live-in-the-block.md)).
+
 - **ctx** (built by `init.sls`; `lib/build.py` documents it):
   - `appsvc`: the `appsvc` pillar subtree (`{}` when absent);
   - `pillar_lookup(path)`: the value at a `:`-separated path of the whole
@@ -212,7 +215,7 @@ do **not** feed the `changed` list; setup commands are not "new binary/config"
 events and should carry their own `unless`/`onlyif` if they need idempotency.
 
 appsvc is no longer archive-only: `fetch_source` (`blocks/fetch.py`) picks between two
-fetch **kinds** via `lib/release.py`'s `fetch_kind` — `archive` (the original download
+fetch **kinds** via `blocks/fetch.py`'s `fetch_kind` — `archive` (the original download
 → cache → optional `tar`-extract shape) and `file` (a bare script or binary
 fetched and compared in place by `File.managed`, no cache hop, no extract).
 Package-manager fetching remains open in TODO.md. A future package fetch
@@ -308,6 +311,7 @@ for the area you are changing; open items live in `TODO.md`.
 - [0019](docs/decisions/0019-fetch-kinds-archive-and-file.md): Fetch has two kinds, `archive` and `file`; `install_dir` is its own block.
 - [0020](docs/decisions/0020-downloads-verified-by-default.md): Downloads are verified by default.
 - [0021](docs/decisions/0021-pillar-compat-by-shape-detection.md): Old pillar formats are detected by shape, not by a schema version.
+- [0022](docs/decisions/0022-single-block-helpers-live-in-the-block.md): A helper used by one block lives in that block, not in `lib/`.
 
 ## 11. Where to look for what
 

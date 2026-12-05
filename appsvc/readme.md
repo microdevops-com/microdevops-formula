@@ -326,12 +326,14 @@ functions over plain dicts, one module per area:
 
 | module | holds |
 |---|---|
-| `lib/core.py` | placeholder expansion, deep merge, scrape collection, the apply filter, user home / known_hosts, home/install_dir permissions + the isolation check, keyed-map key checks, `svc.args` merge/join |
-| `lib/release.py` | fetch kinds/targets, archive extraction, venv, `latest` resolvers + resolve cache (the only network code) |
-| `lib/app.py` | commands (phases, onchanges), sources, dirs, cron, config rendering |
+| `lib/core.py` | placeholder expansion, deep merge, scrape collection, the apply filter, user home, home/install_dir permissions + the isolation check, keyed-map key checks, source containment (`sources_containing`), `svc.args` merge/join |
+| `lib/release.py` | fetch targets, `latest` resolvers + resolve cache (the only network code) |
 | `lib/runtimes.py` | runtime layout, nvm, pyenv, tools, env_sh |
-| `lib/web.py` | php-fpm pools, nginx vhosts, logrotate |
-| `lib/systemd.py` | `systemd.units` planning (incl. `scope`), unit-name checks, unit rendering |
+| `lib/web.py` | php-fpm pool, nginx vhost and logrotate planning |
+| `lib/systemd.py` | `systemd.units` planning (incl. `scope`), unit-name checks |
+
+A helper used by exactly one block lives in that block (`blocks/<name>.py`), not in
+`lib/` ([ADR 0022](docs/decisions/0022-single-block-helpers-live-in-the-block.md)).
 
 Every module depends only on `core.py` (never the other way round, never on
 each other). `compat.py` (old pillar shapes, see CHANGELOG.md) imports nothing

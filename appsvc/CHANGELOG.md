@@ -17,6 +17,8 @@ recognises the old shape itself, which says more than a version number could.
   `init.sls` emits, and the merge/expand/dispatch loop moved from `init.sls`
   to `lib/build.py`. No pillar or behaviour change: the rendered states
   (ids, kwargs, requisites, order) are identical.
+- Helpers used by a single block moved from `lib/` into that block
+  (`lib/app.py` is gone), with their tests. No pillar or behaviour change.
 
 ### Reference
 

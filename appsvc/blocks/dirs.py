@@ -3,8 +3,66 @@
 import posixpath
 import shlex
 
-from salt://appsvc/lib/core.py import dir_perms
-from salt://appsvc/lib/app.py import normalize_dirs, check_dirs_outside_sources
+from salt://appsvc/lib/core.py import _check_unknown_keys, check_map_key, dir_perms, sources_containing
+
+
+DIR_KEYS = ("name", "user", "group", "mode", "makedirs", "recurse")
+
+
+def normalize_dirs(dirs, user_name, user_group):
+    """Turn the `dirs` keyed map into an ordered list of `(key, kwargs)` for
+    File.directory. A string value is shorthand for `{name: <string>}`.
+    Defaults: user/group = the instance user/group, mode "755", makedirs true;
+    `recurse: true` -> recurse=["user", "group"] (never mode). `mode` must be a
+    string (an unquoted YAML 750 / 0750 is an int and would be silently wrong).
+    Raises ValueError on bad keys, unknown keys, or a missing/relative name."""
+    if not dirs:
+        return []
+    if not isinstance(dirs, dict):
+        raise ValueError("dirs must be a keyed map, got {!r}".format(dirs))
+    result = []
+    for key, item in dirs.items():
+        check_map_key("dirs", key)
+        if isinstance(item, str):
+            item = {"name": item}
+        if not isinstance(item, dict):
+            raise ValueError("dirs:{}: must be a path string or a mapping, got {!r}".format(key, item))
+        _check_unknown_keys("dirs", key, item, DIR_KEYS)
+        name = item.get("name")
+        if not isinstance(name, str) or not name.startswith("/"):
+            raise ValueError("dirs:{}: `name` must be an absolute path after expansion "
+                             "(use {{home}}, not ~), got {!r}".format(key, name))
+        mode = item.get("mode", "755")
+        if not isinstance(mode, str):
+            raise ValueError("dirs:{}: `mode` must be a quoted string like \"750\", "
+                             "got {!r}".format(key, mode))
+        kwargs = {
+            "name": name,
+            "user": item.get("user", user_name),
+            "group": item.get("group", user_group),
+            "mode": mode,
+            "makedirs": bool(item.get("makedirs", True)),
+        }
+        if item.get("recurse", False):
+            kwargs["recurse"] = ["user", "group"]
+        result.append((key, kwargs))
+    return result
+
+
+def check_dirs_outside_sources(dirs_normalized, sources):
+    """Raise ValueError when a normalized `dirs` entry (the `(key, kwargs)` list
+    from normalize_dirs) lies inside a `sources` target. dirs run before
+    sources, so the directory would make the checkout's target non-empty and
+    non-repo and every git.cloned/git.latest would refuse it."""
+    for key, kwargs in dirs_normalized:
+        inside = sources_containing(kwargs["name"], sources)
+        if inside:
+            raise ValueError(
+                "dirs:{}: {!r} is inside the checkout of sources:{} - dirs run before "
+                "sources, so it would make the clone target non-empty and block the "
+                "clone. Use a `commands` entry with `onchanges: [sources:{}]` to create "
+                "it after the checkout, or put the directory outside the checkout"
+                .format(key, kwargs["name"], inside[0], inside[0]))
 
 # Every directory appsvc creates for an instance, in three steps dispatch calls
 # at different points of the run (they differ in source, ownership rule and

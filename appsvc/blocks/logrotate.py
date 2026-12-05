@@ -1,6 +1,29 @@
 # vim: set ft=python:
 
-from salt://appsvc/lib/web.py import render_logrotate
+def render_logrotate(plan, instance_name):
+    """logrotate.d body for logrotate_plan's output."""
+    opts = plan["options"]
+    lines = ["# Managed by salt (appsvc instance {}) - do not edit.".format(instance_name)]
+    for stanza in plan["stanzas"]:
+        lines.append("")
+        lines.extend(stanza["paths"][:-1])
+        lines.append(stanza["paths"][-1] + " {")
+        lines += [
+            "    " + opts["frequency"],
+            "    rotate {}".format(opts["rotate"]),
+            "    missingok",
+            "    notifempty",
+            "    compress",
+            "    delaycompress",
+            "    create {} {} {}".format(opts["mode"], opts["user"], opts["group"]),
+            "    sharedscripts",
+            "    postrotate",
+            "        " + stanza["postrotate"],
+            "    endscript",
+            "}",
+        ]
+    return "\n".join(lines) + "\n"
+
 
 def logrotate(plan, prefix, rotation):
     """Reconcile the instance's logrotate file from the planned log paths."""

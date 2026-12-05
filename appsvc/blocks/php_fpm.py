@@ -1,6 +1,40 @@
 # vim: set ft=python:
 
-from salt://appsvc/lib/web.py import render_php_pool, php_reload_command
+def render_php_pool(pool):
+    """Render one normalized pool to a pool.d file body (same shape as
+    app/files/php-generic/pool.conf). error_log / slowlog lines only when set;
+    `config` is appended verbatim after a blank line; ends with a newline."""
+    lines = [
+        "[{}]".format(pool["name"]),
+        "user = {}".format(pool["user"]),
+        "group = {}".format(pool["group"]),
+        "",
+        "listen = {}".format(pool["listen"]),
+        "listen.owner = {}".format(pool["listen_owner"]),
+        "listen.group = {}".format(pool["listen_group"]),
+        "listen.mode = {}".format(pool["listen_mode"]),
+    ]
+    if pool["error_log"]:
+        lines += ["",
+                  "php_admin_value[error_log] = {}".format(pool["error_log"]),
+                  "php_admin_flag[log_errors] = on"]
+    if pool["slow_log"]:
+        lines += ["",
+                  "slowlog = {}".format(pool["slow_log"]),
+                  "request_slowlog_timeout = {}".format(pool["slow_timeout"]),
+                  "request_slowlog_trace_depth = {}".format(pool["slow_trace_depth"])]
+    body = "\n".join(lines) + "\n"
+    if pool["config"]:
+        body += "\n" + pool["config"]
+        if not body.endswith("\n"):
+            body += "\n"
+    return body
+
+
+def php_reload_command(version):
+    """Validate the config, then reload the versioned php-fpm unit."""
+    return "php-fpm{v} -t && systemctl reload php{v}-fpm".format(v=version)
+
 
 # php-fpm pools only - this block never installs PHP. Driven by
 # `settings["php_fpm"]["pools"]` (keyed map, see pillar.example):

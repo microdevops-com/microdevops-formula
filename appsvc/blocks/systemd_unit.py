@@ -2,7 +2,7 @@
 
 import shlex
 
-from salt://appsvc/lib/systemd.py import render_unit, systemd_plan
+from salt://appsvc/lib/systemd.py import systemd_plan
 from salt://appsvc/blocks/script.py import run_script
 
 # One unit per `systemd.units.<unit>` entry (lib/systemd.py:systemd_plan validates
@@ -17,6 +17,20 @@ from salt://appsvc/blocks/script.py import run_script
 # are left alone (not managed); deleting one is explicit.
 
 SCRIPT = "appsvc_unit/appsvc_unit.py"
+
+
+def render_unit(sections):
+    """Render an INI-style systemd unit from an ordered {section: {key: value}}
+    mapping. A list value produces one `key=item` line per item (repeatable
+    directives, e.g. multiple `After=`)."""
+    lines = []
+    for section, options in sections.items():
+        lines.append("[{}]".format(section))
+        for key, value in options.items():
+            for item in (value if isinstance(value, list) else [value]):
+                lines.append("{}={}".format(key, item))
+        lines.append("")
+    return "\n".join(lines).rstrip("\n") + "\n"
 
 
 def systemd_unit(plan, prefix, settings, watch=None, require=None):

@@ -1,8 +1,7 @@
 """appsvc lib/release.py
 
-The `svc` path: fetch kinds and target paths, archive extraction, the managed
-venv, and "latest" version resolution (GitHub/Grafana resolvers, resolve cache)
-- the only module that talks to the network.
+The `svc` path: the fetch target path and "latest" version resolution
+(GitHub/Grafana resolvers, resolve cache) - the only module that talks to the network.
 
 Pure Python, no Salt imports: init.sls and the blocks import it with
 `from salt://appsvc/lib/release.py import ...` (one line per import - that is all
@@ -15,7 +14,6 @@ import json
 import logging
 import os
 import re
-import shlex
 import tempfile
 import time
 
@@ -27,7 +25,7 @@ log = logging.getLogger(__name__)
 
 
 # ── fetch ─────────────────────────────────────────────────────────────────────
-# Local cache paths, arch-name normalisation, and archive extraction commands.
+# Arch-name normalisation, source basenames and the "file" fetch target.
 
 
 _OSARCH_ALIASES = {"x86_64": "amd64", "aarch64": "arm64"}
@@ -39,79 +37,9 @@ def normalize_osarch(osarch):
     return _OSARCH_ALIASES.get(osarch, osarch)
 
 
-def archive_path(cache_dir, kind, source):
-    """Local cache path for a downloaded file: <cache_dir>/<kind>/<basename>,
-    the basename without ?query/#fragment (a signed URL's token never lands in
-    the file name). The basename is also what Salt matches in a source_hash
-    manifest. Two sources of one kind with the same basename share the file."""
-    basename = source_basename(source)
-    if basename in ("", ".", ".."):
-        raise ValueError("svc.source needs a filename")
-    return "{}/{}/{}".format(cache_dir.rstrip("/"), kind, basename)
-
-
-def tar_extract_command(archive, install_dir, args="", unpack=""):
-    """`tar` invocation extracting `archive` into `install_dir`."""
-    parts = ["tar"]
-    if args:
-        parts.append(args)
-    parts += ["--no-same-owner", "--directory", shlex.quote(install_dir), "--extract", "--file", shlex.quote(archive)]
-    if unpack:
-        parts.append(unpack)
-    return " ".join(parts)
-
-
-# `blocks/fetch.py` (formerly `fetch_archive.sls`) covers two fetch strategies:
-# "archive" (download, cache, optionally tar-extract - the original shape, and
-# still the right one for release tarballs) and "file" (a single script or
-# binary compared as-is via File.managed - the shape a plaintext daemon like
-# redis_check.py, or a bare binary, actually has). fetch_kind picks between
-# them; fetch_target computes the "file" destination.
-
-ARCHIVE_SUFFIXES = (".tar.gz", ".tgz", ".tar.bz2", ".tbz2",
-                    ".tar.xz", ".txz", ".tar.zst", ".tar")
-
-# Recognized-but-unsupported: appsvc extracts with `tar` only. Failing loud
-# beats silently "downloading" a .zip and calling it an executable.
-UNSUPPORTED_ARCHIVE_SUFFIXES = (".zip", ".7z", ".rar", ".gz", ".bz2", ".xz")
-
-
 def source_basename(source):
     """Last path segment of a URL or path, with ?query and #fragment stripped."""
     return source.split("#", 1)[0].split("?", 1)[0].rsplit("/", 1)[-1]
-
-
-def fetch_kind(svc):
-    """Return "archive" or "file".
-
-    Precedence (explicit beats inferred):
-      1. svc["kind"] if set - must be "archive" or "file", else ValueError.
-      2. "tar" in svc            -> "archive"
-      3. basename ends with an ARCHIVE_SUFFIXES entry -> "archive"
-      4. basename ends with an UNSUPPORTED_ARCHIVE_SUFFIXES entry -> ValueError
-         naming the suffix and pointing at svc.kind as the override.
-      5. otherwise -> "file"
-
-    3 is checked before 4 so ".tar.gz" (which also ends in ".gz") resolves to
-    archive rather than tripping the unsupported-".gz" check.
-    """
-    kind = svc.get("kind")
-    if kind is not None:
-        if kind not in ("archive", "file"):
-            raise ValueError("svc.kind must be 'archive' or 'file', got {!r}".format(kind))
-        return kind
-
-    if "tar" in svc:
-        return "archive"
-
-    basename = source_basename(svc.get("source", ""))
-    if basename.endswith(ARCHIVE_SUFFIXES):
-        return "archive"
-    if basename.endswith(UNSUPPORTED_ARCHIVE_SUFFIXES):
-        raise ValueError(
-            "source {!r} looks like an archive appsvc can't extract (tar only); "
-            "set svc.kind explicitly to override".format(basename))
-    return "file"
 
 
 def fetch_target(svc, install_dir):
@@ -125,35 +53,6 @@ def fetch_target(svc, install_dir):
     if not source:
         raise ValueError("svc.source is empty; nothing to compute a fetch target from")
     return "{}/{}".format(install_dir.rstrip("/"), source_basename(source))
-
-
-# ── venv ──────────────────────────────────────────────────────────────────────
-# Managed Python virtualenv for a Python-based daemon: blocks/venv.py hands
-# the work to files/scripts/appsvc_venv (run from salt://), which decides
-# "current or rebuild" on the MINION at runtime - interpreter version, pip
-# args and the sha256 of every requirements file, so a requirements.txt that
-# arrives inside a fetched archive is covered too. Only the paths are planned
-# here.
-
-VENV_INLINE_REQUIREMENTS_NAME = ".appsvc-requirements.txt"
-VENV_STAMP_NAME = ".appsvc-requirements.sha256"
-
-
-def venv_requirement_paths(venv_conf, install_dir):
-    """Ordered list of `-r` paths: the inline requirements file
-    ("{install_dir}/.appsvc-requirements.txt", only when venv["requirements"]
-    is non-empty) followed by venv["requirements_files"]. Raises ValueError
-    when both are empty - a managed venv with nothing to install is a
-    preset/pillar bug, not a silently-empty no-op."""
-    paths = []
-    if venv_conf.get("requirements"):
-        paths.append("{}/{}".format(install_dir.rstrip("/"), VENV_INLINE_REQUIREMENTS_NAME))
-    paths.extend(venv_conf.get("requirements_files") or [])
-    if not paths:
-        raise ValueError(
-            "venv.manage is true but venv.requirements and venv.requirements_files "
-            "are both empty - nothing to install")
-    return paths
 
 
 # ── release ───────────────────────────────────────────────────────────────────
