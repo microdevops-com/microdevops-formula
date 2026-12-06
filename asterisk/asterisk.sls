@@ -10,14 +10,21 @@ asterisk_depencies_installed:
       - curl
       - libnewt-dev
       - libssl-dev
+{%- if grains["os"] == "Debian" and grains["osmajorrelease"] | int >= 13 %}
+      - libncurses-dev
+{%- else %}
       - libncurses5-dev
+{%- endif %}
       - subversion
       - libsqlite3-dev
       - build-essential
       - libjansson-dev
       - libxml2-dev
       - uuid-dev
+{%- if grains["os"] != "Debian" or grains["osmajorrelease"] | int < 13 %}
+      # not packaged in Debian 13
       - libvpb1
+{%- endif %}
       - sngrep
       - sox
       - ffmpeg
@@ -29,7 +36,11 @@ asterisk_source:
   archive.extracted:
     - name: /usr/src
     - source: http://downloads.asterisk.org/pub/telephony/asterisk/old-releases/asterisk-{{ version }}.tar.gz
+{%- if "source_hash" in pillar["asterisk"] %}
+    - source_hash: {{ pillar["asterisk"]["source_hash"] }}
+{%- else %}
     - skip_verify: True
+{%- endif %}
     - keep_source: False
 
 
@@ -45,7 +56,9 @@ install_get_mp3_source:
 run_configure:
   cmd.run:
     - names: 
-      - "./contrib/scripts/install_prereq install"
+      # install_prereq exits 1 (set -e + empty grep) when every package is already there
+      - "./contrib/scripts/install_prereq install":
+        - onlyif: ./contrib/scripts/install_prereq test | grep -q "aptitude install"
       - "./configure"
     - cwd: '/usr/src/asterisk-{{ version }}'
     - shell: '/bin/bash'
@@ -68,7 +81,7 @@ run_configure_modules:
 run_make_and_install:
   cmd.run:
     - names: 
-      - "make"
+      - "make -j{{ grains["num_cpus"] }}"
       - "make install"
 {%- if not salt['file.directory_exists']('/etc/asterisk') and pillar["asterisk"]["make_samples"] is defined and pillar["asterisk"]["make_samples"] == True %}
       - "make samples"
@@ -182,6 +195,10 @@ asterisk_core_reload:
     - shell: /bin/bash
     - names: 
       - "asterisk -x 'core reload'"
+    # right after the first start the control socket is not there yet
+    - retry:
+        attempts: 10
+        interval: 3
 
 
 {% if pillar["asterisk"]["mysql"] is defined %}
@@ -192,10 +209,22 @@ mariadb_depencies_installed:
       - mariadb-client
       - odbc-mariadb
       - unixodbc
+      # python bindings for the salt mysql_* states below
+      - python3-mysqldb
+    - reload_modules: True
+
+mariadb_service:
+  service.running:
+    - name: mariadb
+    - enable: True
+    - require:
+      - pkg: mariadb_depencies_installed
 
 mysql-base:
   mysql_database.present:
     - names: {{ pillar["asterisk"]["mysql"]["database"] }}
+    - require:
+      - service: mariadb_service
 
   mysql_user.present:
     - name: {{ pillar["asterisk"]["mysql"]["user_db"] }}
