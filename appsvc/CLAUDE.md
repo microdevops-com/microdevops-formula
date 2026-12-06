@@ -26,9 +26,15 @@ Don't read every document up front. Open the one the task needs.
 - Golden snapshots (`tests/golden/`): a refactor leaves them untouched. A
   deliberate behaviour change regenerates them in the same commit (WHITEPAPER
   §9).
-- Tests: `~/venv/bin/python -m pytest appsvc/tests -q` from the repo root.
+- Python for anything appsvc (tests, `tools/`): `appsvc/.venv/bin/python`,
+  never another interpreter. `appsvc/justfile` creates or refreshes the venv
+  from `requirements.txt` before each recipe (`just venv` alone does only
+  that). The venv is git-ignored; a new dependency goes into `requirements.txt`.
+- Tests: `just -f appsvc/justfile` (or `test [pytest args]`) from the repo root.
   After changing `init.sls`, also run with `APPSVC_SALT_IMAGE=<docker image
   with salt-call>` so `tests/test_emit.py` renders through real Salt.
+- Mutation tests: `just -f appsvc/justfile mutants [file[:function]]` (usage in
+  `tools/mutation_test.py`).
 - Every new pillar key goes into `pillar.example` (a test checks it).
 - A finished TODO item is deleted. A decision worth keeping becomes a new ADR
   (context, decision, rejected alternatives, consequences) plus one index line

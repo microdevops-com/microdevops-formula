@@ -10,7 +10,7 @@ Each case is a list of instances plus a block filter. A recorded state is
 [module, function, id, kwargs], refs normalized to {module: id}.
 
 Regenerate (only for an intended behaviour change, reviewed as such):
-    APPSVC_GOLDEN_WRITE=1 ~/venv/bin/python -m pytest appsvc/tests/test_golden.py
+    APPSVC_GOLDEN_WRITE=1 appsvc/.venv/bin/python -m pytest appsvc/tests/test_golden.py
 """
 
 import json

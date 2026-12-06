@@ -5,7 +5,7 @@ requisite turned into Salt's {module: id}. The golden snapshots stop at the
 plan; this is the check that the emitter hands it to pyobjects intact.
 
 Needs docker and an image with salt-call (any of the client repos' `dbuild`
-images): APPSVC_SALT_IMAGE=<image> ~/venv/bin/python -m pytest appsvc/tests.
+images): APPSVC_SALT_IMAGE=<image> appsvc/.venv/bin/python -m pytest appsvc/tests.
 Skipped without it. The container runs with no network; the pillar below
 needs none (pinned source, no release lookup).
 """

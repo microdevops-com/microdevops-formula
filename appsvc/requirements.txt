@@ -1,0 +1,9 @@
+# Workstation deps for appsvc's tests and tools/ (not for hosts), installed into the
+# git-ignored appsvc/.venv (see appsvc/CLAUDE.md):
+#   python3 -m venv appsvc/.venv && appsvc/.venv/bin/python -m pip install -r appsvc/requirements.txt
+# requests: lib/release.py; PyYAML: presets, pillar fixtures, rabbitmq_check;
+# redis: tests/test_redis_check.py skips three tests without it.
+pytest
+PyYAML>=5.0
+redis>=4.2
+requests
