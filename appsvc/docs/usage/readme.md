@@ -298,10 +298,11 @@ Recording which layer set a key is cheap; the rule itself is not:
 A preset is a bundled instance template (`presets/<name>.yaml`): `vlserver`,
 `vlagent`, `vmserver`, `vmagent`, `vmauth`, `exporter_node`,
 `exporter_mysqld`, `exporter_ping`, `exporter_redis`, `grafana`,
-`redis_check`, `rabbitmq_check`. An instance names one with `preset:` and sets
-only what differs, typically `install_dir`, `user`, `svc.version` and
-`nginx`. Each preset ends with an "Expected usage" section: the pillar a
-typical instance needs.
+`redis_check`, `rabbitmq_check`, [`binwave`](../../presets/binwave.md). An
+instance names one with `preset:` and sets only what differs, typically
+`install_dir`, `user`, `svc.version` and `nginx`. Each preset ends with an
+"Expected usage" section: the pillar a typical instance needs. A preset's
+usage page, when it has one, is `presets/<name>.md`.
 
 `appsvc:presets:<name>` overrides a bundled preset for every instance using
 it (pin a version, change a port); it is deep-merged over the file. Don't copy

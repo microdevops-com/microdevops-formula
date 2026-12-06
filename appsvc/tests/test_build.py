@@ -599,9 +599,16 @@ def test_no_block_clause_or_one_naming_svc_looks_latest_up(lookups, spec):
         assert by_id["appsvc_vm_archive"][3]["source"].endswith("vmutils-linux-amd64-v9.9.9.tar.gz")
 
 
-@pytest.mark.parametrize("preset", sorted(name[:-len(".yaml")] for name in os.listdir(os.path.join(ROOT, "presets"))))
+# What an instance of a preset must set itself before it renders at all.
+PRESET_REQUIRED = {"binwave": {"config": {"config.yaml": {"contents": "a: 1\n"}}}}
+
+
+# presets/ also holds usage pages (presets/<name>.md): only the .yaml files are presets.
+@pytest.mark.parametrize("preset", sorted(name[:-len(".yaml")] for name in os.listdir(os.path.join(ROOT, "presets"))
+                                          if name.endswith(".yaml")))
 def test_no_shipped_preset_needs_the_release_outside_svc(lookups, preset):
-    _build({"instances": {"x": {"preset": preset, "svc": {"version": "latest"}}},
+    instance = dict(PRESET_REQUIRED.get(preset, {}), preset=preset, svc={"version": "latest"})
+    _build({"instances": {"x": instance},
             "filter": "block: user install_dir dirs config systemd docker cron nginx logrotate"})
     assert lookups == []
 

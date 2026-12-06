@@ -22,6 +22,17 @@ from salt://appsvc/lib/core.py import _check_unknown_keys, absolute_path, check_
 #       name: "{install_dir}/extra.conf"
 #       source: salt://my-formula/files/extra.conf.jinja
 #       template: jinja
+#     secrets.env:
+#       name: "{install_dir}/secrets.env"
+#       mode: "600"
+#       show_changes: false                # no diff in salt's output (secrets)
+#       contents: "TOKEN=...\n"
+#     sudoers:
+#       name: /etc/sudoers.d/app
+#       mode: "440"
+#       contents: "app ALL=(root) NOPASSWD: /usr/bin/systemctl restart app\n"
+#       check_cmd: /usr/sbin/visudo -c -f  # gets the new file appended; written only on exit 0
+#       tmp_dir: /etc/sudoers.d            # where that file is created (salt's default: its cwd)
 #
 # This deliberately stays narrower than _include/file_manager - it covers the
 # common case of explicitly named files per instance.
@@ -73,7 +84,8 @@ def _render_ini(contents):
     return buf.getvalue()
 
 
-CONFIG_KEYS = ("name", "contents", "format", "source", "template", "user", "group", "mode", "makedirs")
+CONFIG_KEYS = ("name", "contents", "format", "source", "template", "user", "group", "mode", "makedirs",
+               "show_changes", "check_cmd", "tmp_dir")
 
 
 def check_config(key, item):
@@ -101,7 +113,8 @@ def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
 
     An entry inside `install_dir` requires the fetch (`fetch_refs`, the svc
     block's restart refs): an archive extracted after it could overwrite it
-    with the vendor's copy, and the service would start with that."""
+    with the vendor's copy, and the service would start with that. Entries with check_cmd also
+    require the selected fetch so validation uses the installed release."""
 
     source_refs = source_refs or {}
     install_dir = settings.get("install_dir")
@@ -126,6 +139,14 @@ def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
                       group=item.get("group", owner.get("group", owner.get("name", "root"))),
                       mode=item.get("mode", "644"),
                       makedirs=item.get("makedirs", True))
+        # Passed to file.managed only when set (unset = salt's defaults).
+        # check_cmd: salt writes the new contents to a temporary file in
+        # tmp_dir (with the entry's owner and mode), runs check_cmd with that
+        # path appended - without a shell - and replaces the file only if it
+        # exits 0; otherwise the state fails and the file stays as it was.
+        for opt in ("show_changes", "check_cmd", "tmp_dir"):
+            if opt in item:
+                kwargs[opt] = item[opt]
 
         if "source" in item:
             kwargs["source"] = item["source"]
@@ -138,7 +159,7 @@ def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
 
         needs = [source_refs[k] for k in sources_containing(item["name"], settings.get("sources"))
                  if k in source_refs]
-        if fetch_refs and install_dir and path_inside(item["name"], install_dir):
+        if fetch_refs and (item.get("check_cmd") or (install_dir and path_inside(item["name"], install_dir))):
             needs += [ref for ref in fetch_refs if ref not in needs]
         if needs:
             kwargs["require"] = needs

@@ -273,6 +273,14 @@ appsvc:
       #     group: "{user_group}"   # optional, default: the instance group
       #     mode: "644"         # optional, default "644"
       #     makedirs: true      # optional, default true
+      #     show_changes: true  # optional, default true; false keeps the file's diff
+      #                         # (e.g. passwords) out of salt's output
+      #     check_cmd: "/usr/sbin/visudo -c -f"   # optional, default none: run on the new
+      #                         # contents first (temporary file appended, no shell);
+      #                         # the file is replaced only on exit 0. With the svc block
+      #                         # in the apply the entry waits for the fetch: a failed
+      #                         # download leaves the file as it is
+      #     tmp_dir: /run       # optional, default salt's: where check_cmd's file is created
 
       # ── php-fpm pools (PHP itself is installed elsewhere) ─────────────────────
       # php_fpm:

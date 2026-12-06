@@ -596,6 +596,26 @@ Also in 0.2:
   validated as a whole on start and by `--check-config`.
 - RabbitMQ queue alerts now use `v(<vhost>)/q(<queue>)` in their resource.
   Alerts using the old resource stay open until cleared or expired.
+- New preset `binwave`: MySQL -> ClickHouse replication from the binary log
+  (github.com/thealexjo/binwave), pinned release binary verified against its
+  `checksums.txt`, a `binwave` system user and a hardened `Type=notify` unit.
+  Paths follow binwave's own (`/usr/local/bin/binwave`,
+  `/etc/binwave/config.yaml`) so its CLI needs no `--config` on the host. One
+  configuration file with the passwords in it (0640 root:binwave, no diff in
+  salt's output), replaced only after `binwave check` passed on the new
+  contents. A full apply fetches the binary first, including on first install.
+  A failed fetch blocks the write. The installed binary checks the file on disk
+  before restart, including when only the binary changed. Both checks run as
+  the service user with its state and runtime directory variables.
+  Usage: `presets/binwave.md`, the first preset with its own page.
+- A `config` entry takes `show_changes`, `check_cmd` and `tmp_dir` (passed to
+  `file.managed`): `show_changes: false` keeps a file's diff, e.g. passwords,
+  out of salt's output; `check_cmd` validates the new contents in a temporary
+  file (in `tmp_dir`) and the file is replaced only if it passes. An entry
+  with `check_cmd` waits for the fetch when the `svc` block runs in the same
+  apply: the check is done by the program that apply installs, and a failed
+  download leaves the file as it is (a `block:` filter without `svc` drops the
+  requisite, ADR 0007). The `binwave` preset uses all three.
 
 - `appsvc:filter` takes a `block:` clause (`"name: mt-argon; block: cron"`)
   that applies only those blocks. Without `name`/`preset` it covers every
