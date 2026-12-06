@@ -1,0 +1,229 @@
+"""build_plan(ctx) end to end with a fake ctx: dict pillar, fake grains,
+load_file reading from the repo. No Salt anywhere."""
+
+import logging
+import os
+
+import pytest
+
+from appsvc_lib.build import build_plan
+from appsvc_lib.core import PILLAR_MISSING
+from appsvc_lib.plan import normalize
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+GRAINS = {"id": "host1.example.com", "osarch": "amd64", "kernel": "Linux", "cpuarch": "x86_64"}
+
+VMAGENT = {"preset": "vmagent", "svc": {"version": "v1.100.0"}}
+SHOP = {"install_dir": "/var/www/shop", "user": {"manage": True, "name": "shop", "group": "shop"},
+        "cron": {"gc": {"schedule": "@daily", "cmd": "true"}}}
+
+
+def load_file(url, missing_ok=False):
+    path = os.path.join(ROOT, url[len("salt://appsvc/"):])
+    if not os.path.exists(path):
+        if missing_ok:
+            return None
+        raise ImportError("Could not find the file '{}'".format(url))
+    with open(path) as f:
+        return f.read()
+
+
+class Log:
+    def __init__(self):
+        self.messages = []
+
+    def debug(self, message, *args):
+        self.messages.append(("debug", message % args))
+
+    def warning(self, message, *args):
+        self.messages.append(("warning", message % args))
+
+
+def _build(appsvc, pillar=None, log=None):
+    pillar = dict(pillar or {}, appsvc=appsvc)
+
+    def pillar_lookup(path):
+        pointer = pillar
+        for part in path.split(":"):
+            if not isinstance(pointer, dict) or part not in pointer:
+                return PILLAR_MISSING
+            pointer = pointer[part]
+        return pointer
+
+    return build_plan({"appsvc": appsvc, "pillar_lookup": pillar_lookup, "grains": GRAINS,
+                       "load_file": load_file, "log": log or Log()})
+
+
+def test_builds_the_ordered_state_list_of_every_instance():
+    states = _build({"instances": {"vm": VMAGENT, "shop": SHOP}})
+    ids = [entry["id"] for entry in states]
+    assert ids.index("appsvc_vm_user") < ids.index("appsvc_vm_systemd_main_unit")
+    assert ids.index("appsvc_vm_systemd_main_unit") < ids.index("appsvc_shop_user")
+    assert "appsvc_shop_cron_gc" in ids
+    by_id = {entry[2]: entry for entry in normalize(states)}
+    # a pinned release: grains fed {osarch}, presets came through load_file
+    archive = by_id["appsvc_vm_archive"][3]
+    assert archive["source"].endswith("vmutils-linux-amd64-v1.100.0.tar.gz")
+    assert by_id["appsvc_vm_user"][3]["require"] == [{"user": "appsvc_vm_user_create"}]
+
+
+def test_filter_scopes_instances_and_blocks():
+    states = _build({"instances": {"vm": VMAGENT, "shop": SHOP}, "filter": "name: shop; block: cron"})
+    assert [entry["id"] for entry in states] == ["appsvc_shop_cron_gc"]
+
+
+def test_filter_matching_nothing_warns():
+    log = Log()
+    assert _build({"instances": {"shop": SHOP}, "filter": "name: nope"}, log=log) == []
+    assert [level for level, _ in log.messages] == ["warning"]
+    assert "matched no instances" in log.messages[0][1]
+
+
+def test_when_pillar_gates_an_instance_and_logs_it():
+    log = Log()
+    gated = dict(SHOP, when_pillar="shop:enabled")
+    assert _build({"instances": {"shop": gated}}, log=log) == []
+    assert log.messages[0][0] == "debug"
+    assert _build({"instances": {"shop": gated}}, pillar={"shop": {"enabled": True}})
+
+
+def test_preset_override_from_pillar():
+    # svc.args merge by flag (merge_settings): the override replaces one flag
+    # of the bundled preset and keeps the others.
+    override = {"vmagent": {"svc": {"args": {"httpListenAddr": "0.0.0.0:8429"}}}}
+    states = _build({"instances": {"vm": VMAGENT}, "presets": override})
+    unit = [s for s in states if s["id"] == "appsvc_vm_systemd_main_unit"][0]["kwargs"]["contents"]
+    assert "-httpListenAddr=0.0.0.0:8429" in unit and "127.0.0.1:8429" not in unit
+    assert "-remoteWrite.url=http://127.0.0.1:8428/api/v1/write" in unit
+
+
+def test_errors_name_the_instance():
+    with pytest.raises(ValueError, match="appsvc:instances:bad: install_dir is not set"):
+        _build({"instances": {"bad": {"cron": {}}}})
+
+
+@pytest.mark.parametrize("section, entry, error", [
+    ("commands", {"cmd": "migrate", "phase": "before"}, "commands:e: `phase` must be pre or post"),
+    ("config", {"contents": "x"}, "config:e: `name` is required"),
+])
+def test_block_errors_name_the_instance_and_entry(section, entry, error):
+    with pytest.raises(ValueError, match="appsvc:instances:x: " + error):
+        _build({"instances": {"x": dict(PLAIN, **{section: {"e": entry}})}})
+
+
+def test_missing_subtree_is_an_empty_plan():
+    assert _build({}) == []
+    assert build_plan({"appsvc": None, "pillar_lookup": lambda path: PILLAR_MISSING, "grains": GRAINS,
+                       "load_file": load_file, "log": Log()}) == []
+
+
+# ── keys that become path components (codex item 6) ───────────────────────────
+
+BAD_KEYS = ["a/b", "..", ".", "", "a b"]
+PLAIN = {"install_dir": "/srv/x"}
+
+
+@pytest.mark.parametrize("key", BAD_KEYS)
+def test_instance_key_must_be_a_safe_path_component(key):
+    # No units, no preset: nothing else would look at the key.
+    with pytest.raises(ValueError, match="appsvc:instances: invalid key"):
+        _build({"instances": {key: dict(PLAIN)}})
+
+
+def test_bad_instance_key_fails_even_when_filtered_out_or_gated():
+    with pytest.raises(ValueError, match=r"invalid key '\.\.'"):
+        _build({"instances": {"shop": SHOP, "..": dict(PLAIN)}, "filter": "name: shop"})
+    with pytest.raises(ValueError, match=r"invalid key '\.\.'"):
+        _build({"instances": {"..": dict(PLAIN, when_pillar="nope:missing")}})
+
+
+@pytest.mark.parametrize("instance, match", [
+    ({"preset": "../vmagent"}, "x: preset: invalid key"),
+    ({"preset": 5}, "x: preset: invalid key"),
+    (dict(PLAIN, type=".."), "x: type: invalid key"),
+])
+def test_preset_and_type_are_safe_path_components(instance, match):
+    with pytest.raises(ValueError, match=match):
+        _build({"instances": {"x": instance}})
+
+
+@pytest.mark.parametrize("section, entry", [
+    ("config", {"name": "/srv/x/{confname}", "contents": "x"}),
+    ("commands", {"cmd": "true"}),
+])
+@pytest.mark.parametrize("key", ["..", "a/b"])
+def test_config_and_command_keys_are_checked(section, entry, key):
+    with pytest.raises(ValueError, match="{}: invalid key".format(section)):
+        _build({"instances": {"x": dict(PLAIN, **{section: {key: entry}})}})
+
+
+@pytest.mark.parametrize("key", ["..", "a/b", "."])
+def test_ssh_key_names_are_checked(key):
+    instance = dict(PLAIN, user={"manage": True, "name": "x"}, ssh={"keys": {key: "PRIVATE"}})
+    with pytest.raises(ValueError, match="ssh.keys: invalid key"):
+        _build({"instances": {"x": instance}})
+
+
+@pytest.mark.parametrize("section, name", [("vhost", ".."), ("pool", "..")])
+def test_explicit_web_names_reject_dot_dot(section, name):
+    if section == "vhost":
+        web = {"nginx": {"manage": True, "vhosts": {"v": {"name": name, "names": ["a.example"],
+                                                           "upstream": "127.0.0.1:1"}}}}
+    else:
+        web = {"php_fpm": {"pools": {"p": {"name": name, "version": "8.3"}}}}
+    with pytest.raises(ValueError, match=r"invalid `name` '\.\.'"):
+        _build({"instances": {"x": dict(PLAIN, **web)}})
+
+
+def test_dotted_keys_stay_valid():
+    _build({"instances": {"a.b-c_1": dict(PLAIN, config={"x.yaml": {"name": "/srv/x/{confname}",
+                                                                     "contents": "x"}})}})
+
+
+# ── cron identifiers across instances ─────────────────────────────────────────
+
+JOB = {"schedule": "@daily", "cmd": "true"}
+
+
+def test_cron_identifier_collision_across_instances_fails():
+    # appsvc_a_b_c twice in root's crontab
+    with pytest.raises(ValueError, match=r"appsvc_a_b_c for user root: a \(cron:b_c\) and a_b \(cron:c\)"):
+        _build({"instances": {"a": dict(PLAIN, cron={"b_c": JOB}), "a_b": dict(PLAIN, cron={"c": JOB})}})
+
+
+def test_cron_identifier_collision_with_a_filtered_out_instance_fails():
+    with pytest.raises(ValueError, match="appsvc_a_b_c"):
+        _build({"filter": "name: a", "instances": {"a": dict(PLAIN, cron={"b_c": JOB}),
+                                                   "a_b": dict(PLAIN, cron={"c": JOB})}})
+
+
+def test_same_cron_identifier_in_separate_crontabs_is_fine():
+    _build({"instances": {"a": dict(PLAIN, cron={"b_c": dict(JOB, user="one")}),
+                          "a_b": dict(PLAIN, cron={"c": dict(JOB, user="two")})}})
+
+
+def test_absent_entry_with_every_special_is_one_owner():
+    _build({"instances": {"a": dict(PLAIN, cron={"old": {"absent": True}, "new": JOB})}})
+
+
+
+# ── numeric keys (YAML scalars) ───────────────────────────────────────────────
+
+PRESET_OVERRIDE = {"config": {"app.yml": {"name": "/srv/x/app.yml", "contents": "x"}}}
+
+
+def test_quoted_numeric_preset_override_applies():
+    states = _build({"instances": {"i": dict(PLAIN, preset="123")}, "presets": {"123": PRESET_OVERRIDE}})
+    assert "appsvc_i_config_app.yml" in str(states)
+
+
+@pytest.mark.parametrize("key", [123, 1.1, True])
+def test_unquoted_preset_override_key_fails_with_a_hint(key):
+    # Before, `presets: {123: ...}` never matched `preset: "123"`: silently dropped.
+    with pytest.raises(ValueError, match=r"appsvc:presets: invalid key .*, a YAML \w+ - quote it"):
+        _build({"instances": {"i": dict(PLAIN, preset=str(key))}, "presets": {key: PRESET_OVERRIDE}})
+
+
+def test_unquoted_numeric_instance_key_fails_with_a_hint():
+    with pytest.raises(ValueError, match=r'appsvc:instances: invalid key 123, a YAML int - quote it \("123"\)'):
+        _build({"instances": {123: PLAIN}})

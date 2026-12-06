@@ -1,0 +1,15 @@
+[
+ [
+  "file",
+  "managed",
+  "appsvc_w_logrotate",
+  {
+   "name": "/etc/logrotate.d/appsvc-w",
+   "contents": "# Managed by salt (appsvc instance w) - do not edit.\n\n/var/www/w/e.log {\n    daily\n    rotate 31\n    missingok\n    notifempty\n    compress\n    delaycompress\n    create 640 w w\n    sharedscripts\n    postrotate\n        if [ -x /usr/lib/php/php8.2-fpm-reopenlogs ]; then /usr/lib/php/php8.2-fpm-reopenlogs; fi\n    endscript\n}\n",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "check_cmd": "/usr/sbin/logrotate -d"
+  }
+ ]
+]

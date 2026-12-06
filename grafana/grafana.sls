@@ -125,7 +125,7 @@ nginx_files_2:
   {%- for domain in pillar['grafana']['domains'] %}
     {%- if pillar["grafana"]["acme_configs"] is not defined and pillar["grafana"]["acme_account"] is defined %}
 
-      {{ verify_and_issue(acme_config["name"], "grafana", domain["name"]) }}
+      {{ verify_and_issue(pillar["grafana"]["acme_account"], "grafana", domain["name"]) }}
 
     {%- endif %}
    
@@ -187,8 +187,14 @@ gf_image_renderer_run_container_{{ loop.index }}_{{ i_loop.index }}:
     - image: 'grafana/grafana-image-renderer:{{ instance["image_renderer"]["version"] }}'
     - detach: True
     - restart_policy: unless-stopped
+    - security_opt:
+      - seccomp=unconfined
     - publish:
         - {{ instance["image_renderer"]["port"] }}:8081/tcp
+        {%- if instance["image_renderer"].get("renderer_token") %}
+    - environment:
+        - AUTH_TOKEN={{ instance["image_renderer"]["renderer_token"] }}
+        {%- endif %}
       {%- endif %}
 
 grafana_image_{{ loop.index }}_{{ i_loop.index }}:

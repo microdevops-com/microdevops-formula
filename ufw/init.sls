@@ -118,6 +118,13 @@ ufw_iptables_legacy:
     - path: /usr/sbin/iptables-legacy
   {%- endif %}
 
+  {% if "ip6tables-legacy" in pillar["ufw"] and pillar["ufw"]["ip6tables-legacy"] %}
+ufw_ip6tables_legacy:
+  alternatives.set:
+    - name: ip6tables
+    - path: /usr/sbin/ip6tables-legacy
+  {%- endif %}
+
   # Enable ip forwarding if nat or custom nat rules
 ufw_ip_fwd_managed_file_1:
   file.managed:
@@ -345,20 +352,51 @@ ufw_user_rules_py_managed:
   {%- endif %}
     - mode: 0700
 
+  # Killswitch: user rules reach the live files and ufw is reloaded only if both generated files pass validation
+  # (check_cmd on the user rules file states below).
+  # Otherwise the running firewall and /etc/ufw/user*.rules stay untouched and the run is red.
+  # Background: a CRLF user.rules.py failed (env: 'python3\r'), `>` still created empty tmp files, the v6 failure was
+  # hidden by the sed pipeline (no pipefail in /bin/sh), the empty files were installed, and ufw reloaded without
+  # user rules - INPUT DROP with no ssh allow.
+  # Strict: any generator error (incl. a single bad pillar rule) aborts - a skipped rule may be the ssh allow.
+
   # Generate tmp user rules
 ufw_user_rules_gen_tmp:
   cmd.run:
+    - shell: /bin/bash
     - name: |
+        set -o pipefail
+        rm -f /etc/ufw/user.rules.tmp
         /etc/ufw/user.rules.py v4 > /etc/ufw/user.rules.tmp
+        # an empty file must fail here: the file states skip it via onlyif (for test=True), so check_cmd never sees it
+        test -s /etc/ufw/user.rules.tmp
+    - require:
+      - file: ufw_user_rules_src_managed
+      - file: ufw_user_rules_py_managed
 
 ufw_user6_rules_gen_tmp:
   cmd.run:
+    - shell: /bin/bash
     - name: |
+        set -o pipefail
+        rm -f /etc/ufw/user6.rules.tmp
         # ufw adds those rules on each reload and file changes each time, add them not to change the file
         /etc/ufw/user.rules.py v6 \
           | sed -e 's/### RULES ###/:ufw6-user-limit - [0:0]\n:ufw6-user-limit-accept - [0:0]\n### RULES ###/' \
           | sed -e 's/COMMIT/\n### RATE LIMITING ###\n-A ufw6-user-limit -j REJECT\n-A ufw6-user-limit-accept -j ACCEPT\n### END RATE LIMITING ###\nCOMMIT/' \
           > /etc/ufw/user6.rules.tmp
+        test -s /etc/ufw/user6.rules.tmp
+    - require:
+      - file: ufw_user_rules_src_managed
+      - file: ufw_user_rules_py_managed
+
+  # Validation script used as check_cmd below: Salt installs a rules file only if the script accepts it.
+  # It prints "ERROR: ..." only on failure, so a clean run has no ERROR in the output (salt_cmd.sh greps for it).
+ufw_user_rules_validate_script:
+  file.managed:
+    - name: /etc/ufw/validate_user_rules.sh
+    - source: salt://ufw/files/validate_user_rules.sh
+    - mode: 0750
 
   # Manage /etc/ufw/user.rules
 ufw_user_rules_managed:
@@ -371,9 +409,14 @@ ufw_user_rules_managed:
     - source: /etc/ufw/user.rules.tmp
     - mode: 0640
     - keep_source: False
-    - onlyif:
-      - fun: file.file_exists
-        path: /etc/ufw/user.rules.tmp
+    # checks the new v4 contents (appended by Salt) and the generated v6 file: both valid or nothing is installed
+    - check_cmd: /etc/ufw/validate_user_rules.sh /etc/ufw/user6.rules.tmp
+    - require:
+      - cmd: ufw_user_rules_gen_tmp
+      - cmd: ufw_user6_rules_gen_tmp
+      - file: ufw_user_rules_validate_script
+    # test=True does not run cmd states, so there is no tmp file to compare with: skip instead of failing
+    - onlyif: test -s /etc/ufw/user.rules.tmp
 
   # Manage /etc/ufw/user6.rules
 ufw_user6_rules_managed:
@@ -386,9 +429,11 @@ ufw_user6_rules_managed:
     - source: /etc/ufw/user6.rules.tmp
     - mode: 0640
     - keep_source: False
-    - onlyif:
-      - fun: file.file_exists
-        path: /etc/ufw/user6.rules.tmp
+    - check_cmd: /etc/ufw/validate_user_rules.sh
+    - require:
+      - file: ufw_user_rules_managed
+    # test=True does not run cmd states, so there is no tmp file to compare with: skip instead of failing
+    - onlyif: test -s /etc/ufw/user6.rules.tmp
 
   # Manage /etc/ufw/ufw.conf
 ufw_conf_managed:
@@ -400,16 +445,34 @@ ufw_conf_managed:
     - defaults:
         LOGLEVEL: {{ pillar["ufw"].get("loglevel", "'off'") }}
 
-  # Reload ufw on any file change
+  # /etc/ufw/before.init runs around every ufw start/stop/reload; managed only when the key is present
+  {%- if "cve_2026_98432_mitigation" in pillar["ufw"] %}
+ufw_before_init_managed:
+  file.managed:
+    - name: /etc/ufw/before.init
+    - source: salt://ufw/files/etc_ufw_before.init
+    - mode: 0750
+    - template: jinja
+    - defaults:
+        cve_2026_98432_mitigation: {{ pillar["ufw"]["cve_2026_98432_mitigation"] | to_bool }}
+  {%- endif %}
+
+  # Reload ufw on any file change, never with failed user rules generation (killswitch above)
 ufw_reload:
   cmd.run:
     - name: "ufw --force reload"
+    - require:
+      - file: ufw_user_rules_managed
+      - file: ufw_user6_rules_managed
     - onchanges:
       - file: /etc/ufw/ufw.conf
       - file: /etc/ufw/sysctl.conf
       - file: /etc/default/ufw
       - file: /etc/ufw/before.rules
       - file: /etc/ufw/before6.rules
+  {%- if "cve_2026_98432_mitigation" in pillar["ufw"] %}
+      - file: /etc/ufw/before.init
+  {%- endif %}
   {%- if grains["os"] in ["CentOS"] %}
       - file: /var/lib/ufw/user.rules
       - file: /var/lib/ufw/user6.rules
@@ -422,12 +485,18 @@ ufw_reload:
 exec_after:
   cmd.run:
     - name: {{ pillar["ufw"]["exec_after_apply"] }}
+    - require:
+      - file: ufw_user_rules_managed
+      - file: ufw_user6_rules_managed
     - onchanges:
       - file: /etc/ufw/ufw.conf
       - file: /etc/ufw/sysctl.conf
       - file: /etc/default/ufw
       - file: /etc/ufw/before.rules
       - file: /etc/ufw/before6.rules
+    {%- if "cve_2026_98432_mitigation" in pillar["ufw"] %}
+      - file: /etc/ufw/before.init
+    {%- endif %}
     {%- if grains["os"] in ["CentOS"] %}
       - file: /var/lib/ufw/user.rules
       - file: /var/lib/ufw/user6.rules

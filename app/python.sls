@@ -1,4 +1,14 @@
-{% if pillar["app"] is defined and "python" in pillar["app"] and "apps" in pillar["app"]["python"] %}
+{% if pillar["_errors"] is defined %}
+app_python_pillar_render_errors:
+  test.configurable_test_state:
+    - name: nothing_done
+    - changes: False
+    - result: False
+    - comment: |
+        ERROR: There are pillar errors, so nothing has been done.
+        {{ pillar["_errors"] | json() }}
+
+{% elif pillar["app"] is defined and "python" in pillar["app"] and "apps" in pillar["app"]["python"] %}
 
   {%- set app_type = "python" %}
 
@@ -12,6 +22,12 @@
 
   {%- for app_name, app in pillar["app"]["python"]["apps"].items() %}
     {%- if not "deploy_only" in pillar["app"]["python"] or app_name == pillar["app"]["python"]["deploy_only"] %}
+
+      {% for name, data in app.get("saltfuncs", {}).items() %}
+        {% for item in data %}
+          {% do salt[name](**item) %}
+        {% endfor %}
+      {% endfor %}
 
       {%- set loop_index = loop.index %}
       {%- set _app_user = app["user"]|replace("__APP_NAME__", app_name) %}

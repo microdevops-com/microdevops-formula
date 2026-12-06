@@ -5,7 +5,7 @@
 #  - reboot
 #
 # Requirements:
-# - You need to set up acme.sh beforehand, see sysadmws-formula/acme, if you are using acme certs.
+# - You need to set up acme.sh beforehand, see microdevops-formula/acme, if you are using acme certs.
 # - GitLab in LXD requires permissions as defined in docker profile.
 #
 # Here are the steps needed to connect google auth: https://docs.gitlab.com/ee/integration/google.html
@@ -14,12 +14,26 @@
 
   {% from "acme/macros.jinja" import verify_and_issue %}
 
+gitlab_repo_keyringdir:
+  file.directory:
+    - name: /etc/apt/keyrings
+    - user: root
+    - group: root
+
 gitlab_repo:
-  pkgrepo.managed:
-    - humanname: Gitlab Repository
-    - name: deb https://packages.gitlab.com/gitlab/gitlab-{{ pillar["gitlab"]["distribution"] }}/{{ grains["os"]|lower }}/ {{ grains["oscodename"] }} main
-    - file: /etc/apt/sources.list.d/gitlab.list
-    - key_url: https://packages.gitlab.com/gitlab/gitlab-{{ pillar["gitlab"]["distribution"] }}/gpgkey
+  pkg.installed:
+    - pkgs: [wget, gpg]
+  cmd.run:
+    - name: |
+        wget -O /tmp/gitlab_key.asc https://packages.gitlab.com/gitlab/gitlab-{{ pillar["gitlab"]["distribution"] }}/gpgkey
+        gpg --batch --yes --no-tty --dearmor --output /etc/apt/keyrings/gitlab.gpg /tmp/gitlab_key.asc
+    - creates: /etc/apt/keyrings/gitlab.gpg
+    - require:
+      - file: gitlab_repo_keyringdir
+  file.managed:
+    - name: /etc/apt/sources.list.d/gitlab.list
+    - contents: |
+        deb [signed-by=/etc/apt/keyrings/gitlab.gpg] https://packages.gitlab.com/gitlab/gitlab-{{ pillar["gitlab"]["distribution"] }}/{{ grains["os"]|lower }}/ {{ grains["oscodename"] }} main
 
   {%- if "acme_account" in pillar["gitlab"] %}
 
@@ -104,6 +118,17 @@ gitlab_nginx_redirect:
       - cmd: /opt/acme/home/{{ pillar["gitlab"]["redirect"]["acme_account"] }}/verify_and_issue.sh gitlab *
     {%- endif %}
 
+  {%- endif %}
+
+  {%- if "nginx_configs" in pillar["gitlab"] %}
+    {%- for config_name, config_contents in pillar["gitlab"]["nginx_configs"].items() %}
+
+gitlab_nginx_config_{{ config_name }}:
+  file.managed:
+    - name: /etc/gitlab/nginx/conf.d/{{ config_name }}
+    - contents: {{ config_contents | yaml_encode }}
+
+    {%- endfor %}
   {%- endif %}
 
   {%- if "mattermost" in pillar["gitlab"] %}
@@ -214,7 +239,7 @@ gitlab_config:
   {%- endif %}
         nginx['custom_nginx_config'] = "include /etc/gitlab/nginx/conf.d/*.conf;"
   {%- if "postgresql" in pillar["gitlab"] %}
-        postgresql['listen_address'] = '*'
+        postgresql['listen_address'] = '0.0.0.0'
         postgresql['port'] = 5432
         postgresql['md5_auth_cidr_addresses'] = %w({{ pillar["gitlab"]["postgresql"]["md5_auth_cidr_addresses"] }})
         postgresql['trust_auth_cidr_addresses'] = %w(127.0.0.1/24 ::1/128)
@@ -348,6 +373,11 @@ gitlab_reconfigure:
   {%- if "redirect" in pillar["gitlab"] %}
       - file: /etc/gitlab/nginx/conf.d/redirect.conf
   {%- endif %}
+  {%- if "nginx_configs" in pillar["gitlab"] %}
+    {%- for config_name in pillar["gitlab"]["nginx_configs"] %}
+      - file: gitlab_nginx_config_{{ config_name }}
+    {%- endfor %}
+  {%- endif %}
     - require:
   {%- if "acme_account" in pillar["gitlab"] %}
       - cmd: /opt/acme/home/{{ pillar["gitlab"]["acme_account"] }}/verify_and_issue.sh gitlab *
@@ -361,6 +391,11 @@ gitlab_restart:
       - file: /etc/gitlab/gitlab.rb
   {%- if "redirect" in pillar["gitlab"] %}
       - file: /etc/gitlab/nginx/conf.d/redirect.conf
+  {%- endif %}
+  {%- if "nginx_configs" in pillar["gitlab"] %}
+    {%- for config_name in pillar["gitlab"]["nginx_configs"] %}
+      - file: gitlab_nginx_config_{{ config_name }}
+    {%- endfor %}
   {%- endif %}
     - require:
   {%- if "acme_account" in pillar["gitlab"] %}

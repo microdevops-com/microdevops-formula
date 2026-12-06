@@ -1,0 +1,410 @@
+import json
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from appsvc_lib.release import (
+    GITHUB_RELEASES_LIST_URL,
+    GRAFANA_PACKAGES_URL,
+    GRAFANA_VERSIONS_URL,
+    _cache_path,
+    _get_json,
+    cached_get_json,
+    version_regex,
+    expand_release_phase,
+    fetch_target,
+    latest_from_release,
+    normalize_osarch,
+    repo_from_source,
+    repo_url,
+    resolve_latest,
+    source_basename,
+)
+
+
+# ── fetch ─────────────────────────────────────────────────────────────────────
+
+def test_normalize_osarch_maps_known_aliases_and_passes_through_others():
+    assert normalize_osarch("x86_64") == "amd64"
+    assert normalize_osarch("aarch64") == "arm64"
+    assert normalize_osarch("amd64") == "amd64"
+
+
+# ── fetch kind/target ────────────────────────────────────────────────────────
+
+def test_source_basename_strips_query_and_fragment():
+    assert source_basename("https://x/y/app.tar.gz?token=1") == "app.tar.gz"
+    assert source_basename("https://x/y/app.tar.gz#frag") == "app.tar.gz"
+    assert source_basename("salt://my-formula/files/script.py") == "script.py"
+
+
+def test_fetch_target_defaults_to_install_dir_plus_basename():
+    svc = {"source": "https://x/y/redis_check.py?token=1"}
+    assert fetch_target(svc, "/opt/services/redis_check/main") == (
+        "/opt/services/redis_check/main/redis_check.py"
+    )
+
+
+def test_fetch_target_uses_explicit_target():
+    svc = {"source": "https://x/y/redis_check.py", "target": "/opt/app/bin/redis_check.py"}
+    assert fetch_target(svc, "/opt/app") == "/opt/app/bin/redis_check.py"
+
+
+def test_fetch_target_raises_on_empty_source():
+    with pytest.raises(ValueError, match="svc.source is empty"):
+        fetch_target({}, "/opt/app")
+
+
+# ── release ───────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("release,expected", [("v1.9.0", "v1.9.0"), ("latest", "v2.0.1")])
+def test_expand_release_phase_selects_using_vars_and_formats_with_final_tag(release, expected):
+    settings = {
+        "vars": {"release": release, "resolver": "github", "repo": "example/{name}",
+                 "asset": "{tag}/node-{tag_vstrip}-{osarch}.tar.gz"},
+        "svc": {"version": "{release}", "version_resolver": "{resolver}",
+                "source": "https://github.com/{repo}/releases/download/{asset}"},
+        "scrape": {"version": "{version}", "path": "{home}/metrics"},
+    }
+    with patch("appsvc_lib.release._get_json", return_value={"tag_name": expected}) as get:
+        result, scope = expand_release_phase(settings, {"name": "node", "osarch": "amd64"}, {})
+    if release == "latest":
+        get.assert_called_once_with("https://api.github.com/repos/example/node/releases/latest", headers=None)
+    else:
+        get.assert_not_called()
+    assert scope["tag"] == result["svc"]["version"] == expected
+    assert result["svc"]["source"] == (
+        "https://github.com/example/node/releases/download/{}/node-{}-amd64.tar.gz"
+        .format(expected, expected[1:]))
+    assert result["scrape"] == {"version": expected, "path": "{home}/metrics"}
+    assert settings["svc"]["version"] == "{release}"
+
+
+@pytest.mark.parametrize("version,tag", [("{tag_vstrip}", "{pin}"), ("1.2", "v{version}")])
+def test_expand_release_phase_preserves_explicit_tag(version, tag):
+    settings = {"svc": {"version": version, "tag": tag}, "vars": {"pin": "v1.2"}}
+    result, scope = expand_release_phase(settings, {})
+    assert scope == {"version": "1.2", "tag": "v1.2", "tag_vstrip": "1.2",
+                     "tag_re": version_regex("v1.2"), "tag_vstrip_re": version_regex("1.2")}
+    assert result["svc"] == {"version": "1.2", "tag": "v1.2"}
+
+
+def test_expand_release_phase_skips_lookup_for_unselected_producer():
+    settings = {"vars": {"pin": "latest"}, "svc": {"version": "{pin}", "source": "{home}/app"},
+                "scrape": {"version": "{version}"}}
+    with patch("appsvc_lib.release._get_json") as get:
+        result, scope = expand_release_phase(settings, {})
+    get.assert_not_called()
+    assert result["scrape"]["version"] == scope["tag"] == "latest"
+
+
+@pytest.mark.parametrize("key,value,field", [
+    ("version", "{late}", "svc.version"),
+    ("version_resolver", "{late}", "svc.version_resolver"),
+    ("source", "https://github.com/owner/{late}/download/{tag}", "svc.source (GitHub repository)"),
+    ("source", "{late}", "svc.source (GitHub repository)"),
+])
+def test_expand_release_phase_reports_unavailable_resolver_inputs_before_lookup(key, value, field):
+    svc = {"version": "latest", "source": "https://github.com/owner/repo/{tag}", key: value}
+    with patch("appsvc_lib.release._get_json") as get, pytest.raises(ValueError) as exc:
+        expand_release_phase({"svc": svc, "vars": {"late": "{home}"}}, {}, {})
+    assert str(exc.value) == field + " depends on {home}, which is unavailable during release resolution"
+    get.assert_not_called()
+
+
+def test_expand_release_phase_uses_aliased_grafana_pin_for_package_lookup():
+    settings = {"svc": {"version": "{pin}", "version_resolver": "{backend}", "source": ""},
+                "vars": {"pin": "13.0.1", "backend": "grafana"}}
+    package = {"os": "linux", "arch": "amd64", "url": "https://example.com/build.tar.gz", "sha256": "abc"}
+    with patch("appsvc_lib.release._get_json", return_value={"items": [package]}) as get:
+        result, scope = expand_release_phase(settings, {}, {"osarch": "amd64"})
+    get.assert_called_once_with(GRAFANA_PACKAGES_URL.format(version="13.0.1"), headers=None)
+    assert result["svc"]["source"] == package["url"]
+    assert result["svc"]["source_hash"] == "sha256=abc"
+    assert scope["tag"] == "13.0.1"
+
+
+def test_repo_from_source_extracts_owner_repo_from_release_url():
+    source = "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/{tag}/vmutils-linux-{osarch}-{tag}.tar.gz"
+    assert repo_from_source(source) == "VictoriaMetrics/VictoriaMetrics"
+
+
+def test_repo_url_fills_repo_placeholder():
+    template = "https://api.github.com/repos/{repo}/releases/latest"
+    source = "https://github.com/prometheus/node_exporter/releases/download/{tag}/node_exporter-{tag}.tar.gz"
+    assert repo_url(template, source) == "https://api.github.com/repos/prometheus/node_exporter/releases/latest"
+
+
+def test_latest_from_release_strips_known_suffixes():
+    assert latest_from_release({"tag_name": "v1.101.0-cluster"}) == "v1.101.0"
+    assert latest_from_release({"tag_name": "v1.101.0"}) == "v1.101.0"
+
+
+def test_resolve_latest_returns_unchanged_when_version_is_already_concrete():
+    svc = {"version_resolver": "github", "version": "v1.9.0", "source": "https://github.com/owner/repo/releases/..."}
+    assert resolve_latest(svc, "github") is svc
+
+
+def test_resolve_latest_returns_unchanged_when_no_source():
+    svc = {"version_resolver": "github", "version": "latest"}
+    assert resolve_latest(svc, "github") is svc
+
+
+def test_resolve_latest_fetches_and_resolves_tag():
+    svc = {
+        "version_resolver": "github",
+        "version": "latest",
+        "source": "https://github.com/VictoriaMetrics/VictoriaLogs/releases/download/{tag}/victoria-logs-linux-amd64-{tag}.tar.gz",
+    }
+    mock_response = MagicMock()
+    mock_response.json.return_value = {"tag_name": "v1.50.0"}
+
+    with patch("appsvc_lib.release.requests.get", return_value=mock_response) as mock_get:
+        result = resolve_latest(svc, "github")
+
+    mock_get.assert_called_once_with("https://api.github.com/repos/VictoriaMetrics/VictoriaLogs/releases/latest", timeout=10)
+    mock_response.raise_for_status.assert_called_once()
+    assert result["version"] == "v1.50.0"
+    assert result["tag"] == "v1.50.0"
+    assert result["source"] == svc["source"]
+
+
+def test_resolve_latest_strips_cluster_suffix():
+    svc = {
+        "version_resolver": "github",
+        "version": "latest",
+        "source": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/{tag}/victoria-metrics-linux-amd64-{tag}.tar.gz",
+    }
+    mock_response = MagicMock()
+    mock_response.json.return_value = {"tag_name": "v1.101.0-cluster"}
+    with patch("appsvc_lib.release.requests.get", return_value=mock_response) as mock_get:
+        result = resolve_latest(svc, "github")
+    mock_get.assert_called_once_with("https://api.github.com/repos/VictoriaMetrics/VictoriaMetrics/releases/latest", timeout=10)
+    assert result["version"] == "v1.101.0"
+    assert result["tag"] == "v1.101.0"
+
+
+def test_resolve_latest_github_versionsort_picks_highest_version_release():
+    svc = {
+        "version_resolver": "github_versionsort",
+        "version": "latest",
+        "source": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/{tag}/victoria-metrics-linux-amd64-{tag}.tar.gz",
+    }
+    resp = MagicMock()
+    resp.json.return_value = [
+        {"tag_name": "v1.136.11"},
+        {"tag_name": "v1.145.0"},
+        {"tag_name": "v1.144.0"},
+    ]
+
+    with patch("appsvc_lib.release.requests.get", return_value=resp) as mock_get:
+        result = resolve_latest(svc, "github_versionsort")
+
+    mock_get.assert_called_once_with(
+        GITHUB_RELEASES_LIST_URL.format(repo="VictoriaMetrics/VictoriaMetrics", page=1),
+        timeout=10,
+    )
+    assert result["version"] == "v1.145.0"
+    assert result["tag"] == "v1.145.0"
+
+
+def test_resolve_latest_github_versionsort_strips_cluster_suffix_and_ignores_prerelease():
+    svc = {
+        "version_resolver": "github_versionsort",
+        "version": "latest",
+        "source": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/{tag}/victoria-metrics-linux-amd64-{tag}.tar.gz",
+    }
+    resp = MagicMock()
+    resp.json.return_value = [
+        {"tag_name": "v1.145.1-rc1", "prerelease": True},
+        {"tag_name": "v1.144.0-cluster"},
+        {"tag_name": "v1.143.0", "draft": True},
+    ]
+
+    with patch("appsvc_lib.release.requests.get", return_value=resp):
+        result = resolve_latest(svc, "github_versionsort")
+
+    assert result["version"] == "v1.144.0"
+    assert result["tag"] == "v1.144.0"
+
+
+def test_resolve_latest_github_versionsort_follows_release_pages():
+    svc = {
+        "version_resolver": "github_versionsort",
+        "version": "latest",
+        "source": "https://github.com/owner/repo/releases/download/{tag}/app-{tag}.tar.gz",
+    }
+    page1 = MagicMock()
+    page1.json.return_value = [{"tag_name": "v1.{}.0".format(index)} for index in range(100)]
+    page2 = MagicMock()
+    page2.json.return_value = [{"tag_name": "v1.100.0"}]
+
+    with patch("appsvc_lib.release.requests.get", side_effect=[page1, page2]) as mock_get:
+        result = resolve_latest(svc, "github_versionsort")
+
+    assert [call.args[0] for call in mock_get.call_args_list] == [
+        GITHUB_RELEASES_LIST_URL.format(repo="owner/repo", page=1),
+        GITHUB_RELEASES_LIST_URL.format(repo="owner/repo", page=2),
+    ]
+    assert result["version"] == "v1.100.0"
+
+
+def test_github_versionsort_resolver_sends_bearer_token_when_configured():
+    svc = {
+        "version_resolver": "github_versionsort",
+        "version": "latest",
+        "source": "https://github.com/owner/repo/releases/download/{tag}/app-{tag}.tar.gz",
+    }
+    resp = MagicMock()
+    resp.json.return_value = [{"tag_name": "v9.9.9"}]
+    with patch("appsvc_lib.release.requests.get", return_value=resp) as mock_get:
+        result = resolve_latest(svc, "github_versionsort", {"github_token": "secret-token"})
+    assert mock_get.call_args.kwargs["headers"] == {"Authorization": "Bearer secret-token"}
+    assert result["version"] == "v9.9.9"
+
+
+def test_resolve_latest_grafana_picks_latest_stable_and_linux_package():
+    svc = {"version_resolver": "grafana", "version": "latest"}
+    versions_response = MagicMock()
+    versions_response.json.return_value = {
+        "items": [
+            {"version": "13.1.0-27729613434", "channels": {"nightly": True, "stable": False}},
+            {"version": "13.0.2", "channels": {"stable": True}},
+        ]
+    }
+    packages_response = MagicMock()
+    packages_response.json.return_value = {
+        "items": [
+            {
+                "version": "13.0.2",
+                "os": "linux",
+                "arch": "arm64",
+                "url": "https://example.com/grafana_13.0.2_linux_arm64.tar.gz",
+            },
+            {
+                "version": "13.0.2",
+                "os": "linux",
+                "arch": "amd64",
+                "url": "https://example.com/grafana_13.0.2_linux_amd64.tar.gz",
+                "sha256": "abc123",
+                "links": [
+                    {"rel": "self", "href": "/self"},
+                    {"rel": "download", "href": "https://download.example.com/grafana_13.0.2_linux_amd64.tar.gz"},
+                ],
+            },
+        ]
+    }
+
+    with patch("appsvc_lib.release.requests.get", side_effect=[versions_response, packages_response]) as mock_get:
+        result = resolve_latest(svc, "grafana", {"osarch": "amd64"})
+
+    assert mock_get.call_args_list[0].args == (GRAFANA_VERSIONS_URL,)
+    assert mock_get.call_args_list[0].kwargs == {"timeout": 10}
+    assert mock_get.call_args_list[1].args == (GRAFANA_PACKAGES_URL.format(version="13.0.2"),)
+    assert mock_get.call_args_list[1].kwargs == {"timeout": 10}
+    assert result["version"] == "13.0.2"
+    assert result["tag"] == "13.0.2"
+    assert result["source"] == "https://download.example.com/grafana_13.0.2_linux_amd64.tar.gz"
+    assert result["source_hash"] == "sha256=abc123"
+
+
+def test_resolve_latest_grafana_resolves_concrete_version_package_without_source():
+    svc = {"version_resolver": "grafana", "version": "13.0.1"}
+    packages_response = MagicMock()
+    packages_response.json.return_value = {
+        "items": [
+            {
+                "version": "13.0.1",
+                "os": "linux",
+                "arch": "amd64",
+                "url": "https://example.com/grafana_13.0.1_linux_amd64.tar.gz",
+            },
+        ]
+    }
+
+    with patch("appsvc_lib.release.requests.get", return_value=packages_response) as mock_get:
+        result = resolve_latest(svc, "grafana", {"osarch": "amd64"})
+
+    mock_get.assert_called_once_with(GRAFANA_PACKAGES_URL.format(version="13.0.1"), timeout=10)
+    assert result["version"] == "13.0.1"
+    assert result["tag"] == "13.0.1"
+    assert result["source"] == "https://example.com/grafana_13.0.1_linux_amd64.tar.gz"
+
+
+def test_github_resolver_sends_bearer_token_when_configured():
+    svc = {
+        "version_resolver": "github",
+        "version": "latest",
+        "source": "https://github.com/owner/repo/releases/download/{tag}/app-{tag}.tar.gz",
+    }
+    resp = MagicMock()
+    resp.json.return_value = {"tag_name": "v9.9.9"}
+    with patch("appsvc_lib.release.requests.get", return_value=resp) as mock_get:
+        result = resolve_latest(svc, "github", {"github_token": "secret-token"})
+    assert mock_get.call_args.kwargs["headers"] == {"Authorization": "Bearer secret-token"}
+    assert result["version"] == "v9.9.9"
+
+
+def test_github_resolver_sends_no_auth_header_without_token():
+    svc = {
+        "version_resolver": "github",
+        "version": "latest",
+        "source": "https://github.com/owner/repo/releases/download/{tag}/app-{tag}.tar.gz",
+    }
+    resp = MagicMock()
+    resp.json.return_value = {"tag_name": "v9.9.9"}
+    with patch("appsvc_lib.release.requests.get", return_value=resp) as mock_get:
+        resolve_latest(svc, "github", {})
+    assert "headers" not in mock_get.call_args.kwargs
+
+
+def test_resolve_latest_unknown_resolver_raises():
+    svc = {"version": "latest", "source": "https://example.com/app.tar.gz"}
+    try:
+        resolve_latest(svc, "unknown")
+    except ValueError as exc:
+        assert "unknown version_resolver" in str(exc)
+    else:
+        raise AssertionError("expected ValueError")
+
+
+# ── resolve cache ───────────────────────────────────────────────────────────────
+
+def _age_cache_entry(cache_dir, url, by_seconds):
+    path = _cache_path(cache_dir, url)
+    with open(path) as handle:
+        entry = json.load(handle)
+    entry["at"] -= by_seconds
+    with open(path, "w") as handle:
+        json.dump(entry, handle)
+
+
+def test_cached_get_json_serves_within_ttl_without_refetching(tmp_path):
+    with patch("appsvc_lib.release._get_json", return_value={"v": 1}) as mock_get:
+        first = cached_get_json("https://x/api", str(tmp_path), ttl=3600)
+        second = cached_get_json("https://x/api", str(tmp_path), ttl=3600)
+    assert first == second == {"v": 1}
+    assert mock_get.call_count == 1  # second read served from disk, no network
+
+
+def test_cached_get_json_refetches_after_ttl_expires(tmp_path):
+    with patch("appsvc_lib.release._get_json", side_effect=[{"v": 1}, {"v": 2}]) as mock_get:
+        assert cached_get_json("https://x/api", str(tmp_path), ttl=3600) == {"v": 1}
+        _age_cache_entry(str(tmp_path), "https://x/api", 10000)
+        assert cached_get_json("https://x/api", str(tmp_path), ttl=3600) == {"v": 2}
+    assert mock_get.call_count == 2
+
+
+def test_cached_get_json_serves_stale_when_refresh_fails(tmp_path):
+    with patch("appsvc_lib.release._get_json", return_value={"v": 1}):
+        cached_get_json("https://x/api", str(tmp_path), ttl=3600)
+    _age_cache_entry(str(tmp_path), "https://x/api", 10000)
+    with patch("appsvc_lib.release._get_json", side_effect=RuntimeError("rate limited")):
+        result = cached_get_json("https://x/api", str(tmp_path), ttl=3600)
+    assert result == {"v": 1}  # stale served rather than failing the render
+
+
+def test_cached_get_json_raises_when_no_cache_and_fetch_fails(tmp_path):
+    with patch("appsvc_lib.release._get_json", side_effect=RuntimeError("down")):
+        with pytest.raises(RuntimeError):
+            cached_get_json("https://x/api", str(tmp_path), ttl=3600)

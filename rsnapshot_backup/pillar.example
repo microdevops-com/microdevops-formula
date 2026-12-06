@@ -3,6 +3,7 @@
 # note on ionice + nice: full options not listed here as an example, but can be used like: ionice -c 2 -n 7 nice -n 7
 
 rsnapshot_backup:
+  #hostname_override: myserver.example.com # optional, override detected hostname, useful if FQDN is not set properly on the server
   sources:
     srv1.example.com:
       - type: ... # gereic params for all types
@@ -119,6 +120,12 @@ rsnapshot_backup:
         #xtrabackup_compress_threads: 2 # optional, overrides default --compress-threads=2
         #xtrabackup_args: # optional, pass additional arguments to xtrabackup
         #
+        #mysql_dump_type: mariadb-backup # overrides default native mysqldump type, mariadb-backup is a fork of xtrabackup, so options are similar
+        #mariadb-backup_throttle: 20 # optional, overrides default IO limit 20 MB
+        #mariadb-backup_parallel: 2 # optional, overrides default --parallel=2
+        #mariadb-backup_compress_threads: 2 # optional, overrides default --compress-threads=2
+        #mariadb-backup_args: # optional, pass additional arguments to mariadb-backup
+        #
         #mysql_dump_type: mysqlsh # overrides default native mysqldump type
         #mysqlsh_connect_args: --user=root --password=xxx # mandatory for mysqlsh, it cannot use standard my.cnf like files
         #mysqlsh_args: --compatibility=strip_definers # optional, add any additional mysqlsh args, this example compatibility arg is recommended
@@ -129,6 +136,9 @@ rsnapshot_backup:
         #
         #ignore_remote_dump_failed: True # optional, ignore remote dump failed error, useful if you have a lot of databases and some of them have errors, but anyway you want to sync other dumps
         #dump_attempts: 3 # optional, try N times to perform dump, one time by default, combine with ignore_remote_dump_failed: True, otherwise it will not be synced even if it was dumped successfully with retries
+        #
+        #docker_mode: True # optional, use docker exec to run mysqldump commands inside docker container. Used only with mysql_dump_type = mysqldump
+        #docker_container: mypg1 # optional, docker container name or id, default is "empty", when docker_mode is True dump will be run inside specified container, "directory" type is not supported in docker mode
       - type: POSTGRESQL_SSH # dump postgresql over ssh, then rsync dump dir over ssh
         data:
           - ALL # special meaning, expands to all databases available
@@ -147,12 +157,16 @@ rsnapshot_backup:
         #exec_after_dump: # optional, command to execute via ssh after dump, avoid using single and double quotes
         #pg_dump_args: # optional, pass additional arguments to pg_dump_args
         #pg_dump_filter: grep -v -e \"pg_dump.*: finished item\" -e \"pg_dump.*: creating\" -e \"pg_dump.*: executing\" -e \"pg_dump.*: last built-in\" -e \"pg_dump.*: reading\" -e \"pg_dump.*: identifying\" -e \"pg_dump.*: finding\" -e \"pg_dump.*: flagging\" -e \"pg_dump.*: saving\" -e \"pg_dump.*: dropping\" -e \"pg_dump.*: dumping\" -e \"pg_dump.*: running\" -e \"pg_dump.*: processing\" >&2 # optional, filter pg_dump output
-        #postgresql_noclean: True # optional, remove --clean from pg dump
+        #postgresql_noclean: True # optional, remove --clean from pg_dump predefined args
+        #postgresql_skip_globals: True # optional, skip step of dumping globals via pg_dumpall --schema-only
         #postgresql_dump_dir: /var/backups/postgresql # optional, change default /var/backups/postgresql dump dir location
         #postgresql_dump_type: directory # optional, overrides default plain format with pipe to gz file dump type
                                          # recommended with 'pg_dump_args: --jobs=REASONABLE_NUMBER --compress=zstd' if zstd is supported by pg_dump version
         #ignore_remote_dump_failed: True # optional, ignore remote dump failed error, useful if you have a lot of databases and some of them have errors, but anyway you want to sync other dumps
         #dump_attempts: 3 # optional, try N times to perform dump, one time by default, combine with ignore_remote_dump_failed: True, otherwise it will not be synced even if it was dumped successfully with retries
+        #docker_mode: True # optional, use docker exec to run pg_dump commands inside docker container
+        #docker_container: mypg1 # optional, docker container name or id, default is "empty", when docker_mode is True dump will be run inside specified container, "directory" type is not supported in docker mode
+        #db_user: mypg1user # optional, user to connect to postgresql inside docker container, by default current system user is used
       - type: MONGODB_SSH # dump mongodb over ssh, then rsync dump dir over ssh
         data:
           - ALL # special meaning, expands to all databases available
@@ -169,8 +183,19 @@ rsnapshot_backup:
                                                                                             # if arga for mongo and mongodump are the same, you can use only mongo_args
         #mongodb_dump_dir: /var/backups/mongodb # optional, change default /var/backups/mongodb dump dir location
         #mongo_secondary_ok: True # optional, False by default, issue "db.getMongo().setSecondaryOk()" before issuing "show dbs"
+        #mongodump_skip_tar: True # optional, False by default, do not tar dump dir, leave as is
         #ignore_remote_dump_failed: True # optional, ignore remote dump failed error, useful if you have a lot of databases and some of them have errors, but anyway you want to sync other dumps
         #dump_attempts: 3 # optional, try N times to perform dump, one time by default, combine with ignore_remote_dump_failed: True, otherwise it will not be synced even if it was dumped successfully with retries
+      - type: SUPPRESS_COVERAGE # special stub type for rsnapshot_backup.check_coverage error suppression
+        data: # list dirs or db types here
+          - UBUNTU
+          - /test
+          - POSTGRESQL
+          - MYSQL
+          - MONGODB
+        local_backups_suppress_reason: Some reason # will suppress local backup not found error if set, reason text is just for documentation purposes
+        remote_backups_suppress_reason: Some reason # will suppress remote backup not found error if set, reason text is just for documentation purposes
+    all: # special source "all" works only with check_coverage and only SUPPRESS_COVERAGE should be put here, used to mass suppress coverage errors for all servers
       - type: SUPPRESS_COVERAGE # special stub type for rsnapshot_backup.check_coverage error suppression
         data: # list dirs or db types here
           - UBUNTU

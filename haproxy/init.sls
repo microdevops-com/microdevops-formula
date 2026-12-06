@@ -2,17 +2,52 @@
   
   {% from "acme/macros.jinja" import verify_and_issue %}
 
+  {% set haproxy_version = pillar['haproxy'].get('version', '2.6') %}
+  {% set os_family = grains['os_family'] %}
+  {% set os = grains['os'] %}
+  {% set osrelease = grains['osrelease'] %}
+
+  {% if os_family == 'Ubuntu' %}
+    {% if haproxy_version == '3.2' and os == 'Ubuntu' and osrelease.startswith('24.') %}
+add_repository_3_2_noble:
+  pkgrepo.managed:
+    - ppa: vbernat/haproxy-3.2
+    {% else %}
 add_repository:
   pkgrepo.managed:
     - ppa: {{ pillar['haproxy']["ppa"] | default('vbernat/haproxy-2.6') }}
+    {% endif %}
+  {% endif %}
 
+  {% if os_family == 'Debian' and haproxy_version == '3.2' and os == 'Debian' and osrelease.startswith('12') %}
+haproxy_keyring:
+  cmd.run:
+    - name: curl https://haproxy.debian.net/haproxy-archive-keyring.gpg --create-dirs --output /etc/apt/keyrings/haproxy-archive-keyring.gpg
+    - unless: test -f /etc/apt/keyrings/haproxy-archive-keyring.gpg
+
+haproxy_repo:
+  file.managed:
+    - name: /etc/apt/sources.list.d/haproxy.list
+    - contents: 'deb [signed-by=/etc/apt/keyrings/haproxy-archive-keyring.gpg] https://haproxy.debian.net bookworm-backports-3.2 main'
+
+haproxy_update:
+  cmd.run:
+    - name: apt-get update
+
+haproxy_install:
+  pkg.installed:
+    - name: haproxy
+    - version: 3.2.*
+  {% else %}
 haproxy_install:
   pkg.latest:
     - refresh: True
     - reload_modules: True
     - pkgs:
         - haproxy
+  {% endif %}
 
+  {% if not pillar['haproxy'].get('configs_management_disabled', False) %}
 haproxy_config:
   file.managed:
     - name: /etc/haproxy/haproxy.cfg
@@ -20,6 +55,7 @@ haproxy_config:
     - group: 0
     - mode: 644
     - contents: {{ pillar['haproxy']['config'] | yaml_encode }}
+  {% endif %}
 
 {% if pillar["haproxy"]["ssl"] is defined %}
   {% if pillar["acme"] is defined %}
@@ -87,9 +123,11 @@ haproxy_run:
     - name: haproxy
     - enable: True
 
+  {% if not pillar['haproxy'].get('configs_management_disabled', False) %}
 haproxy_restart:
   cmd.run:
     - name: systemctl restart haproxy
     - onchanges:
         - file: /etc/haproxy/haproxy.cfg
+  {% endif %}
 {% endif %}

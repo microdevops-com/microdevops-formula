@@ -1,0 +1,268 @@
+[
+ [
+  "cmd",
+  "run",
+  "appsvc_vm_root_chain",
+  {
+   "name": "echo 'appsvc: /opt/vm is not in a root-owned chain: a component is not owned by root or is group/world-writable, so its owner could replace what root installs or runs (docs/decisions/0023-root-never-runs-user-controlled-files.md)' >&2; exit 1",
+   "shell": "/bin/bash",
+   "onlyif": [
+    "/bin/bash -c 'bad() { local p=$1 s u m; case $p in /*) ;; *) return 0;; esac; while :; do if [ -L \"$p\" ]; then u=$(stat -c %u -- \"$p\") || return 0; [ \"$u\" = 0 ] || return 0; elif [ -e \"$p\" ]; then s=$(stat -c \"%u %a\" -- \"$p\") || return 0; u=${s% *}; m=${s#* }; [ \"$u\" = 0 ] || return 0; [ $((8#$m & 8#22)) -eq 0 ] || return 0; fi; [ \"$p\" = / ] && return 1; p=$(dirname -- \"$p\"); done; }; for d in \"$@\"; do bad \"$d\" && exit 0; bad \"$(realpath -m -- \"$d\")\" && exit 0; done; exit 1' bash /opt/vm"
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_vm_archive",
+  {
+   "name": "/var/cache/salt/appsvc/vmagent/vm/vmutils-linux-amd64-v1.0.0.tar.gz",
+   "source": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.0.0/vmutils-linux-amd64-v1.0.0.tar.gz",
+   "makedirs": true,
+   "source_hash": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.0.0/vmutils-linux-amd64-v1.0.0_checksums.txt"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_vm_extract",
+  {
+   "name": "tar --no-same-owner --directory /opt/vm --extract --file /var/cache/salt/appsvc/vmagent/vm/vmutils-linux-amd64-v1.0.0.tar.gz vmagent-prod",
+   "shell": "/bin/bash",
+   "require": [
+    {
+     "file": "appsvc_vm_archive"
+    },
+    {
+     "cmd": "appsvc_vm_root_chain"
+    }
+   ],
+   "unless": [
+    "runuser -u vm -- /bin/bash -c '[[ $(/opt/vm/vmagent -version 2>&1) =~ (^|[^0-9.])v1\\.0\\.0($|[^0-9.]) ]]'"
+   ],
+   "cwd": "/"
+  }
+ ],
+ [
+  "file",
+  "rename",
+  "appsvc_vm_move",
+  {
+   "name": "/opt/vm/vmagent",
+   "source": "/opt/vm/vmagent-prod",
+   "force": true,
+   "makedirs": true,
+   "require": [
+    {
+     "cmd": "appsvc_vm_extract"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "exists",
+  "appsvc_vm_executable_exists",
+  {
+   "name": "/opt/vm/vmagent",
+   "require": [
+    {
+     "file": "appsvc_vm_move"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_vm_executable",
+  {
+   "name": "/opt/vm/vmagent",
+   "replace": false,
+   "user": "root",
+   "group": "root",
+   "mode": "755",
+   "require": [
+    {
+     "file": "appsvc_vm_executable_exists"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_vm_version_stamp",
+  {
+   "name": "/opt/vm/.appsvc_version",
+   "contents": "latest",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "require": [
+    {
+     "file": "appsvc_vm_executable"
+    }
+   ],
+   "onchanges": [
+    {
+     "cmd": "appsvc_vm_extract"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_vm_data_dir_0",
+  {
+   "name": "/opt/vm/data",
+   "user": "vm",
+   "group": "vm",
+   "makedirs": true,
+   "recurse": [
+    "user",
+    "group"
+   ],
+   "require": [
+    {
+     "file": "appsvc_vm_version_stamp"
+    }
+   ]
+  }
+ ],
+ [
+  "pkg",
+  "installed",
+  "appsvc_vm_pkgs",
+  {
+   "pkgs": [
+    "python3-venv"
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_vm_venv",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_venv/appsvc_venv.py ensure --dir /opt/vm/venv --python /usr/bin/python3 --stamp /opt/vm/venv/.appsvc-requirements.sha256 --requirement /opt/vm/requirements.txt",
+   "source": "salt://appsvc/files/scripts/appsvc_venv/appsvc_venv.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_venv/appsvc_venv.py ensure --dir /opt/vm/venv --python /usr/bin/python3 --stamp /opt/vm/venv/.appsvc-requirements.sha256 --requirement /opt/vm/requirements.txt --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "cmd": "appsvc_vm_extract"
+    },
+    {
+     "file": "appsvc_vm_move"
+    },
+    {
+     "file": "appsvc_vm_executable"
+    },
+    {
+     "file": "appsvc_vm_version_stamp"
+    },
+    {
+     "pkg": "appsvc_vm_pkgs"
+    }
+   ],
+   "runas": "vm"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_vm_systemd_main_unit",
+  {
+   "name": "/etc/systemd/system/appsvc_vm.service",
+   "contents": "[Unit]\nDescription=appsvc: t (vm)\nAfter=network.target\nStartLimitIntervalSec=60\nStartLimitBurst=5\n\n[Service]\nType=simple\nRestart=on-failure\nRestartSec=10\nWorkingDirectory=/opt/vm\nExecStart=/opt/vm/vmagent -a=1\nUser=helium\nGroup=helium\n\n[Install]\nWantedBy=multi-user.target\n",
+   "mode": "644",
+   "user": "root",
+   "group": "root"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_vm_systemd_main_mark",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_vm.service",
+   "source": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_vm.service --dry-run"
+    }
+   ],
+   "onchanges_any": [
+    {
+     "file": "appsvc_vm_systemd_main_unit"
+    },
+    {
+     "cmd": "appsvc_vm_venv"
+    },
+    {
+     "cmd": "appsvc_vm_extract"
+    },
+    {
+     "file": "appsvc_vm_move"
+    },
+    {
+     "file": "appsvc_vm_executable"
+    },
+    {
+     "file": "appsvc_vm_version_stamp"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_vm_systemd_main_reconcile",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_vm.service --settle 5",
+   "source": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_vm.service --settle 5 --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_vm_systemd_main_unit"
+    },
+    {
+     "cmd": "appsvc_vm_systemd_main_mark"
+    },
+    {
+     "cmd": "appsvc_vm_venv"
+    },
+    {
+     "cmd": "appsvc_vm_extract"
+    },
+    {
+     "file": "appsvc_vm_move"
+    },
+    {
+     "file": "appsvc_vm_executable"
+    },
+    {
+     "file": "appsvc_vm_version_stamp"
+    },
+    {
+     "file": "appsvc_vm_data_dir_0"
+    }
+   ]
+  }
+ ]
+]

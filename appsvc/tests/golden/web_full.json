@@ -1,0 +1,423 @@
+[
+ [
+  "group",
+  "present",
+  "appsvc_w_user_group",
+  {
+   "name": "w"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_w_user_create",
+  {
+   "name": "w",
+   "require": [
+    {
+     "group": "appsvc_w_user_group"
+    }
+   ],
+   "home": "/home/w",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "w"
+   ],
+   "gid": "w",
+   "unless": "id -u -- w"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_w_user",
+  {
+   "name": "w",
+   "require": [
+    {
+     "user": "appsvc_w_user_create"
+    }
+   ],
+   "home": "/home/w",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "w"
+   ]
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_w_install_dir",
+  {
+   "name": "/var/www/w",
+   "user": "w",
+   "group": "w",
+   "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_w_user"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_w_log_dir_/var/www/w",
+  {
+   "name": "/var/www/w",
+   "user": "w",
+   "group": "w",
+   "mode": "755",
+   "makedirs": true,
+   "unless": "test -d /var/www/w"
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_w_log_dir_/var/log/nginx",
+  {
+   "name": "/var/log/nginx",
+   "user": "w",
+   "group": "w",
+   "mode": "755",
+   "makedirs": true,
+   "unless": "test -d /var/log/nginx"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_w_php_fpm_one",
+  {
+   "name": "/etc/appsvc/staged/etc/php/8.3/fpm/pool.d/w_one.conf",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "makedirs": true,
+   "contents": "[w_one]\nuser = w\ngroup = w\n\nlisten = /run/php/php8.3-fpm-w_one.sock\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660\n"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_w_php_fpm_one_activate",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/php/8.3/fpm/pool.d/w_one.conf --live /etc/php/8.3/fpm/pool.d/w_one.conf --test 'php-fpm8.3 -t' --reload 'systemctl reload php8.3-fpm'",
+   "source": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/php/8.3/fpm/pool.d/w_one.conf --live /etc/php/8.3/fpm/pool.d/w_one.conf --test 'php-fpm8.3 -t' --reload 'systemctl reload php8.3-fpm' --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_w_php_fpm_one"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_w_php_fpm_two",
+  {
+   "name": "/etc/appsvc/staged/etc/php/8.2/fpm/pool.d/w_two.conf",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "makedirs": true,
+   "contents": "[w_two]\nuser = w\ngroup = w\n\nlisten = /run/php/php8.2-fpm-w_two.sock\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660\n\nphp_admin_value[error_log] = /var/www/w/e.log\nphp_admin_flag[log_errors] = on\n"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_w_php_fpm_two_activate",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/php/8.2/fpm/pool.d/w_two.conf --live /etc/php/8.2/fpm/pool.d/w_two.conf --test 'php-fpm8.2 -t' --reload 'systemctl reload php8.2-fpm'",
+   "source": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/php/8.2/fpm/pool.d/w_two.conf --live /etc/php/8.2/fpm/pool.d/w_two.conf --test 'php-fpm8.2 -t' --reload 'systemctl reload php8.2-fpm' --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_w_php_fpm_two"
+    },
+    {
+     "file": "appsvc_w_log_dir_/var/www/w"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_w_php_fpm_three",
+  {
+   "name": "/etc/appsvc/staged/etc/php/8.3/fpm/pool.d/w_three.conf",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "makedirs": true,
+   "contents": "[w_three]\nuser = w\ngroup = w\n\nlisten = /run/php/php8.3-fpm-w_three.sock\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660\n"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_w_php_fpm_three_activate",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/php/8.3/fpm/pool.d/w_three.conf --live /etc/php/8.3/fpm/pool.d/w_three.conf --test 'php-fpm8.3 -t' --reload 'systemctl reload php8.3-fpm'",
+   "source": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/php/8.3/fpm/pool.d/w_three.conf --live /etc/php/8.3/fpm/pool.d/w_three.conf --test 'php-fpm8.3 -t' --reload 'systemctl reload php8.3-fpm' --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_w_php_fpm_three"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_w_nginx_htpasswd_dir",
+  {
+   "name": "/etc/nginx/htpasswd"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_w_nginx_proxy_htpasswd",
+  {
+   "name": "/etc/nginx/htpasswd/w_proxy",
+   "contents": "u1:$6$QWo.VJGzArQooQKD$Tf.3c1lWxgn3vUvccnSIN/HTh4UMcPDjS11LaUM59W33ZgdsAa0todcxjltHTMc6hoWfhjRJIpJL2R7Z/1WKf1\nu2:$6$rerXP6MuFf9I/iob$M1cCe5ewF9QNZd/MKsi10gV03bdnAyRpfSYMUfDnwQjoIBgFDQImhOCH1W/1k2ReK9mtdgSEh9KeEQkRdH9yf/\n",
+   "user": "root",
+   "group": "www-data",
+   "mode": "0640",
+   "show_changes": false,
+   "require": [
+    {
+     "file": "appsvc_w_nginx_htpasswd_dir"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_w_nginx_proxy_acme",
+  {
+   "name": "/opt/acme/home/example_com/verify_and_issue.sh w_proxy a.example.com b.example.com",
+   "shell": "/bin/bash",
+   "success_retcodes": [
+    2
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_w_nginx_proxy_vhost",
+  {
+   "name": "/etc/appsvc/staged/etc/nginx/sites-available/w_proxy.conf",
+   "source": "salt://appsvc/files/nginx/vhost.jinja",
+   "template": "jinja",
+   "context": {
+    "vhost": {
+     "name": "w_proxy",
+     "upstream": "127.0.0.1:9000",
+     "tls": true,
+     "domain": "a.example.com b.example.com",
+     "ssl_cert": "/opt/acme/cert/w_proxy_a.example.com_fullchain.cer",
+     "ssl_key": "/opt/acme/cert/w_proxy_a.example.com_key.key",
+     "htpasswd_file": "/etc/nginx/htpasswd/w_proxy",
+     "access_log": "/var/log/nginx/w_proxy.access.log",
+     "error_log": "/var/log/nginx/w_proxy.error.log"
+    }
+   },
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "makedirs": true
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_w_nginx_proxy_activate",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/nginx/sites-available/w_proxy.conf --live /etc/nginx/sites-available/w_proxy.conf --link /etc/nginx/sites-enabled/w_proxy.conf --test 'nginx -t' --reload 'nginx -s reload'",
+   "source": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/nginx/sites-available/w_proxy.conf --live /etc/nginx/sites-available/w_proxy.conf --link /etc/nginx/sites-enabled/w_proxy.conf --test 'nginx -t' --reload 'nginx -s reload' --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_w_nginx_proxy_vhost"
+    },
+    {
+     "file": "appsvc_w_log_dir_/var/log/nginx"
+    },
+    {
+     "file": "appsvc_w_nginx_proxy_htpasswd"
+    },
+    {
+     "cmd": "appsvc_w_nginx_proxy_acme"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_w_nginx_tls_htpasswd",
+  {
+   "name": "/etc/nginx/htpasswd/w_tls"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_w_nginx_tls_vhost",
+  {
+   "name": "/etc/appsvc/staged/etc/nginx/sites-available/w_tls.conf",
+   "source": "salt://appsvc/files/nginx/vhost.jinja",
+   "template": "jinja",
+   "context": {
+    "vhost": {
+     "name": "w_tls",
+     "upstream": "127.0.0.1:9001",
+     "tls": true,
+     "domain": "c.example.com",
+     "ssl_cert": "/etc/ssl/c.pem",
+     "ssl_key": "/etc/ssl/c.key",
+     "htpasswd_file": null,
+     "access_log": "/var/log/nginx/w_tls.access.log",
+     "error_log": "/var/log/nginx/w_tls.error.log"
+    }
+   },
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "makedirs": true
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_w_nginx_tls_activate",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/nginx/sites-available/w_tls.conf --live /etc/nginx/sites-available/w_tls.conf --link /etc/nginx/sites-enabled/w_tls.conf --test 'nginx -t' --reload 'nginx -s reload'",
+   "source": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/nginx/sites-available/w_tls.conf --live /etc/nginx/sites-available/w_tls.conf --link /etc/nginx/sites-enabled/w_tls.conf --test 'nginx -t' --reload 'nginx -s reload' --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_w_nginx_tls_vhost"
+    },
+    {
+     "file": "appsvc_w_log_dir_/var/log/nginx"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_w_nginx_plain_htpasswd",
+  {
+   "name": "/etc/nginx/htpasswd/w_plain"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_w_nginx_plain_vhost",
+  {
+   "name": "/etc/appsvc/staged/etc/nginx/sites-available/w_plain.conf",
+   "source": "salt://appsvc/files/nginx/vhost.jinja",
+   "template": "jinja",
+   "context": {
+    "vhost": {
+     "name": "w_plain",
+     "upstream": "127.0.0.1:9002",
+     "tls": false,
+     "domain": "d.example.com",
+     "ssl_cert": null,
+     "ssl_key": null,
+     "htpasswd_file": null,
+     "access_log": "/var/log/nginx/w_plain.access.log",
+     "error_log": "/var/log/nginx/w_plain.error.log"
+    }
+   },
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "makedirs": true
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_w_nginx_plain_activate",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/nginx/sites-available/w_plain.conf --live /etc/nginx/sites-available/w_plain.conf --link /etc/nginx/sites-enabled/w_plain.conf --test 'nginx -t' --reload 'nginx -s reload'",
+   "source": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/nginx/sites-available/w_plain.conf --live /etc/nginx/sites-available/w_plain.conf --link /etc/nginx/sites-enabled/w_plain.conf --test 'nginx -t' --reload 'nginx -s reload' --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_w_nginx_plain_vhost"
+    },
+    {
+     "file": "appsvc_w_log_dir_/var/log/nginx"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_w_logrotate",
+  {
+   "name": "/etc/logrotate.d/appsvc-w",
+   "contents": "# Managed by salt (appsvc instance w) - do not edit.\n\n/var/www/w/e.log {\n    daily\n    rotate 31\n    missingok\n    notifempty\n    compress\n    delaycompress\n    create 640 w w\n    sharedscripts\n    postrotate\n        if [ -x /usr/lib/php/php8.2-fpm-reopenlogs ]; then /usr/lib/php/php8.2-fpm-reopenlogs; fi\n    endscript\n}\n",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "check_cmd": "/usr/sbin/logrotate -d"
+  }
+ ]
+]

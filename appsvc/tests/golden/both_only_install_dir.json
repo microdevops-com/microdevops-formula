@@ -1,0 +1,26 @@
+[
+ [
+  "file",
+  "directory",
+  "appsvc_app_install_dir",
+  {
+   "name": "/var/www/helium/crm",
+   "user": "helium",
+   "group": "www-data",
+   "makedirs": true,
+   "mode": "750"
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_vm_install_dir",
+  {
+   "name": "/opt/vm",
+   "user": "root",
+   "group": "root",
+   "makedirs": true,
+   "mode": "755"
+  }
+ ]
+]

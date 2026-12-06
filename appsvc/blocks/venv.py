@@ -1,0 +1,96 @@
+# vim: set ft=python:
+
+import shlex
+
+from salt://appsvc/blocks/script.py import run_script
+
+
+# Managed Python virtualenv for a Python-based daemon: blocks/venv.py hands
+# the work to files/scripts/appsvc_venv (run from salt://), which decides
+# "current or rebuild" on the MINION at runtime - interpreter version, pip
+# args and the sha256 of every requirements file, so a requirements.txt that
+# arrives inside a fetched archive is covered too. Only the paths are planned
+# here.
+
+VENV_INLINE_REQUIREMENTS_NAME = ".appsvc-requirements.txt"
+VENV_STAMP_NAME = ".appsvc-requirements.sha256"
+
+
+def venv_requirement_paths(venv_conf, install_dir):
+    """Ordered list of `-r` paths: the inline requirements file
+    ("{install_dir}/.appsvc-requirements.txt", only when venv["requirements"]
+    is non-empty) followed by venv["requirements_files"]. Raises ValueError
+    when both are empty - a managed venv with nothing to install is a
+    preset/pillar bug, not a silently-empty no-op."""
+    paths = []
+    if venv_conf.get("requirements"):
+        paths.append("{}/{}".format(install_dir.rstrip("/"), VENV_INLINE_REQUIREMENTS_NAME))
+    paths.extend(venv_conf.get("requirements_files") or [])
+    if not paths:
+        raise ValueError(
+            "venv.manage is true but venv.requirements and venv.requirements_files "
+            "are both empty - nothing to install")
+    return paths
+
+
+def python_venv(plan, prefix, settings, fetch_refs=()):
+    """Ensure the venv exists and matches the declared requirement set.
+    No-op unless venv.manage. Returns [("cmd", sid + "_venv")] - the restart
+    trigger dispatch folds into the changed/watch contract."""
+
+    venv = settings.get("venv") or {}
+    if not venv.get("manage", False):
+        return []
+
+    install_dir = settings["install_dir"]
+    sid = "_".join(prefix)
+
+    paths = venv_requirement_paths(venv, install_dir)
+
+    # The helper runs pip and the venv's interpreters, which the instance user
+    # can replace, so it runs as that user (ADR 0023): root never executes
+    # code from a path the service account controls. The venv directory must
+    # therefore be writable by that user. The requirements file is written as
+    # root and only read by the helper.
+    require = list(fetch_refs)
+    if venv.get("pkgs"):
+        # Guarded: an operator whose base state already installs python3-venv
+        # can set pkgs: [], and Salt's pkg.installed rejects an empty pkgs list.
+        plan.add("pkg.installed", sid + "_pkgs", pkgs=venv["pkgs"])
+        require.append(("pkg", sid + "_pkgs"))
+
+    if venv.get("requirements"):
+        # Outside {venv_dir} on purpose: a recreate_on_change --clear rebuild
+        # must not eat the requirements file mid-run. paths[0] is this file -
+        # venv_requirement_paths always puts the inline path first when present.
+        plan.add("file.managed", sid + "_requirements",
+                 name=paths[0],
+                 contents="\n".join(venv["requirements"]),
+                 user="root", group="root", mode="644",
+                 makedirs=True)
+        require.append(("file", sid + "_requirements"))
+
+    # Inside {venv_dir} on purpose: a --clear recreate wipes it along with the
+    # rest of the venv, so a stale stamp can never survive a rebuild.
+    stamp_path = venv["dir"].rstrip("/") + "/" + VENV_STAMP_NAME
+
+    args = ["ensure", "--dir", venv["dir"], "--python", venv.get("python", "/usr/bin/python3"),
+            "--stamp", stamp_path]
+    for path in paths:
+        args += ["--requirement", path]
+    if venv.get("pip_args"):
+        # One token with "=": a value starting with "--" would otherwise be
+        # read by argparse as an option of its own.
+        args.append("--pip-args=" + venv["pip_args"])
+    if venv.get("upgrade_pip", False):
+        args.append("--upgrade-pip")
+    if not venv.get("recreate_on_change", True):
+        args.append("--no-recreate-on-change")
+    extra = {}
+    runas = (settings.get("user") or {}).get("name")
+    if runas and runas != "root":
+        extra["runas"] = runas
+    run_script(plan, sid + "_venv", "appsvc_venv/appsvc_venv.py", " ".join(shlex.quote(a) for a in args),
+               require=require, **extra)
+
+    return [("cmd", sid + "_venv")]

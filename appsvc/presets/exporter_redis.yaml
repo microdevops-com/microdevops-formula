@@ -1,0 +1,76 @@
+# Redis Exporter - Redis metrics exporter.
+# https://github.com/oliver006/redis_exporter
+#
+# Exporter presets use `exporter_<name>` identity.
+
+type: exporter_redis
+# Program files are root-owned and so is every directory above them (ADR 0023):
+# the service user must not be able to replace what root installs or runs.
+install_dir:
+  name: "/opt/services/{type}/{name}"
+  user: root
+  group: root
+  mode: "755"
+
+user:
+  manage: true
+  # The parent of install_dir: root-owned too, or the service user could rename
+  # install_dir. The service writes only to its declared data dirs.
+  home:
+    name: "/opt/services/{type}"
+    user: root
+    group: root
+    mode: "755"
+  name: exporter_redis
+  group: exporter_redis
+
+svc:
+  version_resolver: github
+  version: latest
+  source: "https://github.com/oliver006/redis_exporter/releases/download/{tag}/redis_exporter-{tag}.{kernel_lower}-{osarch}.tar.gz"
+  source_hash: "https://github.com/oliver006/redis_exporter/releases/download/{tag}/sha256sums.txt"
+  tar:
+    args: "--strip-components=1 --no-anchored"
+    unpack: redis_exporter
+  exec: "{install_dir}/redis_exporter"
+  # Opt-in idempotency guard (no default): redis_exporter release archives keep
+  # the leading "v" in the asset name, so match {tag}.
+  version_check: "[[ $({binary} --version 2>&1) =~ {tag_re} ]]"
+  args_prefix: "--"
+  args:
+    - web.listen-address: "127.0.0.1:9121"
+
+scrape:
+  # Any local vmagent scrapes this by default; override or set [] to opt out.
+  vmagent: ["*"]
+  config:
+    - job_name: redis
+      static_configs:
+        - targets: ["127.0.0.1:9121"]
+          labels:
+            instance: "{grain_id}"
+            node_name: "{grain_id}"
+
+systemd:
+  units:
+    main:
+      name: "appsvc_{name}"
+      Service:
+        ExecStart: "{exec} {args}"
+        User: "{user_name}"
+        Group: "{user_group}"
+
+nginx:
+  manage: false
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# The preset scrapes redis://localhost:6379 (redis_exporter's default), and any
+# local vmagent scrapes it. All keys: pillar.example.
+#
+# appsvc:
+#   instances:
+#     exporter_redis:
+#       preset: exporter_redis
+#       svc:
+#         args:                 # merged by flag name (args_prefix "--")
+#           - redis.addr: "redis://127.0.0.1:6380"

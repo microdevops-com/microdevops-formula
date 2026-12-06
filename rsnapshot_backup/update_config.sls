@@ -58,6 +58,9 @@ rsnapshot_backup_yaml:
     - dataset:
         enabled: True
         comment: This file is managed by Salt, local changes will be overwritten.
+  {%- if "hostname_override" in pillar["rsnapshot_backup"] %}
+        hostname_override: {{ pillar["rsnapshot_backup"]["hostname_override"] }}
+  {%- endif %}
         items:
         - enabled: False # The first item in the dataset list is always empty, just to have at least somthing in the list, if no backups found (empty dataset produces errors)
           number: -1
@@ -82,6 +85,10 @@ rsnapshot_backup_yaml:
           #
           {%- if "postgresql_noclean" in host_backups_item %}
           postgresql_noclean: {{ host_backups_item["postgresql_noclean"] }}
+          {%- endif %}
+          #
+          {%- if "postgresql_skip_globals" in host_backups_item %}
+          postgresql_skip_globals: {{ host_backups_item["postgresql_skip_globals"] }}
           {%- endif %}
           #
           {%- if "mysql_noevents" in host_backups_item %}
@@ -146,6 +153,10 @@ rsnapshot_backup_yaml:
           #
           {%- if "mongo_secondary_ok" in host_backups_item %}
           mongo_secondary_ok: {{ host_backups_item["mongo_secondary_ok"] }}
+          {%- endif %}
+          #
+          {%- if "mongodump_skip_tar" in host_backups_item %}
+          mongodump_skip_tar: {{ host_backups_item["mongodump_skip_tar"] }}
           {%- endif %}
           #
           {%- if "connect_user" in host_backups_item %}
@@ -218,6 +229,22 @@ rsnapshot_backup_yaml:
           xtrabackup_args: {{ host_backups_item["xtrabackup_args"] }}
           {%- endif %}
           #
+          {%- if "mariadb-backup_throttle" in host_backups_item %}
+          mariadb-backup_throttle: {{ host_backups_item["mariadb-backup_throttle"] }}
+          {%- endif %}
+          #
+          {%- if "mariadb-backup_parallel" in host_backups_item %}
+          mariadb-backup_parallel: {{ host_backups_item["mariadb-backup_parallel"] }}
+          {%- endif %}
+          #
+          {%- if "mariadb-backup_compress_threads" in host_backups_item %}
+          mariadb-backup_compress_threads: {{ host_backups_item["mariadb-backup_compress_threads"] }}
+          {%- endif %}
+          #
+          {%- if "mariadb-backup_args" in host_backups_item %}
+          mariadb-backup_args: {{ host_backups_item["mariadb-backup_args"] }}
+          {%- endif %}
+          #
           {%- if "mysqlsh_connect_args" in host_backups_item %}
           mysqlsh_connect_args: {{ host_backups_item["mysqlsh_connect_args"] }}
           {%- endif %}
@@ -252,6 +279,18 @@ rsnapshot_backup_yaml:
           #
           {%- if "postgresql_dump_type" in host_backups_item %}
           postgresql_dump_type: {{ host_backups_item["postgresql_dump_type"] }}
+          {%- endif %}
+          #
+          {%- if "docker_mode" in host_backups_item %}
+          docker_mode: {{ host_backups_item["docker_mode"] }}
+          {%- endif %}
+          #
+          {%- if "docker_container" in host_backups_item %}
+          docker_container: {{ host_backups_item["docker_container"] }}
+          {%- endif %}
+          #
+          {%- if "db_user" in host_backups_item %}
+          db_user: {{ host_backups_item["db_user"] }}
           {%- endif %}
           # Per backup host item is higher priority than per backup item
           {%- if "rsnapshot_prefix_cmd" in backup %}

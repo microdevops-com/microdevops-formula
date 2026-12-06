@@ -1,0 +1,568 @@
+# appsvc changelog
+
+Pillar-format changes, newest first. A **breaking** entry changes the shape of
+existing pillar. `compat.py` recognises the old shape and fails the render with
+a pointer to the entry's anchor, e.g.
+`[0.2, appsvc/CHANGELOG.md#0.2-systemd-units]`. Additive changes (new keys, new
+blocks) are listed briefly and need nothing from existing pillar.
+
+The version exists only here; there is no version field in pillar. A check
+recognises the old shape itself, which says more than a version number could.
+
+## 0.2
+
+### Internal
+
+- The blocks no longer call pyobjects: they build a plan (`lib/plan.py`) that
+  `init.sls` emits, and the merge/expand/dispatch loop moved from `init.sls`
+  to `lib/build.py`. No pillar or behaviour change: the rendered states
+  (ids, kwargs, requisites, order) are identical.
+- Helpers used by a single block moved from `lib/` into that block
+  (`lib/app.py` is gone), with their tests. No pillar or behaviour change.
+- `utils.sls` is merged into `init.sls`, its only user; `salt://appsvc/utils.sls`
+  no longer exists. No pillar or behaviour change.
+
+### Reference
+
+- `pillar.example` is now the key reference: every setting with its default
+  and whether it is required, plus two complete instances without a preset.
+  Each bundled preset ends with an "Expected usage" section.
+- `presets/generic.yaml` is gone. It only documented keys (inert as a preset)
+  and duplicated `pillar.example`. An instance with `preset: generic` renders
+  the same as before: a preset with no bundled file is empty, and `{type}`
+  still defaults to the preset name.
+
+### State and rendering corrections
+
+- `appsvc-activate` restores the old config on any error after writing the
+  live file, not only on a failed test or reload, and decodes command output
+  with replacement. Before, a test printing non-UTF-8 bytes made the helper
+  crash after the live write: the new file stayed live untested and the next
+  apply reported it up to date. A restore that fails is now reported as
+  leaving an untested live file.
+- nginx vhosts and php-fpm pools are staged, tested live and rolled back on
+  failure ([ADR 0025](docs/decisions/0025-web-configs-staged-and-rolled-back.md)).
+  The config is rendered to `/etc/appsvc/staged/<live path>`; the
+  `appsvc-activate` script (`cmd.script`, always runs) copies it live, links
+  `sites-enabled` (nginx), runs `nginx -t` / `php-fpm<ver> -t` and reloads. If the
+  test or reload fails, the old file (or absence) and the new link are restored,
+  the apply fails with the command output, and the next apply retries. Before, a
+  failed test left the broken file live (the next reload or a reboot broke every
+  site) and a second apply reported success. Reloads are now per vhost/pool, not
+  per instance/version; `reload: false` on a pool keeps the test and skips the
+  reload. Migration: the first apply finds live == staged and the link present
+  and does nothing (no reload). State ids: removed `<prefix>_nginx_reload`,
+  `<prefix>_nginx_<key>_enabled` and `<prefix>_php_fpm_reload_<ver>`; added
+  `<prefix>_nginx_<key>_activate` and `<prefix>_php_fpm_<key>_activate` (`cmd.script`).
+  `<prefix>_nginx_<key>_vhost` and `<prefix>_php_fpm_<key>` now manage the staged
+  file: outside requisites that meant "vhost/pool is live" or "nginx reloaded"
+  must point to the `_activate` ids.
+- `nginx.vhosts.<key>.auth_basic` manages the whole htpasswd file
+  (`/etc/nginx/htpasswd/<name>`) with one `file.managed`
+  (`<prefix>_nginx_<key>_htpasswd`), hashed at render ([ADR 0024](docs/decisions/0024-htpasswd-hashed-at-render.md)).
+  Users added by hand are removed, and a user dropped from pillar loses access.
+  Hashes are `$6$` (SHA-512-crypt) instead of apr1; the `htpasswd` binary is no
+  longer needed on the target, and the `webutil` states are gone. Mode is
+  `0640 root:www-data`. An empty or missing `auth_basic` removes the file
+  (`file.absent`). Duplicate usernames, `:` or a newline in a username, and an
+  empty or non-string password fail the render. No client used `auth_basic`
+  with appsvc at the time of the change.
+- The built-in nginx vhost template gets only the fields it reads. It used to
+  get the whole vhost mapping, so the vhost's `file.managed` state carried the
+  `auth_basic` plaintext passwords (visible in `state.show_sls`, job returns
+  and the master's job cache). The rendered vhost file does not change.
+- `redis_check` shows `redis.uri` in its startup log, the alert's `redis-uri`
+  attribute and `--check-config` as a label built from an allowlist: scheme,
+  username, `***` for a password, host, port, path and the `db` query option.
+  Before, only a password in `user:pass@` was masked, so `?password=` (the
+  only way to pass one for `unix://`) leaked, and an IPv6 host lost its
+  brackets. The script changes, so the first apply restarts `redis_check`.
+- The directory isolation check also counts `user.gid` (which must now be a
+  group name; a number fails the render), and no longer skips a lock whose
+  group is the instance's default group: two users sharing primary group
+  `www-data` with `750` directories now fail the render. A lock is still
+  allowed for its owner and for its own instance's user (`750 root:svc`).
+- Keys that become state IDs or file paths are checked for every instance,
+  before `when_pillar` and the filter: instance keys, `preset`, `type`, and
+  the keys of `config`, `commands` and `ssh.keys` (new), on top of the maps
+  already checked. Allowed: `[A-Za-z0-9_.-]`, but not `.` or `..`, which the
+  old check let through (e.g. a vhost `name: ".."` made `file.absent
+  /etc/nginx/htpasswd/..`, i.e. `/etc/nginx`).
+- `phase: post` commands in an instance without a kept systemd unit (no
+  units, only `delete: true`, or `systemd` filtered out) now `require`
+  everything prepared and changed: user, dirs, checkouts, config, fetch, pre
+  commands. Before they had no requisite, so e.g. a migration could run after
+  a failed checkout, against the previous code.
+- `svc.data_dirs` states gate startup: the units' `_reconcile` and pre
+  commands `require` them, so a failed ownership fix of e.g. Grafana's data
+  dir no longer lets the service start. They are still not restart triggers.
+- Downloaded archives are cached per instance:
+  `<cache_dir>/<type>/<instance>/<basename>` instead of
+  `<cache_dir>/<type>/<basename>`, so two instances whose different sources
+  share a file name (`release.tar.gz`) no longer overwrite each other's
+  download. The first apply downloads once more per instance; a guarded
+  extract (`version_check` / `version_stamp`) does not re-run, so nothing
+  restarts. The old flat files stay: remove them with
+  `find /var/cache/salt/appsvc -mindepth 2 -maxdepth 2 -type f -delete`
+  (it also empties the `resolve/` cache of `latest` lookups, which refills).
+- `fetch` runs before `config`, and a `config` entry inside `install_dir`
+  `require`s the fetch states: an archive that ships a file appsvc also
+  manages can no longer overwrite the managed copy after it was written. The
+  first apply only changes the order; nothing is re-extracted.
+- `rabbitmq_check` judges a queue with some counts missing by the counts it
+  has: a breach they show is alerted (and heartbeated) as usual. Partial
+  counts never recover an open alert or lower its severity; it keeps its
+  heartbeat with the last alert sent, so Alerta no longer expires it while
+  the statistics are incomplete. Before, any missing count skipped the queue.
+  The script changes, so the first apply restarts `rabbitmq_check`.
+- `rabbitmq_check` sends one `rabbitmq_check_stats_ok` after start, on the
+  first poll in which every queue has its counts. A statistics warning left
+  open in Alerta by an earlier run is cleared, instead of staying until it
+  expires.
+- `appsvc-unit reconcile` removes the restart marker only after the unit
+  settled healthy. Before, it was removed right after `systemctl restart`
+  returned, so a unit that then failed `settle` was only checked, not
+  restarted, by the next apply. `appsvc-unit` runs from `salt://`, so the
+  update itself restarts nothing.
+- The keys of `appsvc:presets` are checked like instance keys. An unquoted
+  numeric override key (`123:`, a YAML number) never matched `preset: "123"`
+  and its override was silently skipped; it now fails the render with a hint
+  to quote it. A number or boolean anywhere a keyed-map name is expected
+  gets the same hint.
+- Two instances whose cron entries get the same Salt `identifier` in one
+  crontab fail the render, naming both (instance `a_b` entry `c` and instance
+  `a` entry `b_c` are both `appsvc_a_b_c`; each apply would rewrite, and
+  `absent: true` remove, the other's job). Checked across all instances,
+  filtered-out ones included. Identifiers are unchanged.
+- `install_dir` and the `dirs` entries require the managed user (and its
+  home); `sources` checkouts require the user and its SSH identity (`.ssh`,
+  private keys, `ssh.config`, `known_hosts`). Before, they ran on declaration
+  order alone: a failed `user.present` or key update still let them run as an
+  account with stale groups or an old key. Requisites only; with `user`
+  filtered out nothing changes.
+- `rabbitmq_check` config validation (`--check-config` and start-up) rejects
+  an API URL with no hostname or an unusable port (`https://localhost:abc`,
+  `:99999`), naming the exact key (`rabbitmq.url`, `rabbitmq.auto_urls[2]`).
+  Before, only scheme and a non-empty authority were checked, and the bad URL
+  surfaced at run time as an API error alert.
+- `rabbitmq_check` auto discovery prefers a candidate that verifies
+  (`management_version` in `/api/overview`) over one that refused the
+  credentials. The first 401/403 is used only when no candidate verifies.
+  Before, the first 401/403 ended discovery and later candidates were never
+  tried. The script changes, so the first apply restarts `rabbitmq_check`.
+- A php-fpm/nginx log directory matches a `dirs` entry or a checkout however
+  either path is spelled (`//`, `/./`, `x/..`, trailing `/`). Before, a `dirs`
+  name starting with `//` got a second, create-if-missing state for the same
+  directory. Each instance's systemd plan is built once per render.
+- `redis_check` sets the `reason` and `rtt-ms` attributes on every alert,
+  `null` on ok. Before, only the error alert had them, and Alerta's attribute
+  merge on correlation kept the failure's values on the recovered alert.
+- Malformed `commands` and `config` entries fail the render, naming the
+  instance and the entry (`appsvc:instances:<name>: commands:<key>: ...`).
+  Before, they silently vanished from a successful apply: a command without
+  `cmd` or with a `phase` other than `pre`/`post`, a config entry without
+  `name`, and any unknown key (a typo such as `unles:` dropped the guard). A
+  config entry now needs exactly one of `contents` and `source`; a `null`
+  entry is rejected too. Every entry is checked, whatever its phase,
+  `when_set` gate or `onchanges`. Errors from any block now name the instance.
+- `venv`: switching `venv.python` to another build of the same release (same
+  `python -V`, e.g. the system 3.12.4 and a pyenv 3.12.4) rebuilds the venv.
+  Before, the venv stayed on the old interpreter. The resolved base
+  interpreter is asked live from the venv and from `venv.python`, not
+  stamped: existing stamps stay valid, and an unchanged venv is not rebuilt.
+- New placeholders `{tag_re}` and `{tag_vstrip_re}`: the tag as an exact-match
+  bash regex (dots escaped, bounded by anything but a digit or a dot). The
+  bundled presets' `svc.version_check` use them. Before, `=~ {tag}` was
+  unanchored: a requested 1.2.3 matched an installed 1.2.30, so a downgrade
+  skipped the extraction. Installed binaries still match their own version,
+  so the update re-extracts nothing (checked on a host with vmagent and the
+  exporters). An own `version_check` with `=~ {tag}` keeps working but has
+  the same flaw: switch it to `{tag_re}`. Versions are matched exactly; a
+  prefix pin such as `1.2` no longer matches 1.2.x.
+- `ssh.keys`: `<key>.pub` is derived again whenever it doesn't match the
+  private key (`type base64` compared, comment ignored), not only when it is
+  missing or empty. Before, rotating a private key left the old public key in
+  place. A stale `.pub` is rewritten on the next apply; the write goes through
+  a temp file and the paths are quoted. A passphrase-protected key now fails
+  this state on every apply instead of being skipped once a `.pub` exists.
+- Each php-fpm pool and nginx vhost requires the directories of its own logs,
+  and only those. Before, every pool and vhost of an instance required every
+  implicitly created log directory (a failed nginx one blocked the php pools),
+  and a log directory declared in `dirs` was no requisite at all. A log
+  directory created under a `dirs` entry now waits for that entry. Requisites
+  only: no state is added or removed.
+- `appsvc-unit delete` of a user unit acts on whether the user manager is
+  running (`systemctl is-active user@<uid>.service`), not on the linger file.
+  Before, linger off meant "manager not running": the unit file was removed
+  without `disable --now`, so a login session that kept the manager up left
+  the process running. Now a running manager gets `disable --now` and
+  `daemon-reload`; a stopped one gets offline cleanup of the file, the restart
+  marker and the unit's `*.wants`/`*.requires` links. With linger on but the
+  manager down, delete no longer fails. `appsvc-unit status` shows
+  `user_manager=active|inactive`.
+- Units are activated by the `appsvc-unit` script, run from `salt://` by
+  `cmd.script` (nothing installed on the host). Per unit the states are now `<prefix>_systemd_<key>_unit`,
+  `_mark` and `_reconcile` (`_delete` for `delete: true`). The old
+  `_restart_pending`, `_enabled`, `_restart` and `_running` state IDs are gone:
+  change any `require: cmd: appsvc_<x>_systemd_main_running` from outside to
+  `..._systemd_main_reconcile`. A restart intent now survives a failed sibling
+  state, a changed `WantedBy=` is applied, and `test=True` shows what would run.
+- `commands` run as the instance user (`user.name`) unless `runas` says
+  otherwise; before, a command without `runas` ran as root. Add `runas: root`
+  to a command that needs root (e.g. `install -o`, `chown`, `systemctl`). Every
+  known pillar and bundled preset already set `runas: "{user_name}"`, which can
+  now go. Instances whose user is root are unaffected.
+- The directory of every php-fpm pool and nginx vhost log is created when
+  missing (instance user, `755`), before the pools and vhosts that need it, so
+  `dirs` entries just for log dirs can go. An existing directory is never
+  touched; an explicit `dirs` entry for the same path wins. State IDs:
+  `<prefix>_log_dir_<path>`. `blocks/install_dir.sls` moved into
+  `blocks/dirs.sls` (state ID and filter name `install_dir` unchanged).
+- `_reconcile` fails when the unit is not healthy: after a restart/start it is
+  watched for `systemd.units.<key>.settle` seconds (additive, default 5) and a
+  unit that failed, exited or waits to auto-restart fails the state, with
+  `systemctl status` in the comment. Before, `systemctl start` returning (it
+  does as soon as a Type=simple process is forked) counted as success, and a
+  crash-looping unit (`activating`) counted as running.
+- `redis_check` restarts forever (`StartLimitIntervalSec=0`) and detects its own
+  crash loop instead: more than `reporting.restart_loop_max` (5) unclean restarts
+  within `restart_loop_window` (15m) send a `redis_check_restart_loop` alert
+  (`alert.restart_loop_severity`, default `critical`), repeated at most every
+  `restart_loop_resend` (15m); `restart_loop_healthy` (15m) of uptime clears it
+  with `redis_check_restart_loop_ok`. State lives in `StateDirectory=appsvc/<name>`
+  (`ops.state_file` overrides). Clean stops (SIGTERM) don't count.
+- New `systemd.units.<key>.scope: user` (additive; default `system`): a user unit
+  of the instance's non-root `user.name`, driven with `systemctl --user
+  --machine=<user>@` (needs systemd >= 248, `Install.WantedBy: default.target`,
+  no `Service.User/Group`; linger is enabled automatically).
+
+- Pyobjects reads the render context's pillar directly for compatibility with
+  Salt 3008 pillar masking.
+- Systemd enablement is reconciled on every apply. Activation requires
+  successful deployment and pre-commands. A pending restart is retried if
+  the watched inputs changed before a failed pre-command or restart.
+- The archive cache file name drops a URL's `?query`/`#fragment` (a signed
+  URL's token no longer lands in the file name); the path is still
+  `<cache_dir>/<type>/<basename>`.
+- The venv digest changed from the original format to ordered per-file
+  checksums. A venv stamped with the original format rebuilds once.
+- The `appsvc_venv` helper uses the per-file digest introduced by the shell
+  guard. A matching per-file stamp can be reused. The state ID remains
+  `<prefix>_venv` and now runs as `cmd.script`.
+- `venv.python` defaults to `/usr/bin/python3` (was `python3` from `PATH`), the
+  interpreter the default `pkgs: [python3-venv]` belongs to. A host whose
+  `PATH` put another `python3` first (a salt-ssh roster `set_path` with a static
+  build) rebuilds its venvs once with the OS Python; elsewhere nothing changes,
+  since the venv check compares interpreter versions, not paths. Set
+  `venv.python: python3` to keep the old lookup.
+- Keys that used to be silently ignored now fail the render: `name` or
+  `resolve_cache_ttl` on an instance or a pillar preset (the instance key is the
+  name; the release cache is formula-wide), and `preset` inside a pillar preset
+  (presets don't chain). So does a non-mapping `appsvc:vars`, or a var name with
+  a trailing newline.
+- If omitted, `user.group` follows `user.name`. Specify the old group explicitly
+  when existing directory ownership must be preserved. To manage an existing
+  account's primary group, use Salt's `user.gid` and `user.allow_gid_change`.
+- Explicit empty `svc.args` clears inherited flags. Structured args also merge
+  between the bundled preset and its pillar override.
+- Placeholder expansion preserves literal braces and shell variables. Review
+  strings which used doubled braces solely to escape the old Python formatter.
+- `config.<key>.name` must be an absolute path after expansion (render error
+  otherwise), like `dirs`, `sources.target` and `tools` already were: build it
+  from `{install_dir}`, `{home}`, ... rather than relying on a working
+  directory. Containment checks (a config file or dir inside a checkout)
+  normalize `..`, `.` and repeated slashes on both sides.
+- Cron removal by identifier now includes special schedules. Selected web
+  blocks reject duplicate resource ownership.
+- The `exporter_ping` preset tracks the installed release tag with a version
+  stamp. Existing installs extract once to create the stamp. A missing
+  executable triggers extraction even when the stamp matches.
+
+<a id="0.2-root-owned-program-files"></a>
+### Breaking: program files of an `svc` instance live in a root-owned directory
+
+An instance with `svc` now fails to render when its `install_dir` is not owned
+by root, or is (or lies inside) a managed home the service user owns. The user
+could rename or replace anything below a directory it owns, and root runs and
+installs what is there. Root also no longer runs code from such a path:
+`svc.version_check` runs as the instance user (`runuser -u <user> -- bash -c`),
+and the venv helper runs with `runas: <user>`.
+
+```yaml
+# before: install_dir (and the home) owned by the service user
+install_dir: /opt/services/my_exporter/{name}
+user: {manage: true, name: my_exporter}
+
+# after
+install_dir: {name: "/opt/services/my_exporter/{name}", user: root, group: root, mode: "755"}
+user:
+  manage: true
+  name: my_exporter
+  home: {name: /opt/services/my_exporter, user: root, group: root, mode: "755"}   # new key `user`
+svc:
+  data_dirs: ["{install_dir}/data"]      # whatever the service writes, service-owned
+```
+
+- **Bundled presets** (exporter_node, exporter_redis, exporter_ping,
+  exporter_mysqld, vlserver, vlagent, vmserver, vmagent, vmauth, grafana,
+  redis_check, rabbitmq_check) already carry this, paths unchanged. Pillar that
+  only sets `preset:` needs nothing. An override of `install_dir` or `user.home`
+  in an `svc` instance must keep root ownership.
+- `vmserver` and `vlserver` declare their storage (`{install_dir}/data`) as the
+  new `dirs` entry `storage`, service-owned and non-recursive.
+- `user.home` accepts `user` (default: the instance user).
+- A managed venv of a non-root service needs a writable `venv.dir`: add it to
+  `dirs`.
+- **First apply on an existing host:** `install_dir` and the home change owner
+  to root and mode to 755, non-recursively; the storage and data directories
+  stay the service's. Nothing is re-downloaded; units restart only if their
+  own content changed. A new `<prefix>_root_chain` state fails the apply when
+  any directory from the program files up to `/` is not root-owned or is
+  group/world-writable (e.g. made by hand) and is silent otherwise.
+- `svc.version_check` now runs as the instance user: it must work for that
+  user (e.g. no `/root/...` paths).
+
+<a id="0.2-vars"></a>
+### Breaking: operator placeholders are `vars` (`appsvc:globals` and top-level keys)
+
+Your own `{placeholder}` values now live under `vars`, at three levels that
+deep-merge: `appsvc:vars` (every instance; was `appsvc:globals`), a preset's
+`vars:` and an instance's `vars:`. The later layer silently wins. Values are
+strings or numbers and may use placeholders, including other vars and phase-2
+names such as `{install_dir}` or `{home}`.
+
+Before, every top-level settings key also worked as a placeholder, by
+accident: an instance's `dev: helium` made `{dev}` work. A typo then matched
+a stray key, and a placeholder could collide with a future block name. Only
+the formula's own placeholders, `install_dir` and `vars` count now; an unknown
+top-level key fails the render.
+
+```yaml
+# before
+appsvc:
+  globals:
+    dc: eu-west-1
+  instances:
+    mt-helium:
+      dev: helium
+      install_dir: "/var/www/{dev}/crm"
+    grafana:
+      preset: grafana
+      admin_password: "..."
+
+# after
+appsvc:
+  vars:
+    dc: eu-west-1
+  instances:
+    mt-helium:
+      vars:
+        dev: helium
+      install_dir: "/var/www/{dev}/crm"
+    grafana:
+      preset: grafana
+      vars:
+        admin_password: "..."      # commands' when_set now names a var
+```
+
+A var can't take a reserved placeholder name (`name`, `type`, `version`,
+`tag`, `install_dir`, `exec`, `args`, `user_name`, `user_group`, `home`,
+`unit`, `vhost`, `pool`, `file`, ... - see `RESERVED_PLACEHOLDERS` in
+`init.sls`): set the setting itself, e.g. top-level `install_dir:`. A cycle
+between vars fails the render.
+
+Detected by: `appsvc:globals`, or a top-level key of an instance or a pillar
+preset that is not a settings key.
+
+<a id="0.2-install-dir"></a>
+### Breaking: `install_dir` has no default
+
+`defaults.yaml` no longer sets `install_dir: "/opt/services/{type}/{name}"`. A
+forgotten `install_dir` (most web apps live in `/var/www/{name}/app`) used to
+land there silently. Every deployable bundled preset now sets it explicitly, so
+preset-based instances render as before. An instance without a preset must set
+it, and the render fails if neither the preset nor the instance does.
+
+```yaml
+# before: no install_dir, got /opt/services/{type}/{name}
+mt-argon:
+  user: {manage: true, name: argon}
+
+# after
+mt-argon:
+  install_dir: /var/www/{name}/app           # or the old path, to keep it
+  user: {manage: true, name: argon}
+
+# an instance with no directory of its own (cron-only, nginx-only, ...)
+cleanup:
+  install_dir: null
+```
+
+With `install_dir: null`, the render fails where an applied setting still
+uses `{install_dir}`: a systemd unit's `WorkingDirectory` (the default is
+`{install_dir}`, so set your own), `venv.manage`, a `kind: archive` `svc` or
+a `kind: file` one without `svc.target`, or any of your own values.
+
+<a id="0.2-systemd-units"></a>
+### Breaking: one instance, several systemd units (`systemd.units`)
+
+An instance now owns a keyed map of units instead of exactly one.
+`systemd.{Unit,Service,Install}` moved under `systemd.units.<unit>`, and
+`systemd.unit` (the unit-name override) became `systemd.units.<unit>.name`.
+
+- The key (`<unit>`) identifies the unit for merging and is the `{unit}`
+  placeholder. `name` is the systemd unit name, with or without `.service`. It
+  defaults to `systemd.defaults.name: "appsvc_{name}_{unit}"`.
+- `systemd.defaults.{Unit,Service,Install}` (from `defaults.yaml`) are merged
+  under every unit. `{unit_name}` is the resolved name, usable inside the
+  unit's sections.
+- **Bundled presets** define one unit, `main`, with `name: "appsvc_{name}"`, so
+  this shape migration keeps their unit names and file contents.
+- Every kept unit restarts when the instance's code, binary, config or
+  runtimes change (the `changed` contract), as the single unit did.
+- `delete: true` stops, disables and removes a unit once. A unit that is only
+  dropped from pillar is left alone (not managed).
+- An instance with no units does nothing. `systemd.manage: false` is no longer
+  required for a daemon-less app, but still works and turns off all of the
+  instance's units.
+- Fails the render: two instances (or two keys of one instance) resolving to
+  the same unit name; a name with another unit suffix (`.timer`, ...), an
+  `@`, or braces from an unresolved placeholder; a distro service name
+  (`nginx`, `php*-fpm`, `redis-server`, ...) that a file in
+  `/etc/systemd/system` would override.
+
+Before:
+
+```yaml
+appsvc:
+  instances:
+    vmagent_main:
+      preset: vmagent
+      systemd:
+        Service:
+          LimitNOFILE: 65536
+    worker:
+      systemd:
+        unit: my-worker
+        Service:
+          ExecStart: /opt/worker/bin/run
+```
+
+After:
+
+```yaml
+appsvc:
+  instances:
+    vmagent_main:
+      preset: vmagent
+      systemd:
+        units:
+          main:                   # the bundled preset's unit key
+            Service:
+              LimitNOFILE: 65536
+    worker:
+      install_dir: /opt/worker
+      systemd:
+        units:
+          main:
+            name: my-worker       # was systemd.unit (without it, the old name was "appsvc_{name}")
+            Service:
+              ExecStart: /opt/worker/bin/run
+          consumer:               # -> appsvc_worker_consumer.service
+            Service:
+              ExecStart: /opt/worker/bin/consume
+```
+
+Detected by: `systemd.Unit`, `systemd.Service`, `systemd.Install` or
+`systemd.unit` in an instance or a pillar preset.
+
+Also in 0.2:
+
+- `{pillar:a:b:c}` placeholders read the pillar value at `a:b:c` in any
+  settings string, resolved first, against the full pillar of the render. A
+  missing path, a non-scalar value, or a value holding a `{identifier}` token
+  fails the render.
+- `when_pillar: <path>` (or a list), on an instance or a preset, skips the
+  instance unless each pillar path exists and is non-empty.
+- New preset `rabbitmq_check`: a queue checker polling the RabbitMQ management
+  API (`/api/queues`, every vhost) with first-match rules per vhost/queue regex
+  (`ready_`, `unacked_`, `no_consumers_<severity>` buckets, `ignore`), one
+  alert per offending queue plus an API/liveness alert, and the same
+  restart-loop detection as `redis_check`. Credentials come from the rabbitmq
+  formula's pillar. The preset requires both the admin name and password. The API
+  endpoint is probed on start (https://127.0.0.1:15672 without TLS
+  verification, then HTTP). Auto discovery selects the first authenticated
+  `/api/overview` response containing `management_version`, else the first
+  one refusing the credentials (reported by the API alert). If every probe fails,
+  the checker sends a `fatal` alert and exits after 5 minutes so systemd can
+  restart it. Queue alerts carry live counts and the time the queue was first
+  seen breaking a rule; open ones survive a restart. Queues listed without
+  message counts raise one `statistics` alert per checker. The config is
+  validated as a whole on start and by `--check-config`.
+- RabbitMQ queue alerts now use `v(<vhost>)/q(<queue>)` in their resource.
+  Alerts using the old resource stay open until cleared or expired.
+
+- `appsvc:filter` takes a `block:` clause (`"name: mt-argon; block: cron"`)
+  that applies only those blocks. Without `name`/`preset` it covers every
+  instance.
+- `nvm.build_pkgs` (default `[git, curl]`). `pyenv.build_pkgs` gained `git`,
+  `curl` and `libzstd-dev`.
+- Logs moved under `log:` - `nginx.vhosts.<key>.log.{access,error}` (was
+  `access_log`/`error_log`) and `php_fpm.pools.<key>.log.error` (was
+  `error_log`). New: `log.slow` (php-fpm slowlog) with `log.slow_timeout`
+  (default 10 s) and `log.slow_trace_depth` (default 0); slow logs join the
+  logrotate file. The old keys now fail as unknown keys.
+- `nginx.defaults` / `php_fpm.defaults`: merged under every vhost / pool,
+  like `systemd.defaults`, so a preset can set logs (or a version, a
+  template, ...) for all of them. Placeholders `{vhost}`/`{vhost_name}`,
+  `{pool}`/`{pool_name}`/`{php_version}`. A pool may be empty (`back:`).
+  `{version}` in a pool `listen` is now `{php_version}` (`{version}` is
+  `svc.version` and was already expanded away before the pool saw it).
+- `install_dir` and `user.home` also take a mapping, `{name, group, mode}`
+  (`install_dir` also takes `user`). A plain path string still works and
+  behaves as before. Use it for per-site isolation: `750 <user>:www-data` on
+  the site's top directory lets nginx in and keeps other site users out. The
+  render fails if a managed user is in the group guarding another instance's
+  directory (see readme, "Directory isolation"). Layers merge key by key (a
+  path string counts as `{name: <path>}`), so a preset's `{group, mode}`
+  survives an instance's plain path.
+
+## 0.1
+
+The first settled format: `binsvc` renamed to `appsvc` and widened to app
+management (sources, dirs, cron, php-fpm pools, nvm/pyenv/tools, env_sh,
+nginx vhosts, logrotate). Commit `f5801f2`.
+
+<a id="0.1-nginx-vhosts"></a>
+### Breaking: nginx vhosts are a keyed map (`nginx.vhosts`)
+
+The single-vhost `nginx.{vhost_name,upstream,servers,auth_basic}` became
+`nginx.vhosts.<key>`, one entry per server group.
+
+Before:
+
+```yaml
+nginx:
+  manage: true
+  vhost_name: grafana
+  upstream: 127.0.0.1:3000
+  servers:
+    - names: [grafana.example.com]
+      acme_account: example_com
+```
+
+After:
+
+```yaml
+nginx:
+  manage: true
+  vhosts:
+    grafana:
+      name: grafana               # keeps the sites-available file and the ACME cert
+      upstream: 127.0.0.1:3000
+      names: [grafana.example.com]
+      acme_account: example_com
+```
+
+Detected by: `nginx.upstream`, `nginx.servers`, `nginx.vhost_name` or
+`nginx.auth_basic` in an instance or a pillar preset.

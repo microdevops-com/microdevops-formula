@@ -1,0 +1,790 @@
+[
+ [
+  "group",
+  "present",
+  "appsvc_rt_user_group",
+  {
+   "name": "rt"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_rt_user_create",
+  {
+   "name": "rt",
+   "require": [
+    {
+     "group": "appsvc_rt_user_group"
+    }
+   ],
+   "shell": "/bin/bash",
+   "home": "/home/rt",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "rt",
+    "docker"
+   ],
+   "gid": "rt",
+   "unless": "id -u -- rt"
+  }
+ ],
+ [
+  "user",
+  "present",
+  "appsvc_rt_user",
+  {
+   "name": "rt",
+   "require": [
+    {
+     "user": "appsvc_rt_user_create"
+    }
+   ],
+   "shell": "/bin/bash",
+   "home": "/home/rt",
+   "password": "!",
+   "enforce_password": false,
+   "groups": [
+    "rt",
+    "docker"
+   ]
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_rt_user_home",
+  {
+   "name": "/home/rt",
+   "user": "rt",
+   "group": "rt",
+   "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_rt_user"
+    }
+   ],
+   "mode": "700"
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_rt_ssh_dir",
+  {
+   "name": "/home/rt/.ssh",
+   "user": "rt",
+   "group": "rt",
+   "mode": "700",
+   "require": [
+    {
+     "user": "appsvc_rt_user"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_rt_ssh_key_id_ed25519",
+  {
+   "name": "/home/rt/.ssh/id_ed25519",
+   "user": "rt",
+   "group": "rt",
+   "mode": "600",
+   "contents": "KEY",
+   "require": [
+    {
+     "file": "appsvc_rt_ssh_dir"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_rt_ssh_pubkey_id_ed25519",
+  {
+   "name": "ssh-keygen -y -f /home/rt/.ssh/id_ed25519 > /home/rt/.ssh/id_ed25519.pub.tmp && mv /home/rt/.ssh/id_ed25519.pub.tmp /home/rt/.ssh/id_ed25519.pub",
+   "cwd": "/home/rt/.ssh",
+   "runas": "rt",
+   "unless": "derived=$(ssh-keygen -y -f /home/rt/.ssh/id_ed25519 | cut -d' ' -f1,2) && [ -n \"$derived\" ] && [ \"$derived\" = \"$(cut -d' ' -f1,2 /home/rt/.ssh/id_ed25519.pub 2>/dev/null)\" ]",
+   "require": [
+    {
+     "file": "appsvc_rt_ssh_key_id_ed25519"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_rt_ssh_authorized_keys",
+  {
+   "name": "/home/rt/.ssh/authorized_keys",
+   "user": "rt",
+   "group": "rt",
+   "mode": "600",
+   "contents": "ssh-ed25519 AAAA a\nssh-ed25519 BBBB b",
+   "require": [
+    {
+     "file": "appsvc_rt_ssh_dir"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_rt_ssh_config",
+  {
+   "name": "/home/rt/.ssh/config",
+   "user": "rt",
+   "group": "rt",
+   "mode": "600",
+   "contents": "Host *\n",
+   "require": [
+    {
+     "file": "appsvc_rt_ssh_dir"
+    }
+   ]
+  }
+ ],
+ [
+  "ssh_known_hosts",
+  "present",
+  "appsvc_rt_ssh_known_gitlab.example.com_22_ssh-ed25519",
+  {
+   "name": "gitlab.example.com",
+   "port": 22,
+   "enc": "ssh-ed25519",
+   "key": null,
+   "config": "/home/rt/.ssh/known_hosts",
+   "user": "rt",
+   "hash_known_hosts": false,
+   "timeout": 5,
+   "require": [
+    {
+     "file": "appsvc_rt_ssh_dir"
+    }
+   ]
+  }
+ ],
+ [
+  "ssh_known_hosts",
+  "present",
+  "appsvc_rt_ssh_known_git.example.com_2222_ecdsa",
+  {
+   "name": "git.example.com",
+   "port": 2222,
+   "enc": "ecdsa",
+   "key": "AAAAKEY",
+   "config": "/home/rt/.ssh/known_hosts",
+   "user": "rt",
+   "hash_known_hosts": false,
+   "timeout": 5,
+   "require": [
+    {
+     "file": "appsvc_rt_ssh_dir"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_rt_install_dir",
+  {
+   "name": "/opt/rt",
+   "user": "rt",
+   "group": "rt",
+   "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_rt_user"
+    },
+    {
+     "file": "appsvc_rt_user_home"
+    }
+   ]
+  }
+ ],
+ [
+  "pkg",
+  "installed",
+  "appsvc_rt_pyenv_build_pkgs",
+  {
+   "pkgs": [
+    "git",
+    "curl",
+    "build-essential",
+    "libssl-dev",
+    "zlib1g-dev",
+    "libbz2-dev",
+    "libreadline-dev",
+    "libsqlite3-dev",
+    "libncursesw5-dev",
+    "xz-utils",
+    "tk-dev",
+    "libxml2-dev",
+    "libxmlsec1-dev",
+    "libffi-dev",
+    "liblzma-dev",
+    "libzstd-dev"
+   ]
+  }
+ ],
+ [
+  "git",
+  "latest",
+  "appsvc_rt_pyenv_repo",
+  {
+   "name": "https://github.com/pyenv/pyenv.git",
+   "target": "/home/rt/.pyenv",
+   "rev": "v2.4.0",
+   "force_reset": false,
+   "require": [
+    {
+     "user": "appsvc_rt_user"
+    },
+    {
+     "file": "appsvc_rt_user_home"
+    },
+    {
+     "file": "appsvc_rt_install_dir"
+    },
+    {
+     "pkg": "appsvc_rt_pyenv_build_pkgs"
+    }
+   ],
+   "user": "rt"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_rt_pyenv_install_3_12_4",
+  {
+   "name": "PYENV_ROOT=/home/rt/.pyenv /home/rt/.pyenv/bin/pyenv install -s 3.12.4",
+   "unless": "test -x /home/rt/.pyenv/versions/3.12.4/bin/python",
+   "require": [
+    {
+     "git": "appsvc_rt_pyenv_repo"
+    }
+   ],
+   "shell": "/bin/bash",
+   "env": {
+    "PYENV_ROOT": "/home/rt/.pyenv"
+   },
+   "runas": "rt",
+   "timeout": 3600
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_rt_pyenv_install_3_11_9",
+  {
+   "name": "PYENV_ROOT=/home/rt/.pyenv /home/rt/.pyenv/bin/pyenv install -s 3.11.9",
+   "unless": "test -x /home/rt/.pyenv/versions/3.11.9/bin/python",
+   "require": [
+    {
+     "git": "appsvc_rt_pyenv_repo"
+    }
+   ],
+   "shell": "/bin/bash",
+   "env": {
+    "PYENV_ROOT": "/home/rt/.pyenv"
+   },
+   "runas": "rt",
+   "timeout": 3600
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_rt_pyenv_global",
+  {
+   "name": "PYENV_ROOT=/home/rt/.pyenv /home/rt/.pyenv/bin/pyenv global 3.12.4",
+   "unless": "[ \"$(cat /home/rt/.pyenv/version 2>/dev/null)\" = \"3.12.4\" ]",
+   "require": [
+    {
+     "cmd": "appsvc_rt_pyenv_install_3_12_4"
+    }
+   ],
+   "shell": "/bin/bash",
+   "env": {
+    "PYENV_ROOT": "/home/rt/.pyenv"
+   },
+   "runas": "rt"
+  }
+ ],
+ [
+  "pkg",
+  "installed",
+  "appsvc_rt_nvm_build_pkgs",
+  {
+   "pkgs": [
+    "git",
+    "curl"
+   ]
+  }
+ ],
+ [
+  "git",
+  "latest",
+  "appsvc_rt_nvm_repo",
+  {
+   "name": "https://github.com/nvm-sh/nvm.git",
+   "target": "/home/rt/.nvm",
+   "rev": "v0.40.1",
+   "force_reset": false,
+   "require": [
+    {
+     "user": "appsvc_rt_user"
+    },
+    {
+     "file": "appsvc_rt_user_home"
+    },
+    {
+     "file": "appsvc_rt_install_dir"
+    },
+    {
+     "pkg": "appsvc_rt_nvm_build_pkgs"
+    }
+   ],
+   "user": "rt"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_rt_nvm_install_20",
+  {
+   "name": ". \"/home/rt/.nvm/nvm.sh\" && nvm install 20",
+   "unless": ". \"/home/rt/.nvm/nvm.sh\" && [ \"$(nvm version 20)\" != \"N/A\" ]",
+   "require": [
+    {
+     "git": "appsvc_rt_nvm_repo"
+    }
+   ],
+   "shell": "/bin/bash",
+   "env": {
+    "NVM_DIR": "/home/rt/.nvm"
+   },
+   "runas": "rt"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_rt_nvm_install_22",
+  {
+   "name": ". \"/home/rt/.nvm/nvm.sh\" && nvm install 22",
+   "unless": ". \"/home/rt/.nvm/nvm.sh\" && [ \"$(nvm version 22)\" != \"N/A\" ]",
+   "require": [
+    {
+     "git": "appsvc_rt_nvm_repo"
+    }
+   ],
+   "shell": "/bin/bash",
+   "env": {
+    "NVM_DIR": "/home/rt/.nvm"
+   },
+   "runas": "rt"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_rt_nvm_default",
+  {
+   "name": ". \"/home/rt/.nvm/nvm.sh\" && nvm alias default 20",
+   "unless": "[ \"$(cat /home/rt/.nvm/alias/default 2>/dev/null)\" = \"20\" ]",
+   "require": [
+    {
+     "cmd": "appsvc_rt_nvm_install_20"
+    }
+   ],
+   "shell": "/bin/bash",
+   "env": {
+    "NVM_DIR": "/home/rt/.nvm"
+   },
+   "runas": "rt"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_rt_tool_composer",
+  {
+   "name": "/home/rt/.local/bin/composer",
+   "source": "https://example.com/composer.phar",
+   "user": "rt",
+   "group": "rt",
+   "mode": "755",
+   "makedirs": true,
+   "source_hash": "https://example.com/c.sha"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_rt_env_sh",
+  {
+   "name": "/home/rt/.appsvc/rt.sh",
+   "contents": "# Managed by salt (appsvc instance rt) - do not edit.\nexport NVM_DIR=\"/home/rt/.nvm\"\n[ -s \"$NVM_DIR/nvm.sh\" ] && . \"$NVM_DIR/nvm.sh\"\nexport PYENV_ROOT=\"/home/rt/.pyenv\"\nexport PATH=\"$PYENV_ROOT/bin:$PYENV_ROOT/shims:$PATH\"\nexport PATH=\"/home/rt/.local/bin:$PATH\"\n",
+   "mode": "644",
+   "user": "rt",
+   "group": "rt",
+   "makedirs": true
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_rt_env_sh_profile",
+  {
+   "name": "/home/rt/.bashrc",
+   "replace": false,
+   "user": "rt",
+   "group": "rt"
+  }
+ ],
+ [
+  "file",
+  "prepend",
+  "appsvc_rt_env_sh_profile_line",
+  {
+   "name": "/home/rt/.bashrc",
+   "text": "[ -f \"/home/rt/.appsvc/rt.sh\" ] && . \"/home/rt/.appsvc/rt.sh\"  # appsvc rt",
+   "require": [
+    {
+     "file": "appsvc_rt_env_sh_profile"
+    },
+    {
+     "file": "appsvc_rt_env_sh"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_rt_root_chain",
+  {
+   "name": "echo 'appsvc: /opt/rt is not in a root-owned chain: a component is not owned by root or is group/world-writable, so its owner could replace what root installs or runs (docs/decisions/0023-root-never-runs-user-controlled-files.md)' >&2; exit 1",
+   "shell": "/bin/bash",
+   "onlyif": [
+    "/bin/bash -c 'bad() { local p=$1 s u m; case $p in /*) ;; *) return 0;; esac; while :; do if [ -L \"$p\" ]; then u=$(stat -c %u -- \"$p\") || return 0; [ \"$u\" = 0 ] || return 0; elif [ -e \"$p\" ]; then s=$(stat -c \"%u %a\" -- \"$p\") || return 0; u=${s% *}; m=${s#* }; [ \"$u\" = 0 ] || return 0; [ $((8#$m & 8#22)) -eq 0 ] || return 0; fi; [ \"$p\" = / ] && return 1; p=$(dirname -- \"$p\"); done; }; for d in \"$@\"; do bad \"$d\" && exit 0; bad \"$(realpath -m -- \"$d\")\" && exit 0; done; exit 1' bash /opt/rt"
+   ],
+   "require": [
+    {
+     "user": "appsvc_rt_user"
+    },
+    {
+     "file": "appsvc_rt_user_home"
+    },
+    {
+     "file": "appsvc_rt_install_dir"
+    },
+    {
+     "file": "appsvc_rt_env_sh"
+    },
+    {
+     "file": "appsvc_rt_env_sh_profile_line"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_rt_file",
+  {
+   "name": "/opt/rt/run.sh",
+   "source": "https://example.com/rt/run.sh",
+   "user": "root",
+   "group": "root",
+   "mode": "750",
+   "makedirs": true,
+   "require": [
+    {
+     "cmd": "appsvc_rt_root_chain"
+    }
+   ],
+   "source_hash": "sha256=abc"
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_rt_data_dir_0",
+  {
+   "name": "/opt/rt/data",
+   "user": "rt",
+   "group": "rt",
+   "makedirs": true,
+   "recurse": [
+    "user",
+    "group"
+   ],
+   "require": [
+    {
+     "file": "appsvc_rt_file"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_rt_data_dir_1",
+  {
+   "name": "/opt/rt/cache",
+   "user": "rt",
+   "group": "rt",
+   "makedirs": true,
+   "recurse": [
+    "user",
+    "group"
+   ],
+   "require": [
+    {
+     "file": "appsvc_rt_file"
+    }
+   ]
+  }
+ ],
+ [
+  "pkg",
+  "installed",
+  "appsvc_rt_pkgs",
+  {
+   "pkgs": [
+    "python3-venv"
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_rt_requirements",
+  {
+   "name": "/opt/rt/.appsvc-requirements.txt",
+   "contents": "flask==3.0",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "makedirs": true
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_rt_venv",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_venv/appsvc_venv.py ensure --dir /opt/rt/venv --python /home/helium/.pyenv/versions/3.12.4/bin/python --stamp /opt/rt/venv/.appsvc-requirements.sha256 --requirement /opt/rt/.appsvc-requirements.txt --requirement /opt/rt/req.txt '--pip-args=--index-url https://x/simple' --upgrade-pip --no-recreate-on-change",
+   "source": "salt://appsvc/files/scripts/appsvc_venv/appsvc_venv.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_venv/appsvc_venv.py ensure --dir /opt/rt/venv --python /home/helium/.pyenv/versions/3.12.4/bin/python --stamp /opt/rt/venv/.appsvc-requirements.sha256 --requirement /opt/rt/.appsvc-requirements.txt --requirement /opt/rt/req.txt '--pip-args=--index-url https://x/simple' --upgrade-pip --no-recreate-on-change --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_rt_file"
+    },
+    {
+     "pkg": "appsvc_rt_pkgs"
+    },
+    {
+     "file": "appsvc_rt_requirements"
+    }
+   ],
+   "runas": "rt"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_rt_systemd_main_unit",
+  {
+   "name": "/etc/systemd/system/appsvc_rt_main.service",
+   "contents": "[Unit]\nDescription=appsvc: t (rt)\nAfter=network.target\nStartLimitIntervalSec=60\nStartLimitBurst=5\n\n[Service]\nType=simple\nRestart=on-failure\nRestartSec=10\nWorkingDirectory=/opt/rt\nExecStart=/opt/rt/run.sh\n\n[Install]\nWantedBy=multi-user.target\n",
+   "mode": "644",
+   "user": "root",
+   "group": "root"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_rt_systemd_main_mark",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_rt_main.service",
+   "source": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py mark appsvc_rt_main.service --dry-run"
+    }
+   ],
+   "onchanges_any": [
+    {
+     "file": "appsvc_rt_systemd_main_unit"
+    },
+    {
+     "cmd": "appsvc_rt_venv"
+    },
+    {
+     "git": "appsvc_rt_pyenv_repo"
+    },
+    {
+     "cmd": "appsvc_rt_pyenv_install_3_12_4"
+    },
+    {
+     "cmd": "appsvc_rt_pyenv_install_3_11_9"
+    },
+    {
+     "cmd": "appsvc_rt_pyenv_global"
+    },
+    {
+     "git": "appsvc_rt_nvm_repo"
+    },
+    {
+     "cmd": "appsvc_rt_nvm_install_20"
+    },
+    {
+     "cmd": "appsvc_rt_nvm_install_22"
+    },
+    {
+     "cmd": "appsvc_rt_nvm_default"
+    },
+    {
+     "file": "appsvc_rt_tool_composer"
+    },
+    {
+     "file": "appsvc_rt_file"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_rt_systemd_main_reconcile",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_rt_main.service --settle 5",
+   "source": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_unit/appsvc_unit.py reconcile appsvc_rt_main.service --settle 5 --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_rt_systemd_main_unit"
+    },
+    {
+     "cmd": "appsvc_rt_systemd_main_mark"
+    },
+    {
+     "cmd": "appsvc_rt_venv"
+    },
+    {
+     "git": "appsvc_rt_pyenv_repo"
+    },
+    {
+     "cmd": "appsvc_rt_pyenv_install_3_12_4"
+    },
+    {
+     "cmd": "appsvc_rt_pyenv_install_3_11_9"
+    },
+    {
+     "cmd": "appsvc_rt_pyenv_global"
+    },
+    {
+     "git": "appsvc_rt_nvm_repo"
+    },
+    {
+     "cmd": "appsvc_rt_nvm_install_20"
+    },
+    {
+     "cmd": "appsvc_rt_nvm_install_22"
+    },
+    {
+     "cmd": "appsvc_rt_nvm_default"
+    },
+    {
+     "file": "appsvc_rt_tool_composer"
+    },
+    {
+     "file": "appsvc_rt_file"
+    },
+    {
+     "user": "appsvc_rt_user"
+    },
+    {
+     "file": "appsvc_rt_user_home"
+    },
+    {
+     "file": "appsvc_rt_install_dir"
+    },
+    {
+     "file": "appsvc_rt_env_sh"
+    },
+    {
+     "file": "appsvc_rt_env_sh_profile_line"
+    },
+    {
+     "file": "appsvc_rt_data_dir_0"
+    },
+    {
+     "file": "appsvc_rt_data_dir_1"
+    }
+   ]
+  }
+ ],
+ [
+  "cron",
+  "absent",
+  "appsvc_rt_cron_gc",
+  {
+   "user": "rt",
+   "identifier": "appsvc_rt_gc",
+   "name": "true",
+   "special": "@daily"
+  }
+ ],
+ [
+  "cron",
+  "present",
+  "appsvc_rt_cron_tick",
+  {
+   "user": "rt",
+   "identifier": "appsvc_rt_tick",
+   "name": "true",
+   "minute": "*/5",
+   "hour": "*",
+   "daymonth": "*",
+   "month": "*",
+   "dayweek": "*",
+   "comment": "tick"
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_rt_logrotate",
+  {
+   "name": "/etc/logrotate.d/appsvc-rt"
+  }
+ ]
+]

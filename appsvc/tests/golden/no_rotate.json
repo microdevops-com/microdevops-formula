@@ -1,0 +1,85 @@
+[
+ [
+  "file",
+  "directory",
+  "appsvc_n_install_dir",
+  {
+   "name": "/var/www/n",
+   "user": "root",
+   "group": "root",
+   "makedirs": true
+  }
+ ],
+ [
+  "file",
+  "directory",
+  "appsvc_n_log_dir_/var/log/nginx",
+  {
+   "name": "/var/log/nginx",
+   "user": "root",
+   "group": "root",
+   "mode": "755",
+   "makedirs": true,
+   "unless": "test -d /var/log/nginx"
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_n_nginx_x_htpasswd",
+  {
+   "name": "/etc/nginx/htpasswd/n_x"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_n_nginx_x_vhost",
+  {
+   "name": "/etc/appsvc/staged/etc/nginx/sites-available/n_x.conf",
+   "source": "salt://appsvc/files/nginx/vhost.jinja",
+   "template": "jinja",
+   "context": {
+    "vhost": {
+     "name": "n_x",
+     "upstream": "127.0.0.1:1",
+     "tls": false,
+     "domain": "n.example.com",
+     "ssl_cert": null,
+     "ssl_key": null,
+     "htpasswd_file": null,
+     "access_log": "/var/log/nginx/n_x.access.log",
+     "error_log": "/var/log/nginx/n_x.error.log"
+    }
+   },
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "makedirs": true
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_n_nginx_x_activate",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/nginx/sites-available/n_x.conf --live /etc/nginx/sites-available/n_x.conf --link /etc/nginx/sites-enabled/n_x.conf --test 'nginx -t' --reload 'nginx -s reload'",
+   "source": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/nginx/sites-available/n_x.conf --live /etc/nginx/sites-available/n_x.conf --link /etc/nginx/sites-enabled/n_x.conf --test 'nginx -t' --reload 'nginx -s reload' --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_n_nginx_x_vhost"
+    },
+    {
+     "file": "appsvc_n_log_dir_/var/log/nginx"
+    }
+   ]
+  }
+ ]
+]

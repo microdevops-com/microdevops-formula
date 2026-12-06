@@ -56,6 +56,11 @@ Salt minion 3001+ with python3-pip deb package required for virtualenv.managed t
                (app_selector == python_app)
              )
       %}
+      {% for name, data in app_params.get("saltfuncs", {}).items() %}
+        {% for item in data %}
+          {% do salt[name](**item) %}
+        {% endfor %}
+      {% endfor %}
 
 
 {%- if ( app_params['keep_user'] is not defined ) or ( app_params['keep_user'] is defined and app_params['keep_user'] != True ) %}
@@ -570,7 +575,7 @@ python_apps_app_nginx_vhost_config_{{ loop.index }}:
         {%- endif %}
 
         {%- if (app_params['nginx']['link_sites-enabled'] is defined and app_params['nginx']['link_sites-enabled'] is not none and app_params['nginx']['link_sites-enabled']) %}
-app_link_sites_enabled_{{ loop.index }}:
+app_link_sites_enabled_python_{{ loop.index }}:
   file.symlink:
     - name: '/etc/nginx/sites-enabled/{{ python_app }}.conf'
     - target: '/etc/nginx/sites-available/{{ python_app }}.conf'

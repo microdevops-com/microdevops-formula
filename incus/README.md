@@ -5,7 +5,9 @@
   - Rename pillar file and change top.sls if needed
   - Remove password key - Incus doesn't support password authentication
 
-- `state.apply incus.install` - to install or update incus without initializing it
+- Add needed pillar to the target server, see [pillar.example](pillar.example).
+
+- `... state.apply incus.install` - to install or update incus without initializing it
 
 - Sometimes downgrade of LXD is needed, for example when `lxd-to-incus (Error: LXD version is newer than maximum version "5.21.99")`
   - `snap stop --disable lxd`
@@ -15,14 +17,14 @@
 - Make migration from LXD manually if needed right after after install and before incus init: https://linuxcontainers.org/incus/docs/main/howto/server_migrate_lxd/
   - Stop containers and VMs manually, sometimes there are issues on stopping them
   - `lxc config unset core.trust_password`
-  - `lxd-to-incus`
+  - `lxd-to-incus`, if not found: `wget https://dl.stgraber.org/lxd-to-incus; chmod +x lxd-to-incus`
   - `incus ls` to check if all containers and VMs are migrated
   - Remove snapd optionally:
     - `apt autoremove --purge snapd`
     - `rm -rf ~/snap /var/cache/snapd/`
     - `apt-mark hold snapd`
 
-- `state.apply incus.settings` - to initialize Incus and apply settings, update images and profiles
+- `... state.apply incus.settings` - to initialize Incus and apply settings, update images and profiles
 
 - Add storage manually and make it default:
   - `incus storage create vg_mdX lvm source=vg_mdX lvm.use_thinpool=false` - thinpool is not recommended for prod, but can be used for dev.

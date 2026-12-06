@@ -1,0 +1,68 @@
+[
+ [
+  "pkg",
+  "installed",
+  "appsvc_app_nvm_build_pkgs",
+  {
+   "pkgs": [
+    "git",
+    "curl"
+   ]
+  }
+ ],
+ [
+  "git",
+  "latest",
+  "appsvc_app_nvm_repo",
+  {
+   "name": "https://github.com/nvm-sh/nvm.git",
+   "target": "/var/www/helium/.nvm",
+   "rev": "v0.40.1",
+   "force_reset": false,
+   "require": [
+    {
+     "pkg": "appsvc_app_nvm_build_pkgs"
+    }
+   ],
+   "user": "helium"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_app_nvm_install_22",
+  {
+   "name": ". \"/var/www/helium/.nvm/nvm.sh\" && nvm install 22",
+   "unless": ". \"/var/www/helium/.nvm/nvm.sh\" && [ \"$(nvm version 22)\" != \"N/A\" ]",
+   "require": [
+    {
+     "git": "appsvc_app_nvm_repo"
+    }
+   ],
+   "shell": "/bin/bash",
+   "env": {
+    "NVM_DIR": "/var/www/helium/.nvm"
+   },
+   "runas": "helium"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_app_nvm_default",
+  {
+   "name": ". \"/var/www/helium/.nvm/nvm.sh\" && nvm alias default 22",
+   "unless": "[ \"$(cat /var/www/helium/.nvm/alias/default 2>/dev/null)\" = \"22\" ]",
+   "require": [
+    {
+     "cmd": "appsvc_app_nvm_install_22"
+    }
+   ],
+   "shell": "/bin/bash",
+   "env": {
+    "NVM_DIR": "/var/www/helium/.nvm"
+   },
+   "runas": "helium"
+  }
+ ]
+]

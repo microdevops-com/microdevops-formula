@@ -1,0 +1,43 @@
+[
+ [
+  "file",
+  "managed",
+  "appsvc_app_config_env_local",
+  {
+   "name": "/var/www/helium/crm/back/.env.local",
+   "user": "helium",
+   "group": "helium",
+   "mode": "644",
+   "makedirs": true,
+   "contents": "A=1\n"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_app_cmd_warmup",
+  {
+   "name": "bin/console cache:warmup",
+   "shell": "/bin/bash",
+   "require": [
+    {
+     "file": "appsvc_app_config_env_local"
+    }
+   ],
+   "runas": "helium"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_vm_config_promscrape.yml",
+  {
+   "name": "/opt/vm/promscrape.yml",
+   "user": "vm",
+   "group": "vm",
+   "mode": "644",
+   "makedirs": true,
+   "contents": "global:\n  scrape_interval: 15s\n  scrape_timeout: 10s\nscrape_configs: []\n"
+  }
+ ]
+]

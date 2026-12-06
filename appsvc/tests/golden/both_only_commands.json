@@ -1,0 +1,12 @@
+[
+ [
+  "cmd",
+  "run",
+  "appsvc_app_cmd_warmup",
+  {
+   "name": "bin/console cache:warmup",
+   "shell": "/bin/bash",
+   "runas": "helium"
+  }
+ ]
+]

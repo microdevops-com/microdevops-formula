@@ -1,0 +1,90 @@
+# VictoriaMetrics single-node vmserver - same release-archive shape as
+# VictoriaLogs, packaged under a different upstream binary name.
+# https://github.com/VictoriaMetrics/VictoriaMetrics
+#
+# Note: an established victoriametrics/ formula already exists in this repo;
+# this preset is a appsvc design driver (proving multi-instance support for
+# the same archive-fetch shape vlserver uses), not a replacement for it.
+
+type: vmserver
+# Program files are root-owned and so is every directory above them (ADR 0023):
+# the service user must not be able to replace what root installs or runs.
+install_dir:
+  name: "/opt/services/{type}/{name}"
+  user: root
+  group: root
+  mode: "755"
+
+user:
+  manage: true
+  # The parent of install_dir: root-owned too, or the service user could rename
+  # install_dir. The service writes only to its declared data dirs.
+  home:
+    name: "/opt/services/{type}"
+    user: root
+    group: root
+    mode: "755"
+  name: vmserver
+  group: vmserver
+
+svc:
+  version_resolver: github_versionsort
+  version: latest
+  source: "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/{tag}/victoria-metrics-linux-{osarch}-{tag}.tar.gz"
+  source_hash: "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/{tag}/victoria-metrics-linux-{osarch}-{tag}_checksums.txt"
+  tar:
+    unpack: victoria-metrics-prod
+  move:
+    src: "{install_dir}/victoria-metrics-prod"
+    dst: "{install_dir}/vmserver"
+  exec: "{install_dir}/vmserver"
+  # Opt-in idempotency guard (no default): skip re-extract when the binary
+  # already reports {tag}. {binary} = exec's first token.
+  version_check: "[[ $({binary} -version 2>&1) =~ {tag_re} ]]"
+  args:
+    - httpListenAddr: "127.0.0.1:8428"
+    - storageDataPath: "{install_dir}/data"
+    - retentionPeriod: "1"
+
+# The service creates and fills storageDataPath, so it must be service-owned
+# while install_dir is not. Non-recursive on purpose: the storage holds
+# millions of files and an existing host's directory is already the user's.
+dirs:
+  storage: "{install_dir}/data"
+
+scrape:
+  # Self-monitoring is opt-in: this job ships ready but targets no vmagent by
+  # default ([] matches nothing). Set to ["*"] (any local vmagent) or a vmagent
+  # name/glob to enable.
+  vmagent: []
+  config:
+    - job_name: vmserver
+      static_configs:
+        - targets: ["127.0.0.1:8428"]
+
+systemd:
+  units:
+    main:
+      name: "appsvc_{name}"
+      Service:
+        ExecStart: "{exec} {args}"
+        User: "{user_name}"
+        Group: "{user_group}"
+
+nginx:
+  manage: false
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# The preset is complete; an instance needs only `preset`. All keys:
+# pillar.example.
+#
+# appsvc:
+#   instances:
+#     vmserver:
+#       preset: vmserver
+#       svc:
+#         version: v1.101.0     # pin instead of "latest"
+#         args:                 # merged by flag name
+#           - retentionPeriod: "12"
+#       scrape:
+#         vmagent: ["*"]        # self-monitoring by the local vmagent (off by default)

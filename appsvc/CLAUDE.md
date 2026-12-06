@@ -1,0 +1,35 @@
+# appsvc: agent map
+
+Keep this file short. It says where things are, not how they work.
+
+## Where to read
+
+| Need | Read |
+|---|---|
+| Pillar keys, defaults, examples | `pillar.example` (every key), `readme.md` |
+| How the code works now | `WHITEPAPER.md` (§3 edge/plan/emit, §4 pipeline, §6 dispatch contract) |
+| Why something is the way it is | `docs/decisions/NNNN-*.md`, one per decision, indexed in WHITEPAPER §10. Read the one for the area you change; don't relitigate without it |
+| Open work | `TODO.md` (open items only), plans in `todos/` |
+| Operator-facing changes, migrations | `CHANGELOG.md` |
+| Adding a block or app-specific logic | `docs/extending-with-app-blocks.md` |
+
+Don't read every document up front. Open the one the task needs.
+
+## Rules
+
+- `lib/` and `blocks/` never import Salt. Blocks take `plan` first, add states
+  with `plan.add(...)`, return `(module, id)` refs. Only `init.sls` touches
+  Salt (ADR 0001).
+- A helper used by one block lives in that block, not in `lib/` (ADR 0022).
+- `from salt://appsvc/... import` lines stay on one line (pyobjects parses them
+  with a regex).
+- Golden snapshots (`tests/golden/`): a refactor leaves them untouched. A
+  deliberate behaviour change regenerates them in the same commit (WHITEPAPER
+  §9).
+- Tests: `~/venv/bin/python -m pytest appsvc/tests -q` from the repo root.
+  After changing `init.sls`, also run with `APPSVC_SALT_IMAGE=<docker image
+  with salt-call>` so `tests/test_emit.py` renders through real Salt.
+- Every new pillar key goes into `pillar.example` (a test checks it).
+- A finished TODO item is deleted. A decision worth keeping becomes a new ADR
+  (context, decision, rejected alternatives, consequences) plus one index line
+  in WHITEPAPER §10.

@@ -1,0 +1,91 @@
+[
+ [
+  "file",
+  "directory",
+  "appsvc_app_log_dir_/var/www/helium/crm/log/nginx",
+  {
+   "name": "/var/www/helium/crm/log/nginx",
+   "user": "helium",
+   "group": "helium",
+   "mode": "755",
+   "makedirs": true,
+   "unless": "test -d /var/www/helium/crm/log/nginx"
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_app_nginx_back_htpasswd",
+  {
+   "name": "/etc/nginx/htpasswd/app_back"
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_app_nginx_back_acme",
+  {
+   "name": "/opt/acme/home/example_com/verify_and_issue.sh app_back app.example.com",
+   "shell": "/bin/bash",
+   "success_retcodes": [
+    2
+   ]
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_app_nginx_back_vhost",
+  {
+   "name": "/etc/appsvc/staged/etc/nginx/sites-available/app_back.conf",
+   "source": "salt://x/back.conf",
+   "template": "jinja",
+   "context": {
+    "vhost_name": "app_back",
+    "domain": "app.example.com",
+    "names": [
+     "app.example.com"
+    ],
+    "ssl_cert": "/opt/acme/cert/app_back_app.example.com_fullchain.cer",
+    "ssl_key": "/opt/acme/cert/app_back_app.example.com_key.key",
+    "access_log": "/var/www/helium/crm/log/nginx/back.access.log",
+    "error_log": "/var/www/helium/crm/log/nginx/back.error.log",
+    "htpasswd_file": "",
+    "php_fpm_sockets": {
+     "back": "/run/php/php8.3-fpm-app_back.sock"
+    }
+   },
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "makedirs": true
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_app_nginx_back_activate",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/nginx/sites-available/app_back.conf --live /etc/nginx/sites-available/app_back.conf --link /etc/nginx/sites-enabled/app_back.conf --test 'nginx -t' --reload 'nginx -s reload'",
+   "source": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/nginx/sites-available/app_back.conf --live /etc/nginx/sites-available/app_back.conf --link /etc/nginx/sites-enabled/app_back.conf --test 'nginx -t' --reload 'nginx -s reload' --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_app_nginx_back_vhost"
+    },
+    {
+     "file": "appsvc_app_log_dir_/var/www/helium/crm/log/nginx"
+    },
+    {
+     "cmd": "appsvc_app_nginx_back_acme"
+    }
+   ]
+  }
+ ]
+]

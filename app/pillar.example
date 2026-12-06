@@ -3,6 +3,9 @@
 # To deploy only specific apps add pillar in state.apply like:
 # state.apply app.python pillar='{app: {python: {deploy_only: "someapp"}}}'
 
+#nginx:
+  #daily_reload_disabled: True # optional, disable daily nginx reload cron for all apps
+
 app:
   pkg: # optional, to install prerequisites
     default-libmysqlclient-dev: any # just make sure version is installed
@@ -36,12 +39,19 @@ app:
         #groups: # optional
         # - docker
         pass: '!'
+        #password: plaintextpassword # optional, plain text password, hashed by salt, takes precedence over pass and password_hash
+        #password_hash: '$6$...' # optional, already hashed password (crypt format), used as is, takes precedence over pass
         #enforce_password: False # optional, do not change pass if it was changed by user
         user_home: /var/www/__APP_NAME__ # optional, but recommended to set each time explicitly, if not set app_root is used
                                          # this is actual linux user home
                                          # useful to set one level higher than app_root to be able to host several apps under one linux user
                                          # or separate app and other files
         app_root: /var/www/__APP_NAME__/app # required, base for relative paths
+        #app_root_mode: "750" # optional, default unmanaged, quote it to avoid yaml octal parsing
+        #app_root_group: www-data # optional, default app group, group owner of app_root dir only (and user_home if it is the same dir)
+                                  # app_root_group www-data + app_root_mode "750" lets nginx into app_root while other users stay out
+                                  # files inside keep the app group, so they must be world readable for nginx (umask 022)
+                                  # beware: other readers (e.g. promtail for logs under app_root) lose access too
         #keep_user: True # optional, turns off user management, intended to use with existing user on server
         #app_auth_keys: # optional, ensure ssh keys for user
         #  - ssh-rsa AAAA...== rsa-key-19700101
@@ -108,7 +118,7 @@ app:
             #rotate_when: daily
           #sites_available_dir: /etc/nginx/sites-available # optional default location override
           #sites_enabled_dir: /etc/nginx/sites-enabled # optional default location override
-          #vhost_contents: |     # optional, instead of vhost_template you can set this pillar for the complete contents
+          #vhost_contents: |     # optional, instead of vhost_config you can set this pillar for the complete contents
           #  server {            # please also note that in this case only the __APP_NAME__ variable will be replaced 
           #    listen 443 ssl;
           #    server_name __APP_NAME__.mydomain.tld;
@@ -269,11 +279,13 @@ app:
               }
 
   docker:
-    docker-ce_version: 18.06.1 # optional, do not manage docker installation if omitted
-    networks:
-      proto:
-        subnet: 172.18.0.0/24
-        gateway: 172.18.0.1
+    version: 18.06.1 # optional, do not manage docker installation if omitted
+    #docker-ce_version: 18.06.1 # old name for previous key, wrongly named, still supported for backward compatibility, but will be removed in future
+    #daemon_json: '{"iptables": false}' # optional, to manage /etc/docker/daemon.json, '{"iptables": false}' by default
+    #networks: # optional, create custom docker networks
+    #  proto:
+    #    subnet: 172.18.0.0/24
+    #    gateway: 172.18.0.1
     apps:
       proto:
         image: php:7.3-fpm
@@ -298,11 +310,26 @@ app:
           ... # see above
         binds: # optional, see https://docs.saltproject.io/en/latest/ref/states/all/salt.states.docker_container.html#salt.states.docker_container.running, salt has different meaning for binds
           - /var/www/proto/app/data:/app/data:rw
+        #retries_docker_running: 3 # optional, retries for docker_container.running only
+        #retries_interval_docker_running: 5 # optional, seconds between retries, works only if retries_docker_running count is defined
         #volumes: # optional
         #  - ...
         #volumes_from: ... # optional
-        networks:
-          - proto
+        # Optional hardening and logging for the app container (not pre_start), passed to
+        # docker_container.running as is:
+        #read_only: True # read-only root filesystem
+        #tmpfs: # writable scratch space when read_only
+        #  - /tmp: size=16m
+        #cap_drop:
+        #  - ALL
+        #security_opt:
+        #  - no-new-privileges:true
+        #log_driver: json-file
+        #log_opt:
+        #  max-size: 10m
+        #  max-file: "5"
+        #networks: # optional, attach to custom networks, use [] to start without any network
+        #  - proto
         cron: # optional, docker exec ... cmd by cron from docker host
           - cmd: /app/some/command.sh
             minute: ... # optional
@@ -312,6 +339,11 @@ app:
             dayweek: ... # optional 
             special: ... # optional 
         #command: bash # optional, override cmd
+        #pre_start: # optional, one-shot container run before this app's container is created or updated, e.g. database migrations
+        #  image: gitlab.example.com:5001/proto/app:migrate-1.2.3 # required
+        #  command: ... # optional, override the image's cmd
+        #  # Runs with this app's environment, networks, binds and user (not publish), and is removed after it exits.
+        #  # A non-zero exit fails the state and the app container is left untouched. Runs on every apply, so keep it idempotent.
       proto-redis:
         image: redis:latest
         home: /var/www/proto-redis

@@ -1,0 +1,119 @@
+cache_dir: /var/cache/salt/appsvc
+
+# TTL (seconds) for the on-disk cache of version/source API responses, shared
+# across render processes on the render host. Collapses a many-minion highstate
+# (or repeated salt-ssh runs) into one API call per URL per window, and lets a
+# stale entry be served if a refresh fails. 0 disables caching (direct request
+# every time). Does NOT help minions rendering behind a shared NAT egress IP -
+# see docs/decisions/0018-resolution-cache-and-nat.md.
+resolve_cache_ttl: 3600
+
+# No install_dir default: a bundled preset sets one; an instance without a
+# preset must set a path, or `install_dir: null` when it has no directory of
+# its own (CHANGELOG.md#0.2-install-dir). A forgotten one used to land in
+# /opt/services/{type}/{name} silently.
+
+# Managed Python venv for a Python-based daemon. block runs only when
+# venv.manage is true (like user/nginx). Top-level, not svc.venv - a
+# PyPI-distributed daemon (requirements: [some-exporter]) is a valid instance
+# with no svc block at all. See blocks/venv.py and WHITEPAPER.md §6.
+venv:
+  manage: false
+  dir: "{install_dir}/venv"
+  python: /usr/bin/python3   # the OS Python that pkgs' python3-venv belongs to; not PATH-resolved
+  pkgs: [python3-venv]       # add python3-dev/build-essential for C extensions
+  recreate_on_change: true   # rebuild with --clear when the requirement set changes
+  upgrade_pip: false
+  pip_args: ""               # --no-cache-dir, --index-url, ...
+  requirements: []           # inline, from preset/pillar
+  requirements_files: []     # e.g. ["{install_dir}/requirements.txt"] shipped in an archive
+
+user:
+  manage: false
+  name: root
+
+nginx:
+  manage: false
+  # Merged under every nginx.vhosts.<vhost> entry (the entry wins), like
+  # systemd.defaults - a preset can set logs, a template, ... for all of its
+  # vhosts. {vhost} is the entry's key, {vhost_name} the resolved name
+  # ("<instance>_<vhost>" by default, host-unique - hence its use in the
+  # shared /var/log/nginx).
+  defaults:
+    log:
+      access: "/var/log/nginx/{vhost_name}.access.log"
+      error: "/var/log/nginx/{vhost_name}.error.log"
+
+# php-fpm pools (php_fpm.pools.<pool>). php_fpm.defaults is merged under every
+# pool (the pool wins). {pool} is the key, {pool_name} the resolved name
+# ("<instance>_<pool>"), {php_version} the pool's version - NOT {version},
+# which is svc.version. slow_* apply only to a pool that sets log.slow.
+php_fpm:
+  defaults:
+    log:
+      slow_timeout: 10         # seconds, or "5s"/"1m"
+      slow_trace_depth: 0
+
+# One /etc/logrotate.d/appsvc-<instance> composed from the declared php pool
+# logs (log.error, log.slow) and nginx vhost logs (blocks/logrotate.py). With
+# none of those outside `skip`, every instance still gets a file.absent state
+# that removes a stale /etc/logrotate.d/appsvc-<instance>; manage: false
+# drops both.
+logrotate:
+  manage: true
+  rotate: 31
+  frequency: daily
+  mode: "640"
+  # The distro's /etc/logrotate.d/nginx already rotates these; logrotate
+  # aborts on a log listed by two configs.
+  skip:
+    - /var/log/nginx/*.log
+
+systemd:
+  manage: true
+  # Merged under every systemd.units.<unit> entry (the entry wins). `name` is
+  # the systemd unit name; {unit} is the entry's key, {unit_name} the resolved
+  # name. Bundled presets pin name: "appsvc_{name}" on their `main` unit.
+  defaults:
+    name: "appsvc_{name}_{unit}"
+    # After appsvc restarts/starts a unit it watches it this many seconds and
+    # fails the state if the unit failed, exited or is waiting to auto-restart
+    # (a crash on start). 0: check once, right after the restart.
+    settle: 5
+    Unit:
+      Description: "appsvc: {type} ({name})"
+      After: network.target
+      # Cap auto-restarts: give up after StartLimitBurst starts within
+      # StartLimitIntervalSec, instead of looping forever. These belong in [Unit]
+      # (systemd ignores them under [Service]). The interval must comfortably
+      # exceed StartLimitBurst * RestartSec (5 * 10s = 50s) so all attempts fall
+      # in one window and the limit actually trips.
+      StartLimitIntervalSec: 60
+      StartLimitBurst: 5
+    Service:
+      Type: simple
+      Restart: on-failure
+      # Wait 10s between restarts instead of hammering instantly.
+      RestartSec: 10
+      WorkingDirectory: "{install_dir}"
+    Install:
+      WantedBy: multi-user.target
+
+# nvm / pyenv: defaults only supply rev/repo/build_pkgs (`build_pkgs: []` skips
+# the package state). The blocks do nothing until an instance sets `versions` (a
+# list of QUOTED strings, first = default), so these stay inert. See
+# blocks/runtime.py.
+nvm:
+  rev: v0.40.1
+  repo: https://github.com/nvm-sh/nvm.git
+  # git clones nvm; curl downloads node tarballs.
+  build_pkgs: [git, curl]
+
+pyenv:
+  rev: v2.4.0
+  repo: https://github.com/pyenv/pyenv.git
+  # https://github.com/pyenv/pyenv/wiki#suggested-build-environment (make comes
+  # with build-essential; libzstd-dev is for Python 3.14+).
+  build_pkgs: [git, curl, build-essential, libssl-dev, zlib1g-dev, libbz2-dev,
+               libreadline-dev, libsqlite3-dev, libncursesw5-dev, xz-utils, tk-dev,
+               libxml2-dev, libxmlsec1-dev, libffi-dev, liblzma-dev, libzstd-dev]

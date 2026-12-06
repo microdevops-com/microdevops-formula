@@ -6,7 +6,8 @@ mariadb:
 
   version: "10.11"  # MariaDB version
   root_password: xxxxxxxxxxxxxxxxxxxxxxx
-  pmm_password: xxxxxxxxxxxxxxxxxxxxxxx  # Optional, for PMM monitoring
+  #pmm_password: xxxxxxxxxxxxxxxxxxxxxxx  # Optional, create a user 'pmm' inside MariaDB with this password
+  #pmm_agent_setup: True # Optional, setup PMM Agent to monitor MariaDB
   
   pkgs:
     mariadb-server: 1:10.11.13+maria~deb12
@@ -51,6 +52,13 @@ mariadb:
       innodb_buffer_pool_size=48G
       innodb_buffer_pool_dump_at_shutdown=ON
       innodb_adaptive_hash_index=1
+
+      # pmm / qan via performance schema
+      performance_schema=ON
+      performance-schema-consumer-events-statements-current=ON
+      performance-schema-consumer-events-statements-history=ON
+      performance-schema-consumer-events-statements-history-long=ON
+      performance-schema-instrument='statement/%=ON'
 
   databases:
     exampledb:

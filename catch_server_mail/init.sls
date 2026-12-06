@@ -16,9 +16,19 @@
   {%- endif -%}
 catch_server_mail_sentry-cli:
   cmd.run:
+    # The old release-registry.services.sentry.io download URL returns an HTML 404 page since 2026-12-04,
+    # and curl without -f saved that page over the binary on every run.
+    # Download to a temp file, fail on HTTP errors, and replace the binary only if the new one runs.
     - name: |
-        curl -L "https://release-registry.services.sentry.io/apps/sentry-cli/latest?response=download&arch={{ grains["cpuarch"] }}&platform=Linux&package=sentry-cli" -o /usr/local/bin/sentry-cli
-        chmod +x /usr/local/bin/sentry-cli
+        set -e
+        tmp=$(mktemp /usr/local/bin/.sentry-cli.XXXXXX)
+        trap 'rm -f "$tmp"' EXIT
+        curl -fsSL --retry 3 "https://github.com/getsentry/sentry-cli/releases/latest/download/sentry-cli-Linux-{{ grains["cpuarch"] }}" -o "$tmp"
+        chmod +x "$tmp"
+        "$tmp" --version
+        mv -f "$tmp" /usr/local/bin/sentry-cli
+    # Skip the 20+ MB download when a working binary is already in place
+    - unless: /usr/local/bin/sentry-cli --version
 
 catch_server_mail_dir:
   file.directory:

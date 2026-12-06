@@ -1,0 +1,52 @@
+[
+ [
+  "file",
+  "directory",
+  "appsvc_app_log_dir_/var/www/helium/crm/log/php",
+  {
+   "name": "/var/www/helium/crm/log/php",
+   "user": "helium",
+   "group": "helium",
+   "mode": "755",
+   "makedirs": true,
+   "unless": "test -d /var/www/helium/crm/log/php"
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_app_php_fpm_back",
+  {
+   "name": "/etc/appsvc/staged/etc/php/8.3/fpm/pool.d/app_back.conf",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "makedirs": true,
+   "contents": "[app_back]\nuser = helium\ngroup = helium\n\nlisten = /run/php/php8.3-fpm-app_back.sock\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660\n\nphp_admin_value[error_log] = /var/www/helium/crm/log/php/back.error.log\nphp_admin_flag[log_errors] = on\n\nslowlog = /var/www/helium/crm/log/php/back.slow.log\nrequest_slowlog_timeout = 10s\nrequest_slowlog_trace_depth = 0\n"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_app_php_fpm_back_activate",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/php/8.3/fpm/pool.d/app_back.conf --live /etc/php/8.3/fpm/pool.d/app_back.conf --test 'php-fpm8.3 -t' --reload 'systemctl reload php8.3-fpm'",
+   "source": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_activate/appsvc_activate.py --staged /etc/appsvc/staged/etc/php/8.3/fpm/pool.d/app_back.conf --live /etc/php/8.3/fpm/pool.d/app_back.conf --test 'php-fpm8.3 -t' --reload 'systemctl reload php8.3-fpm' --dry-run"
+    }
+   ],
+   "require": [
+    {
+     "file": "appsvc_app_php_fpm_back"
+    },
+    {
+     "file": "appsvc_app_log_dir_/var/www/helium/crm/log/php"
+    }
+   ]
+  }
+ ]
+]

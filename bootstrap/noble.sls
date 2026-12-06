@@ -18,6 +18,7 @@ pkg_latest:
     - refresh: True
     - pkgs:
       # console tools
+      - nnn
       - vim
       - nano
       - links
@@ -34,6 +35,7 @@ pkg_latest:
       - bash-completion
       - bc
       - locales
+      - tzdata-legacy
       # apt
       - apt-transport-https
       - apt-listchanges

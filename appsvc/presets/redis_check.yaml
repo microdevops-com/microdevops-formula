@@ -1,0 +1,85 @@
+# Redis/Valkey PING checker. The bundled script runs in a managed venv and
+# reports through notify_devilry. An instance can override svc.source;
+# set svc.source_hash when using a remote source that needs verification.
+
+type: redis_check
+# Program files are root-owned and so is every directory above them (ADR 0023):
+# the service user must not be able to replace what root installs or runs.
+install_dir:
+  name: "/opt/services/{type}/{name}"
+  user: root
+  group: root
+  mode: "755"
+
+svc:
+  source: "salt://appsvc/files/scripts/redis_check/redis_check.py"
+  target: "{install_dir}/redis_check.py"
+  mode: "755"
+  exec: "{venv_dir}/bin/python {svc_target}"
+  # redis_check.py uses long options (--config, --print, --check-config), so
+  # structured args render as "--key=value" rather than the default "-key=value".
+  args_prefix: "--"
+  args: []
+
+venv:
+  manage: true
+  requirements:
+    - "redis>=4.2"
+    - "PyYAML>=5.0"
+
+config:
+  redis_check.yaml:
+    # redis_check.py defaults --config to "<script's own dir>/redis_check.yaml",
+    # which is exactly {install_dir}/redis_check.py's directory - so no
+    # --config flag is needed in ExecStart below.
+    name: "{install_dir}/{confname}"
+    format: yaml
+    mode: "640"
+    contents:
+      redis:
+        uri: "redis://127.0.0.1:6379/0"
+      ops:
+        notify_devilry_path: /opt/sysadmws/notify_devilry/notify_devilry.py
+
+systemd:
+  manage: true
+  units:
+    main:
+      name: "appsvc_{name}"
+      Unit:
+        Description: "appsvc: redis_check ({name})"
+        After:
+          - network-online.target
+          - redis-server.service
+        Wants: network-online.target
+        # Restart forever: redis_check.py detects its own crash loop (state in
+        # StateDirectory) and alerts, instead of systemd silently giving up.
+        StartLimitIntervalSec: 0
+      Service:
+        Type: simple
+        ExecStart: "{exec} {args}"
+        Environment:
+          - PYTHONUNBUFFERED=1
+          # Keep Python's bytecode cache out of the deployment directory.
+          - PYTHONDONTWRITEBYTECODE=1
+        Restart: on-failure
+        RestartSec: 10
+        # -> $STATE_DIRECTORY, where the restart-loop state lives.
+        StateDirectory: "appsvc/{name}"
+        WorkingDirectory: "{install_dir}"
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# Alert settings and checks go in redis_check.yaml; its keys are in
+# files/scripts/redis_check/redis_check.yaml.example. All keys: pillar.example.
+#
+# appsvc:
+#   instances:
+#     redis_check:
+#       preset: redis_check
+#       config:
+#         redis_check.yaml:
+#           contents:
+#             alert:
+#               client: example
+#             redis:
+#               uri: "redis://127.0.0.1:6380/0"

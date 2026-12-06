@@ -1,0 +1,111 @@
+# RabbitMQ queue checker. The bundled script runs in a managed venv, polls the
+# management API (GET /api/queues) and reports through notify_devilry.
+#
+# The preset reads the RabbitMQ admin name and password from pillar.
+#
+# Salt state inspection and password-rotation diffs can expose credentials.
+# Treat that output as sensitive, including during dry runs.
+# Keep auto discovery on loopback. For a remote broker, use the final HTTPS
+# URL directly because redirects can forward the Authorization header.
+#
+# The API endpoint is found on start (rabbitmq.url: auto): https://127.0.0.1:15672
+# without TLS verification - the rabbitmq formula's TLS management - then
+# http://127.0.0.1:15672. The first candidate whose authenticated
+# GET /api/overview returns management_version wins. If none does, the first
+# one that refused the credentials (401/403) is used, and the API alert
+# reports the credentials. If no candidate did either, the checker sends a
+# fatal alert and exits after 5 minutes for systemd to restart it.
+# A management API on another port or host needs
+# an explicit rabbitmq.url (TLS verified), e.g. from the same pillar:
+#   config: {rabbitmq_check.yaml: {contents: {rabbitmq: {url:
+#     "https://{pillar:rabbitmq:management_domain}:{pillar:rabbitmq:management_port}"}}}}
+
+type: rabbitmq_check
+# Program files are root-owned and so is every directory above them (ADR 0023):
+# the service user must not be able to replace what root installs or runs.
+install_dir:
+  name: "/opt/services/{type}/{name}"
+  user: root
+  group: root
+  mode: "755"
+when_pillar:
+  - rabbitmq:admin:name
+  - rabbitmq:admin:password
+
+vars:
+  rmq_user: "{pillar:rabbitmq:admin:name}"
+  rmq_password: "{pillar:rabbitmq:admin:password}"
+
+svc:
+  source: "salt://appsvc/files/scripts/rabbitmq_check/rabbitmq_check.py"
+  target: "{install_dir}/rabbitmq_check.py"
+  mode: "755"
+  exec: "{venv_dir}/bin/python {svc_target}"
+  args_prefix: "--"
+  args: []
+
+venv:
+  manage: true
+  requirements:
+    - "PyYAML>=5.0"
+
+config:
+  rabbitmq_check.yaml:
+    # rabbitmq_check.py reads <its own dir>/rabbitmq_check.yaml by default.
+    name: "{install_dir}/{confname}"
+    format: yaml
+    mode: "600"     # holds the API password
+    contents:
+      rabbitmq:
+        user: "{rmq_user}"
+        password: "{rmq_password}"
+      ops:
+        notify_devilry_path: /opt/sysadmws/notify_devilry/notify_devilry.py
+      # check.rules: see files/scripts/rabbitmq_check/rabbitmq_check.yaml.example.
+      # A list replaces the built-in default rule wholesale.
+
+systemd:
+  manage: true
+  units:
+    main:
+      name: "appsvc_{name}"
+      Unit:
+        Description: "appsvc: rabbitmq_check ({name})"
+        After:
+          - network-online.target
+          - rabbitmq-server.service
+        Wants: network-online.target
+        # Restart forever: rabbitmq_check.py detects its own crash loop (state
+        # in StateDirectory) and alerts, instead of systemd silently giving up.
+        StartLimitIntervalSec: 0
+      Service:
+        Type: simple
+        ExecStart: "{exec} {args}"
+        Environment:
+          - PYTHONUNBUFFERED=1
+          - PYTHONDONTWRITEBYTECODE=1
+        Restart: on-failure
+        RestartSec: 10
+        StateDirectory: "appsvc/{name}"
+        WorkingDirectory: "{install_dir}"
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# Applies only on hosts whose pillar has rabbitmq:admin:name and :password
+# (when_pillar). Rules are in
+# files/scripts/rabbitmq_check/rabbitmq_check.yaml.example. All keys:
+# pillar.example.
+#
+# appsvc:
+#   instances:
+#     rabbitmq_check:
+#       preset: rabbitmq_check
+#       config:
+#         rabbitmq_check.yaml:
+#           contents:
+#             alert:
+#               client: example
+#             check:
+#               rules:          # first match wins; replaces the default rule
+#                 - {vhost: "shop", queue: ".*_retry", ignore: true}
+#                 - {vhost: "shop", queue: "orders_.*", no_consumers_critical: 1}
+#                 - {ready_warning: 10000, ready_critical: 100000}
