@@ -15,3 +15,6 @@ include:
   - .auto-upgrades
   - .service
   - .sshd_prohibit_password
+{% if grains["oscodename"] in ["bookworm"] %}
+  - .fail2ban
+{% endif %}
