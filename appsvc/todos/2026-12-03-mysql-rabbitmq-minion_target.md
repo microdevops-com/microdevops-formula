@@ -154,8 +154,20 @@ which are template-owned, so the change goes upstream. Follow-up; not blocking.
 
 ## Before writing code (verify on a dev host)
 
-- [ ] Does `cmd.script` pass `stdin` on our Salt version (`appsvc_unit` runs
-      through `cmd.script`)? If not, find another way to keep secrets off argv.
+- [x] Does `cmd.script` pass `stdin` on our Salt version (`appsvc_unit` runs
+      through `cmd.script`)? **Yes:** `cmd.run` and `cmd.script` both take a
+      `stdin` argument in Salt 3006, 3007 and 3008, in the execution module and
+      in the state. Salt drops stdin silently in two cases, so the helper's
+      state must use neither:
+      - `use_vt=True`: the VT terminal path never receives stdin.
+      - `bg=True`: when Salt doesn't wait for the process, it sets stdin to
+        `None`.
+
+      A third trap: unless `stdin_raw_newlines=True`, Salt replaces every
+      literal `\n` (backslash, n) in stdin with a real newline. That would break
+      a JSON string holding an escaped newline. So the state passes
+      `stdin_raw_newlines: True` (`salt/utils/timed_subprocess.py`, checked on
+      3006.30).
 - [ ] Which auth plugin do the PXC users use (`SELECT user, plugin FROM mysql.user`)?
 - [ ] Do all brokers use `rabbit_password_hashing_sha256` (`GET /api/users`,
       field `hashing_algorithm`)?
