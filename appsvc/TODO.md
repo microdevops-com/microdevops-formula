@@ -110,3 +110,7 @@ Open sites (found while implementing 0023; each runs as root unless noted):
 
 Candidate fixes, per site: `follow_symlinks: False` where the Salt state has
 it; write the file as the user (`runas`); or root-owned parents.
+
+### [ ] Mutation-test coverage: zero unexplained survivors
+
+Plan and decisions: [todos/2026-12-06-mutation-coverage.md](todos/2026-12-06-mutation-coverage.md).
