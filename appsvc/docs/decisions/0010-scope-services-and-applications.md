@@ -24,7 +24,7 @@ multi-runtime app as one unit; `app.*`'s one-type-per-app shape can't.
   maps let a preset ship a default the pillar tweaks.
 - **Portable:** no includes of / dependencies on other formulas in this repo.
   Installing nginx, php-fpm, docker is their own states' job; external
-  contracts (acme.sh `verify_and_issue.sh` path) are documented, not imported.
+  contracts (the acme formula's `acme_local.sh` path) are documented, not imported.
 - php-fpm: appsvc manages **pools only**, never PHP installation. Reload
   `php{ver}-fpm` strictly `onchanges` of the pool file (`app.php-fpm` reloads
   on every apply, which is why pillars there set `reload: False`).

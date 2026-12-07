@@ -13,7 +13,7 @@ JINJA_TOKEN = re.compile(r"\{\{|\{%|\{#|\}\}|%\}|#\}")
 
 
 def test_helpers_found():
-    assert {os.path.basename(path) for path in SCRIPTS} >= {"appsvc_unit.py", "appsvc_venv.py", "appsvc_activate.py"}
+    assert {os.path.basename(path) for path in SCRIPTS} >= {"appsvc_unit.py", "appsvc_venv.py", "appsvc_activate.py", "appsvc_acme.py"}
 
 
 @pytest.mark.parametrize("path", SCRIPTS, ids=os.path.basename)

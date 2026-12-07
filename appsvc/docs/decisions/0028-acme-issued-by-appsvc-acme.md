@@ -1,0 +1,78 @@
+# 0028. ACME certificates: an `appsvc_acme` helper calls the account's `acme_local.sh`
+
+- Status: accepted, 2026-12-07; supersedes the "mirror `verify_and_issue`
+  inline" part of [0004](0004-acme-cross-formula-contract.md)
+- Where: `files/scripts/appsvc_acme/appsvc_acme.py`, `blocks/nginx_vhost.py`,
+  `lib/web.py` (`acme_cert_base`)
+
+## Context
+
+A vhost with `acme_account` ran the acme formula's
+`/opt/acme/home/<acct>/verify_and_issue.sh <name> <domains>` as `cmd.run`
+with `success_retcodes: [2]`. Problems:
+
+- It reported a change on every apply (exit 2, "not due", is still a run), so
+  no apply of an ACME vhost was a no-op, and `test=True` always said "would
+  run".
+- `verify_and_issue.sh` passes no `--reloadcmd`. The nightly `acme.sh --cron`
+  renewal installs the new files but reloads nothing; nginx keeps serving
+  the old certificate until something else reloads it. 0004 left renewal
+  reloads to the acme formula, which never did them.
+- acme.sh installs the files only when it issues. A certificate acme.sh
+  already holds, installed under other paths (a vhost moved from the legacy
+  `app` formula), gets exit 2 and no files at appsvc's paths; the vhost then
+  fails `nginx -t`.
+
+## Decision
+
+- **Helper:** `appsvc_acme` (`cmd.script`, stateful, stdlib), like the other
+  appsvc helpers. Per vhost:
+  1. `acme_local.sh --issue -d <names>...` with the four cert paths and
+     `--reloadcmd 'nginx -s reload'`. Exit 0: issued, a change. Exit 2: not
+     due and domains unchanged (acme.sh checks this locally, no CA call).
+     Else: fail with acme.sh's output.
+  2. On exit 2, `acme_local.sh --info -d <first>` (acme.sh's own CLI, values
+     decoded). If a stored install path or the reload command differs from
+     appsvc's, or a cert file is missing: `--install-cert` once, a change.
+     Else: no change.
+  3. `--dry-run` runs only `--info` and predicts: no cert, domains changed (a
+     set, as acme.sh compares them), renewal due, install settings differ,
+     or no change. It doesn't see an early renewal from the CA's ARI hint.
+- **Contract with the acme formula:** `/opt/acme/<acct>/home/acme_local.sh`
+  (acme.sh with the account's home, config, vars and `args`) and acme.sh's
+  CLI, instead of `verify_and_issue.sh`'s argument order. Cert paths stay
+  `/opt/acme/cert/<name>_<first-name>_{cert.cer,key.key,ca.cer,fullchain.cer}`,
+  the names `verify_and_issue.sh` uses, so existing certificates and vhosts
+  carry over. appsvc still never manages accounts.
+- **Reload command:** `nginx -s reload`, the one `appsvc-activate` uses.
+  No `nginx -t &&` in front: nginx already refuses a broken config and keeps
+  the old workers, and a failing `-t` in cron (output to `/dev/null`) would
+  hide that the new certificate isn't served.
+- Issuance stays a `require` of the vhost's activation (0004): the vhost is
+  never put live before its cert files exist.
+
+## Rejected alternatives
+
+- **Keep `verify_and_issue.sh`, wrap only its exit code:** fixes the
+  reporting, not the missing reload command or the migration case; its
+  arguments can't carry `--reloadcmd`.
+- **`unless: test -s <fullchain>`:** simple, but a name added to `names`
+  would never be reissued; nginx would serve a cert without it.
+- **Read the domain conf file directly:** acme.sh stores the reload command
+  base64-encoded in its own format; `--info` decodes it and is public CLI.
+- **`--install-cert` on every apply:** rewrites the files and reloads nginx
+  every time.
+
+## Consequences
+
+- The first apply after this change reports an install on every ACME vhost
+  whose cert has no reload command stored (all certs issued through
+  `verify_and_issue.sh`), once; acme.sh runs `nginx -s reload` then.
+- A host whose acme state predates `acme_local.sh` fails the vhost with
+  "apply the acme state for this account first".
+- Renewals by `acme.sh --cron` now reload nginx.
+- Verified on a dev host (acme.sh 3.1.7, Cloudflare DNS account, 2026-12-07):
+  a cert with a foreign reload command is installed once, then no change;
+  a deleted cert file is reinstalled; an added name is reissued (exit 0) and
+  served, removing it reissues again; a missing account fails before the
+  vhost is activated; `--dry-run` predicted each of these.

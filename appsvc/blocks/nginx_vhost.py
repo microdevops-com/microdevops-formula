@@ -1,9 +1,10 @@
 # vim: set ft=python:
 
 import hashlib
+import shlex
 
-from salt://appsvc/blocks/script.py import activate_staged, staged_path
-from salt://appsvc/lib/web.py import vhost_log_dirs
+from salt://appsvc/blocks/script.py import activate_staged, run_script, staged_path
+from salt://appsvc/lib/web.py import acme_cert_base, vhost_log_dirs
 
 # SHA-512-crypt ($6$), pure Python (ADR 0024). nginx hands any hash it does not
 # implement itself to the system crypt(), which knows $6$.
@@ -71,6 +72,10 @@ def htpasswd_contents(htpasswd_file, auth_basic):
 NGINX_RESERVED_CONTEXT = ("vhost_name", "domain", "names", "ssl_cert", "ssl_key",
                           "access_log", "error_log", "htpasswd_file", "php_fpm_sockets")
 
+
+# The account's acme.sh wrapper, written by the acme formula (ADR 0028).
+ACME_LOCAL = "/opt/acme/{}/home/acme_local.sh"
+NGINX_RELOAD = "nginx -s reload"
 
 # What files/nginx/vhost.jinja reads, and all it gets: the state's kwargs show
 # up in state.show_sls and job returns, so the vhost mapping (auth_basic holds
@@ -156,11 +161,15 @@ def nginx_vhost(plan, prefix, vhosts, php_sockets, log_refs=None):
                      name="/etc/nginx/htpasswd/{}".format(vhost["name"]))
 
         if vhost["acme_account"]:
-            plan.add("cmd.run", vid + "_acme",
-                     name="/opt/acme/home/{}/verify_and_issue.sh {} {}".format(
-                         vhost["acme_account"], vhost["name"], " ".join(vhost["names"])),
-                     shell="/bin/bash",
-                     success_retcodes=[2])
+            # appsvc-acme issues through the account's acme_local.sh, installs
+            # to our paths and stores the reload command for renewals (ADR 0028).
+            parts = ["--acme-local", ACME_LOCAL.format(vhost["acme_account"]),
+                     "--cert-base", acme_cert_base(vhost["name"], vhost["names"][0]),
+                     "--reload", NGINX_RELOAD]
+            for domain in vhost["names"]:
+                parts += ["--domain", domain]
+            run_script(plan, vid + "_acme", "appsvc_acme/appsvc_acme.py",
+                       " ".join(shlex.quote(p) for p in parts))
             # The vhost names the cert files: never enable it before they
             # exist, or a failed issuance leaves a site that breaks the next
             # `nginx -t` for every vhost on the host.
@@ -182,6 +191,6 @@ def nginx_vhost(plan, prefix, vhosts, php_sockets, log_refs=None):
                  context=context,
                  user="root", group="root", mode="644", makedirs=True)
 
-        activate_staged(plan, vid + "_activate", vhost_path, "nginx -t", "nginx -s reload",
+        activate_staged(plan, vid + "_activate", vhost_path, "nginx -t", NGINX_RELOAD,
                         link=enabled_path,
                         require=[("file", vid + "_vhost")] + vhost_requires)

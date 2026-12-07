@@ -16,9 +16,6 @@ once everything below is done or decided.
       VAR]...`; `VAR`s are CI variable names, JSON built with `jq`; no
       host-side `docker login`; never echo the command, no `set -x`; job
       timeout fits `shutdown_timeout` + pull + start.
-- [ ] The vhost's `_acme` state reports a change on every apply (cmd.run
-      with `success_retcodes: [2]`), so no apply of an ACME vhost is a
-      no-op. Make it stateful or `unless` the cert files exist.
 
 ## Checks on a real host
 

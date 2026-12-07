@@ -39,6 +39,23 @@ a failure is activated, with a note. nginx's `[warn]` lines are dropped from
 the reported output. See
 [0025](docs/decisions/0025-web-configs-staged-and-rolled-back.md).
 
+### ACME certificates: `appsvc-acme`, renewals reload nginx
+
+No pillar change. A vhost's `<key>_acme` state is now the `appsvc-acme`
+helper, calling the account's `/opt/acme/<acct>/home/acme_local.sh` instead of
+`verify_and_issue.sh` (the acme state must have written it). Cert paths are
+unchanged. See [0028](docs/decisions/0028-acme-issued-by-appsvc-acme.md).
+
+- A cert that isn't due reports no change (it used to on every apply), and
+  `test=True` says whether it would issue, renew or install.
+- acme.sh stores `nginx -s reload` as the cert's reload command, so the
+  nightly renewal reloads nginx; before, it reloaded nothing.
+- A cert acme.sh already holds under other paths (a vhost moved from the
+  legacy `app` formula) is installed to appsvc's paths instead of failing
+  `nginx -t`.
+- **Once per ACME vhost:** the first apply reports "installed the
+  certificate" (stores the reload command) and reloads nginx.
+
 ### Unknown top-level `appsvc` keys fail the render
 
 `appsvc:` accepts only `instances`, `presets`, `vars`, `filter`,

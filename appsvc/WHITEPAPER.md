@@ -337,6 +337,7 @@ for the area you are changing; open items live in `docs/TODO.md`.
 - [0025](docs/decisions/0025-web-configs-staged-and-rolled-back.md): nginx vhosts and php-fpm pools are staged, swapped in, tested and rolled back on failure.
 - [0026](docs/decisions/0026-filtered-apply-assumes-the-checkout-exists.md): a filtered apply assumes the checkout exists; writes inside a skipped source are not guarded (won't fix, for now).
 - [0027](docs/decisions/0027-docker-block.md): Docker containers via `docker_container.running`; pulls, credentials and pending replacements by the `appsvc_docker` helper; `ci_deploy_only` containers deploy only by request.
+- [0028](docs/decisions/0028-acme-issued-by-appsvc-acme.md): ACME certificates via the `appsvc_acme` helper and the account's `acme_local.sh`; renewals reload nginx; certs issued elsewhere are installed to appsvc's paths.
 
 ## 11. Where to look for what
 

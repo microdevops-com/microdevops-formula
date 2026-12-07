@@ -1,6 +1,8 @@
 # 0004. ACME in `nginx_vhost` is a cross-formula dependency
 
-- Status: accepted (moved from WHITEPAPER §10 on 2026-12-05; decided earlier)
+- Status: accepted (moved from WHITEPAPER §10 on 2026-12-05; decided earlier);
+  how issuance runs and the script it calls superseded by
+  [0028](0028-acme-issued-by-appsvc-acme.md)
 - Where: `blocks/nginx_vhost.py`, `lib/web.py`
 
 appsvc accepts

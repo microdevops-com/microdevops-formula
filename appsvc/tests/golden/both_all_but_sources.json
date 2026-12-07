@@ -460,13 +460,17 @@
  ],
  [
   "cmd",
-  "run",
+  "script",
   "appsvc_app_nginx_back_acme",
   {
-   "name": "/opt/acme/home/example_com/verify_and_issue.sh app_back app.example.com",
-   "shell": "/bin/bash",
-   "success_retcodes": [
-    2
+   "name": "salt://appsvc/files/scripts/appsvc_acme/appsvc_acme.py --acme-local /opt/acme/example_com/home/acme_local.sh --cert-base /opt/acme/cert/app_back_app.example.com --reload 'nginx -s reload' --domain app.example.com",
+   "source": "salt://appsvc/files/scripts/appsvc_acme/appsvc_acme.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_acme/appsvc_acme.py --acme-local /opt/acme/example_com/home/acme_local.sh --cert-base /opt/acme/cert/app_back_app.example.com --reload 'nginx -s reload' --domain app.example.com --dry-run"
+    }
    ]
   }
  ],

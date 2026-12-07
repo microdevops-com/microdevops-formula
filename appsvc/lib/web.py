@@ -169,9 +169,16 @@ NGINX_VHOST_KEYS = ("name", "names", "acme_account", "ssl_cert", "ssl_key", "ups
 NGINX_LOG_KEYS = ("access", "error")
 
 
+def acme_cert_base(vhost_name, first_domain, cert_dir=ACME_CERT_DIR):
+    """Prefix of the four cert files appsvc-acme installs (`_cert.cer`,
+    `_key.key`, `_ca.cer`, `_fullchain.cer`); the acme formula's
+    verify_and_issue.sh names them the same (ADR 0028)."""
+    return "{}/{}_{}".format(cert_dir, vhost_name, first_domain)
+
+
 def acme_cert_paths(vhost_name, first_domain, cert_dir=ACME_CERT_DIR):
-    """Return the fullchain/key paths written by acme's verify_and_issue.sh."""
-    base = "{}/{}_{}".format(cert_dir, vhost_name, first_domain)
+    """Return the fullchain/key paths under acme_cert_base."""
+    base = acme_cert_base(vhost_name, first_domain, cert_dir)
     return base + "_fullchain.cer", base + "_key.key"
 
 
