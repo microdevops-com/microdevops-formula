@@ -83,6 +83,10 @@ v1 is in (ADR 0027). Open steps, host checks and questions:
 
 Plan and decisions: [todos/2026-12-04-systemd-timers.md](todos/2026-12-04-systemd-timers.md).
 
+### [ ] `cron`: per-job logs with `{cron_log}`
+
+Plan and decisions: [todos/2026-12-08-cron-logging.md](todos/2026-12-08-cron-logging.md).
+
 ### [ ] Root writes into user-owned directories (follow-up to ADR 0023)
 
 [ADR 0023](decisions/0023-root-never-runs-user-controlled-files.md) stops
