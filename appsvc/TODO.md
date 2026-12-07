@@ -74,9 +74,10 @@ Plan and decisions: [todos/2026-12-03-mysql-rabbitmq-minion_target.md](todos/202
 
 Plan and decisions: [todos/2026-12-04-add-astral-uv.md](todos/2026-12-04-add-astral-uv.md).
 
-### [ ] `docker` block: containers per instance
+### [ ] `docker` block: remaining work
 
-Plan and decisions: [todos/2026-12-04-docker-block.md](todos/2026-12-04-docker-block.md).
+v1 is in (ADR 0027). Open steps, host checks and questions:
+[todos/2026-12-04-docker-block.md](todos/2026-12-04-docker-block.md).
 
 ### [ ] `systemd.jobs`: timer-driven services
 

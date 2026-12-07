@@ -137,7 +137,7 @@ def test_pillar_example_documents_every_key():
     # pillar.example is the key reference: a key the code accepts but the file
     # never mentions (commented or not) is an undocumented feature.
     from appsvc_blocks import cron, dirs, sources
-    from appsvc_lib import core, runtimes, systemd, web
+    from appsvc_lib import core, docker, runtimes, systemd, web
     text = open(os.path.join(os.path.dirname(__file__), "..", "pillar.example")).read()
     keys = set(SETTINGS_KEYS) - {"name", "resolve_cache_ttl"}
     keys |= set(core.FILTER_KEYS) - {"name", "preset"}
@@ -145,7 +145,9 @@ def test_pillar_example_documents_every_key():
                   cron.CRON_KEYS, runtimes.NVM_KEYS, runtimes.PYENV_KEYS, runtimes.ENV_SH_KEYS,
                   runtimes.TOOL_KEYS, systemd.SYSTEMD_KEYS, systemd.SYSTEMD_UNIT_KEYS,
                   web.PHP_POOL_KEYS, web.PHP_LOG_KEYS, web.NGINX_VHOST_KEYS,
-                  web.NGINX_LOG_KEYS, web.LOGROTATE_KEYS):
+                  web.NGINX_LOG_KEYS, web.LOGROTATE_KEYS, docker.DOCKER_KEYS, docker.CONTAINER_KEYS,
+                  docker.REGISTRY_LOGIN_KEYS, docker.ENVIRONMENT_FILE_KEYS, docker.EXEC_KEYS,
+                  docker.CI_REQUEST_KEYS, docker.CI_ENV_FILE_KEYS):
         keys |= set(group)
     missing = sorted(k for k in keys if not re.search(r"\b{}:".format(re.escape(k)), text))
     assert missing == []

@@ -1,0 +1,209 @@
+[
+ [
+  "file",
+  "directory",
+  "appsvc_shop_install_dir",
+  {
+   "name": "/srv/shop",
+   "user": "root",
+   "group": "root",
+   "makedirs": true
+  }
+ ],
+ [
+  "file",
+  "managed",
+  "appsvc_shop_config_nginx_inc",
+  {
+   "name": "/srv/shop/nginx.inc",
+   "user": "root",
+   "group": "root",
+   "mode": "644",
+   "makedirs": true,
+   "contents": "x\n"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_shop_docker_pull_shared",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_docker/appsvc_docker.py pull --config /root/.docker/appsvc/shop/shared",
+   "source": "salt://appsvc/files/scripts/appsvc_docker/appsvc_docker.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_docker/appsvc_docker.py pull --config /root/.docker/appsvc/shop/shared --dry-run"
+    }
+   ],
+   "stdin": "{\"registry_login\": {\"registry\": \"registry.example.com:5001\", \"username\": \"salt\", \"password\": \"s3cret-pw\"}, \"images\": [{\"image\": \"registry.example.com:5001/shop/web:1\", \"pull\": \"missing\"}]}",
+   "stdin_raw_newlines": true,
+   "output_loglevel": "quiet"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_shop_docker_pull_containers_db",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_docker/appsvc_docker.py pull --config /root/.docker/appsvc/shop/containers/db",
+   "source": "salt://appsvc/files/scripts/appsvc_docker/appsvc_docker.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_docker/appsvc_docker.py pull --config /root/.docker/appsvc/shop/containers/db --dry-run"
+    }
+   ],
+   "stdin": "{\"registry_login\": null, \"images\": [{\"image\": \"postgres:16.4\", \"pull\": \"missing\"}]}",
+   "stdin_raw_newlines": true,
+   "output_loglevel": "quiet"
+  }
+ ],
+ [
+  "test",
+  "succeed_without_changes",
+  "appsvc_shop_docker_app_skipped",
+  {
+   "name": "shop-app: ci_deploy_only, left as is by a normal apply - deploy it from CI (_ci_deploy_docker_v1) or with ci_deploy_docker_full: true"
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_shop_docker_app_mark",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_docker/appsvc_docker.py mark --container shop-app",
+   "source": "salt://appsvc/files/scripts/appsvc_docker/appsvc_docker.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_docker/appsvc_docker.py mark --container shop-app --dry-run"
+    }
+   ],
+   "onchanges_any": [
+    {
+     "file": "appsvc_shop_config_nginx_inc"
+    }
+   ]
+  }
+ ],
+ [
+  "docker_container",
+  "running",
+  "appsvc_shop_docker_web",
+  {
+   "name": "shop-web",
+   "image": "registry.example.com:5001/shop/web:1",
+   "networks": [
+    "shop"
+   ],
+   "log_driver": "json-file",
+   "log_opt": {
+    "max-size": "10m"
+   },
+   "port_bindings": [
+    "127.0.0.1:8080:80"
+   ],
+   "restart_policy": "unless-stopped",
+   "require": [
+    {
+     "cmd": "appsvc_shop_docker_pull_shared"
+    },
+    {
+     "file": "appsvc_shop_install_dir"
+    },
+    {
+     "file": "appsvc_shop_config_nginx_inc"
+    }
+   ]
+  }
+ ],
+ [
+  "docker_container",
+  "running",
+  "appsvc_shop_docker_db",
+  {
+   "name": "shop-db",
+   "image": "postgres:16.4",
+   "networks": [
+    "shop"
+   ],
+   "log_driver": "none",
+   "restart_policy": "unless-stopped",
+   "require": [
+    {
+     "cmd": "appsvc_shop_docker_pull_containers_db"
+    },
+    {
+     "file": "appsvc_shop_install_dir"
+    },
+    {
+     "file": "appsvc_shop_config_nginx_inc"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "script",
+  "appsvc_shop_docker_old_delete",
+  {
+   "name": "salt://appsvc/files/scripts/appsvc_docker/appsvc_docker.py delete --container shop-old",
+   "source": "salt://appsvc/files/scripts/appsvc_docker/appsvc_docker.py",
+   "template": "jinja",
+   "cwd": "/var/tmp",
+   "stateful": [
+    {
+     "test_name": "salt://appsvc/files/scripts/appsvc_docker/appsvc_docker.py delete --container shop-old --dry-run"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_shop_docker_old_envfile",
+  {
+   "name": "/etc/appsvc/docker/shop-old.env",
+   "require": [
+    {
+     "cmd": "appsvc_shop_docker_old_delete"
+    }
+   ]
+  }
+ ],
+ [
+  "cmd",
+  "run",
+  "appsvc_shop_cmd_warm",
+  {
+   "name": "true",
+   "shell": "/bin/bash",
+   "require": [
+    {
+     "file": "appsvc_shop_install_dir"
+    },
+    {
+     "file": "appsvc_shop_config_nginx_inc"
+    },
+    {
+     "docker_container": "appsvc_shop_docker_web"
+    },
+    {
+     "docker_container": "appsvc_shop_docker_db"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_shop_logrotate",
+  {
+   "name": "/etc/logrotate.d/appsvc-shop"
+  }
+ ]
+]

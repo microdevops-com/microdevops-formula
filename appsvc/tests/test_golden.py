@@ -21,6 +21,7 @@ import pytest
 from appsvc_lib.core import BLOCKS
 from appsvc_lib.dispatch import dispatch
 from appsvc_lib.plan import Plan, normalize
+from test_block_docker import DOCKER
 from test_dispatch import APP, VM, _settings
 
 GOLDEN = os.path.join(os.path.dirname(__file__), "golden")
@@ -112,6 +113,7 @@ CASES.update({
     "web_php_only": ([("w", WEB)], {"php_fpm"}),
     "web_logrotate_only": ([("w", WEB)], {"logrotate"}),
     "no_rotate": ([("n", NO_ROTATE)], None),
+    "docker_full": ([("shop", DOCKER)], None),
 })
 
 

@@ -179,7 +179,8 @@ that block. Examples include `{file}` and `{binary}` for archive fetching,
 
 ```
 user_and_ssh → install_dir → dirs → pyenv → nvm → tools → env_sh → sources
-  → fetch_source → config_files → venv → php_fpm → commands(pre) → systemd_unit(watch=changed) → commands(post) → cron
+  → fetch_source → config_files → venv → php_fpm → commands(pre) → systemd_unit(watch=changed) → docker
+  → commands(post) → cron
   → nginx_vhost(php_sockets) → logrotate
 ```
 
@@ -194,7 +195,7 @@ an extraction can't restore the vendor's copy over it; `venv` runs after `fetch_
 because `venv.requirements_files` can point at a `requirements.txt` that arrives
 inside the fetched archive, whose contents render time cannot know; `systemd_unit`
 requires successful deployment and pre commands before enabling or starting a
-unit. Post commands depend on all managed units reaching their running state, or, without a kept unit, on everything prepared and changed. `install_dir` is **not** gated on `svc` — a venv-only instance with no
+unit. Post commands depend on all managed units reaching their running state, or, without a kept unit, on everything prepared and changed, and on every container and its `exec` commands. `install_dir` is **not** gated on `svc` — a venv-only instance with no
 `svc` block at all still needs its install dir owned.
 
 **The contract.** Source, config, fetch, runtime and venv state references
@@ -215,6 +216,13 @@ every unit restarts on `watch`) and `dispatch` passes them as
 post commands still render, just without a service-running requisite. Commands deliberately
 do **not** feed the `changed` list; setup commands are not "new binary/config"
 events and should carry their own `unless`/`onlyif` if they need idempotency.
+
+Containers (`docker`, [0027](docs/decisions/0027-docker-block.md)) require
+what the instance prepared and changed, but do not take part in `changed`:
+containers and units don't restart each other. A container is recreated by
+Salt's own diff (image ID, settings) or by the `appsvc_docker` pending
+marker, which `environment_file` and `watch: [config:<key>]` set and which
+survives a failed apply. For `watch`, `config_files` returns `{key: ref}`.
 
 appsvc is no longer archive-only: `fetch_source` (`blocks/fetch.py`) picks between two
 fetch **kinds** via `blocks/fetch.py`'s `fetch_kind` — `archive` (the original download
@@ -328,6 +336,7 @@ for the area you are changing; open items live in `TODO.md`.
 - [0024](docs/decisions/0024-htpasswd-hashed-at-render.md): `auth_basic` manages the whole htpasswd file, hashed (`$6$`) at render.
 - [0025](docs/decisions/0025-web-configs-staged-and-rolled-back.md): nginx vhosts and php-fpm pools are staged, swapped in, tested and rolled back on failure.
 - [0026](docs/decisions/0026-filtered-apply-assumes-the-checkout-exists.md): a filtered apply assumes the checkout exists; writes inside a skipped source are not guarded (won't fix, for now).
+- [0027](docs/decisions/0027-docker-block.md): Docker containers via `docker_container.running`; pulls, credentials and pending replacements by the `appsvc_docker` helper; `ci_deploy_only` containers deploy only by request.
 
 ## 11. Where to look for what
 

@@ -9,6 +9,7 @@ from salt://appsvc/lib/core.py import BLOCKS
 from salt://appsvc/lib/runtimes.py import runtime_plans
 from salt://appsvc/lib/web.py import web_plan
 from salt://appsvc/lib/systemd.py import systemd_plan
+from salt://appsvc/lib/docker.py import docker_plan
 
 from salt://appsvc/blocks/fetch.py import fetch_source
 from salt://appsvc/blocks/venv.py import python_venv
@@ -22,19 +23,22 @@ from salt://appsvc/blocks/config_file.py import config_files
 from salt://appsvc/blocks/php_fpm.py import php_fpm
 from salt://appsvc/blocks/commands.py import run_commands
 from salt://appsvc/blocks/systemd_unit.py import systemd_unit
+from salt://appsvc/blocks/docker.py import docker
 from salt://appsvc/blocks/cron.py import cron
 from salt://appsvc/blocks/nginx_vhost.py import nginx_vhost
 from salt://appsvc/blocks/logrotate.py import logrotate
 
 
-def dispatch(plan, prefix, settings, blocks=None, web=None, units=None):
+def dispatch(plan, prefix, settings, blocks=None, web=None, units=None, containers=None, deploy=None, full=False):
     """Add the selected instance blocks to `plan` and connect their requisites.
 
     Preparation refs gate activation, changed refs also trigger a restart,
     and per-source refs gate commands and config files inside checkouts.
-    Filtered-out blocks contribute no requisites. `web` and `units` are the
-    instance's web_plan and systemd_plan when the caller already built them
-    (lib/build.py, for its cross-instance checks); None builds them here.
+    Filtered-out blocks contribute no requisites. `web`, `units` and
+    `containers` are the instance's web_plan, systemd_plan and docker_plan when
+    the caller already built them (lib/build.py, for its cross-instance
+    checks); None builds them here. `deploy` (a CI deploy request) and `full`
+    (ci_deploy_docker_full) are for the docker block, see blocks/docker.py.
     """
 
     def on(block):
@@ -76,8 +80,10 @@ def dispatch(plan, prefix, settings, blocks=None, web=None, units=None):
         fetch_refs, data_refs = fetch_source(plan, prefix, settings, require=prepared)
         changed += fetch_refs
         prepared += data_refs
+    config_refs = {}
     if on("config"):
-        changed += list(config_files(plan, prefix, settings, source_refs, fetch_refs) or [])
+        config_refs = config_files(plan, prefix, settings, source_refs, fetch_refs) or {}
+        changed += list(config_refs.values())
     if on("venv"):
         changed = list(python_venv(plan, prefix, settings, fetch_refs) or []) + changed
 
@@ -101,12 +107,19 @@ def dispatch(plan, prefix, settings, blocks=None, web=None, units=None):
         if units is None:
             units = systemd_plan(settings.get("systemd"), prefix[-1], settings.get("user"))
         running = systemd_unit(plan, prefix, settings, units, watch=changed, require=prepared)
+    docker_refs = []
+    if on("docker"):
+        if containers is None:
+            containers = docker_plan(settings.get("docker"), prefix[-1], list((settings.get("config") or {}).keys()))
+        docker_refs = docker(plan, prefix, settings, containers, require=prepared + changed,
+                             config_refs=config_refs, deploy=deploy, full=full)
     if on("commands"):
         # A kept unit's _reconcile already requires everything prepared and
         # changed (pre commands included). Without one (no units, only
         # `delete: true`, or systemd filtered out) post commands require those
         # directly, so a failed checkout, config or pre command stops them.
-        post_require = running or prepared + changed
+        # Containers (and their exec commands) are waited for too.
+        post_require = (running or prepared + changed) + docker_refs
         run_commands(plan, prefix, settings, phase="post", require=post_require, refs=refs, skipped=skipped)
 
     if on("cron"):

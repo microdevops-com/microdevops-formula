@@ -91,7 +91,8 @@ def check_config(key, item):
 
 
 def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
-    """Render the instance's config file(s). Returns the list of refs that should trigger a restart when they change.
+    """Render the instance's config file(s). Returns {key: ref}: the refs trigger a restart when they
+    change, and the docker block watches entries by key.
 
     An entry whose `name` lies inside a `sources` target requires that
     source's state (`source_refs`, {key: ref}): otherwise a failed clone still
@@ -108,7 +109,7 @@ def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
     config = settings.get("config", {})
     owner = settings.get("user") or {}
     sid = "_".join(prefix + ["config"])
-    changed = []
+    changed = {}
 
     for key, item in config.items():
         check_config(key, item)
@@ -142,6 +143,6 @@ def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
         if needs:
             kwargs["require"] = needs
 
-        changed.append(plan.add("file.managed", item_id, **kwargs))
+        changed[key] = plan.add("file.managed", item_id, **kwargs)
 
     return changed

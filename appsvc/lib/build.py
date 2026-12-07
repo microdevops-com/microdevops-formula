@@ -22,10 +22,17 @@ from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, PILLAR_MISSING, c
 from salt://appsvc/lib/release.py import expand_release_phase, fetch_target, normalize_osarch
 from salt://appsvc/lib/runtimes.py import RUNTIME_PLACEHOLDERS, runtime_paths
 from salt://appsvc/lib/systemd.py import check_unit_names, systemd_plan
+from salt://appsvc/lib/docker.py import check_ci_request, check_container_names, docker_plan
 from salt://appsvc/lib/web.py import check_web_ownership, web_plan
 from salt://appsvc/lib/dispatch.py import dispatch
 from salt://appsvc/blocks/cron.py import check_cron_identifiers
 from salt://appsvc/lib/plan.py import Plan
+
+# The keys of the appsvc pillar subtree. `_ci_deploy_docker_v1` is the machine
+# interface of a CI deploy (blocks/docker.py), `ci_deploy_docker_full` the
+# operator's: both deploy `ci_deploy_only` containers.
+APPSVC_KEYS = ("instances", "presets", "vars", "filter", "github_token", "_ci_deploy_docker_v1",
+               "ci_deploy_docker_full")
 
 # Phase-1 placeholders (see the main loop).
 PHASE1_PLACEHOLDERS = ("name", "type", "version", "tag", "tag_vstrip", "tag_re", "tag_vstrip_re",
@@ -35,6 +42,8 @@ PHASE1_PLACEHOLDERS = ("name", "type", "version", "tag", "tag_vstrip", "tag_re",
 PHASE2_PLACEHOLDERS = ("install_dir", "exec", "args", "user_name", "user_group", "svc_target", "venv_dir", "home",
                       # filled per systemd unit by lib/systemd.py:systemd_plan
                       "unit", "unit_name",
+                      # filled per docker container by lib/docker.py
+                      "container", "container_name",
                       # filled per vhost / pool by lib/web.py
                       "vhost", "vhost_name", "pool", "pool_name", "php_version") + RUNTIME_PLACEHOLDERS
 # A var can't take any of these names - each has one meaning, the formula's own
@@ -51,6 +60,32 @@ def _cfg(appsvc, key, default=None):
             return default
         pointer = pointer[part]
     return pointer
+
+
+def _deploy_request(request, expanded, docker_plans):
+    """The `deploy` argument of dispatch for a validated CI request, once the
+    instance's settings are expanded: the container must exist, be
+    `ci_deploy_only` and not `delete: true`, docker must be managed, and
+    `environment_file` variables need an `environment_file` to land in."""
+    where = "appsvc:_ci_deploy_docker_v1"
+    instance, key = request["instance"], request["container"]
+    if not ((expanded[instance].get("docker") or {}).get("manage", True)):
+        raise ValueError("{}: instance {!r} has docker.manage: false".format(where, instance))
+    containers = {c["key"]: c for c in docker_plans[instance]}
+    if key not in containers:
+        raise ValueError("{}: instance {!r} has no container {!r} (declared: {})".format(
+            where, instance, key, ", ".join(containers) or "none"))
+    container = containers[key]
+    if not container["ci_deploy_only"]:
+        raise ValueError("{}: container {!r} is not ci_deploy_only: a CI deploy is for those, "
+                         "`state.apply appsvc` deploys the others".format(where, key))
+    if container["delete"]:
+        raise ValueError("{}: container {!r} is `delete: true`, nothing to deploy".format(where, key))
+    if request["has_environment_file"] and not container["environment_file"]:
+        raise ValueError("{}: environment_file given but container {!r} has no environment_file "
+                         "(nowhere to mount it)".format(where, key))
+    return {"container": key, "image": request["image"], "environment": request["environment"],
+            "environment_file_vars": request["environment_file_vars"]}
 
 
 def build_plan(ctx):
@@ -100,6 +135,15 @@ def build_plan(ctx):
     # once, each pointing at its CHANGELOG.md entry - see compat.py.
     check_compat(instances, cfg("presets", {}), appsvc)
     check_layer_keys(instances, cfg("presets", {}))
+    # A misspelled or future top-level key (e.g. _ci_deploy_docker_v2 before it
+    # exists) must fail, not silently deploy nothing.
+    unknown = sorted(str(key) for key in (appsvc if isinstance(appsvc, dict) else {}) if key not in APPSVC_KEYS)
+    if unknown:
+        raise ValueError("appsvc: unknown key(s) {} - allowed: {}".format(", ".join(unknown), ", ".join(APPSVC_KEYS)))
+    deploy_full = cfg("ci_deploy_docker_full", False)
+    if not isinstance(deploy_full, bool):
+        raise ValueError("appsvc:ci_deploy_docker_full must be true or false, got {!r}".format(deploy_full))
+    request = check_ci_request(cfg("_ci_deploy_docker_v1")) if "_ci_deploy_docker_v1" in (appsvc or {}) else None
 
     # Operator-defined placeholders: appsvc:vars is the bottom settings layer, under
     # the preset's and the instance's own `vars` (the later layer silently wins).
@@ -123,6 +167,7 @@ def build_plan(ctx):
         if (instance or {}).get("preset") is not None:
             check_map_key("appsvc:instances:{}: preset".format(instance_name), instance["preset"])
 
+    declared = instances
     gated = {}
     for instance_name, instance in instances.items():
         instance = instance or {}
@@ -150,6 +195,22 @@ def build_plan(ctx):
     filter_spec = parse_filter(cfg("filter", ""))
     selected = select_instances(instances, filter_spec)
     blocks = selected_blocks(filter_spec)
+    # A CI deploy request (`_ci_deploy_docker_v1`) selects its one instance and
+    # the docker block, and nothing else. Each way it could silently deploy
+    # nothing (a green CI job with no container touched) fails here instead.
+    if request is not None:
+        if cfg("filter"):
+            raise ValueError("appsvc:_ci_deploy_docker_v1 cannot be combined with appsvc:filter")
+        if deploy_full:
+            raise ValueError("appsvc:_ci_deploy_docker_v1 cannot be combined with appsvc:ci_deploy_docker_full")
+        if request["instance"] not in (declared or {}):
+            raise ValueError("appsvc:_ci_deploy_docker_v1: instance {!r} is not in appsvc:instances (declared: {})"
+                             .format(request["instance"], ", ".join(sorted(map(str, declared or {}))) or "none"))
+        if request["instance"] not in instances:
+            raise ValueError("appsvc:_ci_deploy_docker_v1: instance {!r} is not applied on this minion "
+                             "(its when_pillar is missing or empty)".format(request["instance"]))
+        selected = {request["instance"]}
+        blocks = {"docker"}
     if not selected and instances:
         log.warning("appsvc:filter %r matched no instances; nothing to apply",
                     cfg("filter", ""))
@@ -164,6 +225,7 @@ def build_plan(ctx):
     # Pass 1: merge + two-phase expand every instance into a fully formatted dict.
     expanded = {}
     unit_plans = {}     # {instance: systemd_plan}, built once per instance
+    docker_plans = {}   # {instance: docker_plan}, likewise
     for instance_name, instance in instances.items():
         preset_name = instance.get("preset")
         preset = load_preset(preset_name) if preset_name else {}
@@ -242,6 +304,8 @@ def build_plan(ctx):
             raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
 
         unit_plans[instance_name] = systemd_plan(settings.get("systemd"), instance_name, settings.get("user"))
+        docker_plans[instance_name] = docker_plan(settings.get("docker"), instance_name,
+                                                  list((settings.get("config") or {}).keys()))
         if no_install_dir:
             check_no_install_dir_used(settings, instance_name, unit_plans[instance_name])
             settings["install_dir"] = None
@@ -251,6 +315,9 @@ def build_plan(ctx):
     # Unit names are host-global: two instances must not manage the same unit.
     # Checked across ALL instances, not just the selected ones.
     check_unit_names(unit_plans)
+    # Container names are host-global too.
+    check_container_names(docker_plans)
+    deploy = _deploy_request(request, expanded, docker_plans) if request is not None else None
     # Cron identifiers share a user's crontab across instances: same rule.
     check_cron_identifiers(expanded)
     # A user in the group that guards another instance's 750 home/install_dir
@@ -273,7 +340,7 @@ def build_plan(ctx):
 
         try:
             dispatch(plan, ["appsvc", instance_name], settings, blocks, web_plans.get(instance_name),
-                     unit_plans[instance_name])
+                     unit_plans[instance_name], docker_plans[instance_name], deploy=deploy, full=deploy_full)
         except ValueError as exc:
             # A block's diagnostic names the entry (commands:<key>: ...); add the instance.
             raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None

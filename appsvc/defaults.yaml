@@ -117,3 +117,14 @@ pyenv:
   build_pkgs: [git, curl, build-essential, libssl-dev, zlib1g-dev, libbz2-dev,
                libreadline-dev, libsqlite3-dev, libncursesw5-dev, xz-utils, tk-dev,
                libxml2-dev, libxmlsec1-dev, libffi-dev, liblzma-dev, libzstd-dev]
+
+docker:
+  manage: true
+  # Merged under every docker.containers.<key> entry (the entry wins).
+  # {container} is the entry's key, {container_name} the resolved container
+  # name. Only these three: an env-file `source` default lives in the code
+  # (a default under environment_file would give every container one).
+  defaults:
+    name: "{name}-{container}"
+    pull: missing
+    restart_policy: unless-stopped

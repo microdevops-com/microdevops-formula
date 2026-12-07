@@ -64,9 +64,33 @@ appsvc:
   #                             # `name: <globs>` / `preset: <globs>` select instances
   #                             # (union); `block: <names>` applies only those blocks:
   #                             # user install_dir dirs pyenv nvm tools shell_env
-  #                             # sources config svc venv php_fpm commands systemd cron
-  #                             # nginx logrotate. Unselected instances are still merged
-  #                             # (scrape collection, unit-name checks) but not applied.
+  #                             # sources config svc venv php_fpm commands systemd docker
+  #                             # cron nginx logrotate. Unselected instances are still
+  #                             # merged (scrape collection, unit-name checks) but not applied.
+
+  # ci_deploy_docker_full: false  # optional, default false. true: a normal apply that also
+  #                             # deploys every `ci_deploy_only: true` container in scope
+  #                             # with its pillar `image` (combine with `filter` to scope
+  #                             # it); the way back to the baseline after a CI deploy.
+  #                             # Given on the CLI:
+  #                             #   pillar='{appsvc: {ci_deploy_docker_full: true}}'
+
+  # _ci_deploy_docker_v1:       # optional, written by CI (never by hand): deploy ONE
+  #                             # `ci_deploy_only` container with the image CI built, and
+  #                             # nothing else (not with `filter` or ci_deploy_docker_full;
+  #                             # the instance must apply on this minion, docker.manage
+  #                             # true, the container ci_deploy_only and not delete).
+  #                             # The image is always pulled. Any other `_`-key fails.
+  #   instance: shop            # required
+  #   container: app            # required: a key of docker.containers
+  #   image: gitlab.example.com:5001/shop/app:feature-x   # required
+  #   environment: {SENTRY_RELEASE: feature-x}   # optional: container env merged UNDER the
+  #                             # pillar's `environment` (the pillar wins; the state
+  #                             # comment names ignored keys). Strings only. NOT for secrets
+  #   environment_file:         # optional: the container needs an `environment_file`
+  #     vars: {API_KEY: "..."}  # the only key; merged under environment_file.vars (the
+  #                             # pillar wins). Strings, no newlines. For CI secrets;
+  #                             # visible in the `pillar=` argument during the run
 
   # vars: {}                    # optional, default none. Placeholders for every
   #                             # instance, under the preset's and the instance's own
@@ -347,6 +371,78 @@ appsvc:
       #     old_worker:
       #       delete: true      # optional, default false: stop, disable and remove the
       #                         # unit (dropping a key from pillar leaves it running)
+
+      # ── docker containers ─────────────────────────────────────────────────────
+      # One docker_container.running per entry; Docker itself and its networks are
+      # installed elsewhere (a missing network fails the container state).
+      # docker:
+      #   manage: true          # optional, default true; false: no containers
+      #   defaults:             # optional: deep-merged under every container (the
+      #                         # container wins); same keys as a container. Shipped
+      #                         # (defaults.yaml): name "{name}-{container}", pull
+      #                         # missing, restart_policy unless-stopped
+      #     registry_login:     # optional: a Docker config dir per distinct credential
+      #                         # (/root/.docker/appsvc/<instance>/shared for this one;
+      #                         # an override gets .../containers/<key>)
+      #       registry: gitlab.example.com:5001   # required with registry_login: the image's host:port
+      #       username: salt    # required with registry_login
+      #       password: "{{ secret('gitlab/shared/registry/salt/password') }}"   # required with registry_login
+      #     networks: [shop]    # networks are created outside the block
+      #     log_driver: json-file   # log_opt without log_driver fails (Salt would set none)
+      #     log_opt: {max-size: 10m, max-file: "5"}
+      #   containers:           # optional, default none. One container per key
+      #                         # ({container} = the key, {container_name} = its name)
+      #     app:
+      #       # appsvc's own keys
+      #       name: "{name}-{container}"   # optional, default shown; [A-Za-z0-9][A-Za-z0-9_.-]*,
+      #                         # unique on the host (all instances)
+      #       pull: missing     # optional, default missing: pull when absent; always: pull
+      #                         # and recreate only when the tag moved. Done by appsvc-docker
+      #       ci_deploy_only: false   # optional, default false: true leaves it alone on a
+      #                         # normal apply (a note says so); only _ci_deploy_docker_v1
+      #                         # and ci_deploy_docker_full deploy it
+      #       delete: false     # optional, default false: true stops and removes it once
+      #                         # (images are not pruned; dropping the key leaves it running)
+      #       watch: [config:nginx_inc]   # optional: recreate when that `config` entry changes
+      #                         # (a pending marker survives failed applies); config only
+      #       exec:             # optional: docker exec after the container state, in order
+      #         preload:
+      #           cmd: ["/app/preload.sh"]   # required: argv, no shell (["sh", "-c", "..."])
+      #           user: www-data   # optional, default the container's user: docker exec -u
+      #           when: on_change   # required: on_change (container created/changed) | always
+      #       environment_file: # optional: a file on the host, bind-mounted read-only
+      #         source: "/etc/appsvc/docker/{container_name}.env"   # optional, default shown
+      #         target: /app/.env   # required: absolute path inside the container
+      #         target_uid: 33  # required: numeric owner uid
+      #         target_mode: "0400"   # optional, default "0400"
+      #         vars:           # optional: KEY: value (no newlines); a change recreates it
+      #           DB_PASSWORD: "{{ secret('shop/prod/postgresql/shop/password') }}"
+      #       registry_login: {...}   # optional: an override gets its own config dir
+      #
+      #       # passed through to docker_container.running (Salt 3006 names, no aliases)
+      #       image: gitlab.example.com:5001/shop/app:master   # required unless delete
+      #       networks: [shop]
+      #       shutdown_timeout: 2100   # optional, default: the container's stop_timeout.
+      #                         # How long a replace/delete waits for the old container
+      #       stop_timeout: 2100
+      #       environment: {APP_ENV: prod}   # str/int/float values; NOT for secrets
+      #       binds: ["{install_dir}/data:/app/data:rw"]   # the env-file bind is appended
+      #       port_bindings: ["127.0.0.1:9000:9000"]
+      #       restart_policy: unless-stopped
+      #       user: www-data    # no default: the image's USER applies
+      #       # The rest, same form as the examples above, each `key: value`:
+      #       #   blkio_weight: blkio_weight_device: cap_add: cap_drop: command:
+      #       #   cpu_group: cpu_period: cpu_shares: cpuset_cpus: cpuset_mems:
+      #       #   device_read_bps: device_read_iops: device_write_bps: device_write_iops:
+      #       #   devices: dns: dns_opt: dns_search: domainname: entrypoint:
+      #       #   extra_hosts: group_add: hostname: ipc_mode: isolation: labels:
+      #       #   links: log_driver: log_opt: mac_address: mem_limit: mem_swappiness:
+      #       #   memswap_limit: network_disabled: network_mode: oom_kill_disable:
+      #       #   oom_score_adj: pid_mode: pids_limit: ports: privileged:
+      #       #   publish_all_ports: read_only: security_opt: shm_size: stdin_open:
+      #       #   stop_signal: storage_opt: sysctls: tmpfs: tty: ulimits: userns_mode:
+      #       #   volume_driver: volumes: volumes_from: working_dir:
+      #       # Not accepted: auto_remove, detach, host_config, lxc_conf, name (appsvc's)
 
       # ── cron ──────────────────────────────────────────────────────────────────
       # cron:                   # optional, default none

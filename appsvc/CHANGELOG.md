@@ -11,6 +11,33 @@ recognises the old shape itself, which says more than a version number could.
 
 ## 0.2
 
+### New: `docker` block (containers)
+
+Additive: `docker.containers.<key>` runs containers with Salt's
+`docker_container.running`; see `pillar.example` and
+[0027](docs/decisions/0027-docker-block.md). Nothing changes for an instance
+without `docker`. Not yet a replacement for every `app.docker` setup: no
+health check, and the gitlab-ci-functions wrapper for `_ci_deploy_docker_v1`
+is still to come.
+
+- Registry credentials live in appsvc's own Docker config directories
+  (`/root/.docker/appsvc/...`), not in `/root/.docker/config.json`; no
+  `docker login` runs.
+- `ci_deploy_only: true` containers are left alone by a normal apply. CI
+  deploys one with `appsvc:_ci_deploy_docker_v1`; an operator returns all of
+  them to the pillar image with `appsvc:ci_deploy_docker_full: true`.
+- Secrets go into `environment_file`, never `environment` (Salt prints the
+  container's environment diff).
+
+### Unknown top-level `appsvc` keys fail the render
+
+`appsvc:` accepts only `instances`, `presets`, `vars`, `filter`,
+`github_token`, `_ci_deploy_docker_v1` and `ci_deploy_docker_full`. Any other
+key (a typo, a leftover) now fails with the list of allowed keys, where it was
+silently ignored. A deploy request with a misspelled key would otherwise
+deploy nothing and report success. Migration: remove or rename the key
+(`globals` is reported earlier, with its own entry below).
+
 ### Internal
 
 - The blocks no longer call pyobjects: they build a plan (`lib/plan.py`) that

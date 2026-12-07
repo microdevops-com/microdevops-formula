@@ -227,3 +227,134 @@ def test_unquoted_preset_override_key_fails_with_a_hint(key):
 def test_unquoted_numeric_instance_key_fails_with_a_hint():
     with pytest.raises(ValueError, match=r'appsvc:instances: invalid key 123, a YAML int - quote it \("123"\)'):
         _build({"instances": {123: PLAIN}})
+
+
+# ── docker: container names, top-level keys, CI deploys ───────────────────────
+
+REG = "registry.example.com:5001"
+DOCK = {"install_dir": "/srv/shop", "cron": {"gc": JOB}, "config": {"inc": {"name": "/srv/shop/a.inc", "contents": "x"}},
+        "docker": {"defaults": {"networks": ["shop"]}, "containers": {
+            "app": {"image": REG + "/shop/app:master", "ci_deploy_only": True,
+                    "environment": {"APP_ENV": "prod"},
+                    "environment_file": {"target": "/app/.env", "target_uid": 33, "vars": {"DB": "pw"}},
+                    "exec": {"x": {"cmd": ["/x"], "when": "on_change"}}},
+            "plain": {"image": "redis:7.4", "ci_deploy_only": False},
+            "dead": {"delete": True, "ci_deploy_only": True},
+            "noenv": {"image": REG + "/shop/noenv:1", "ci_deploy_only": True}}}}
+BLOG = {"install_dir": "/srv/blog", "cron": {"gc": JOB}}
+
+
+def _docker_ids(states):
+    return [entry["id"] for entry in states if "_docker_" in entry["id"]]
+
+
+def _deploy(**request):
+    return {"instances": {"shop": DOCK, "blog": BLOG},
+            "_ci_deploy_docker_v1": dict({"instance": "shop", "container": "app", "image": REG + "/shop/app:x"},
+                                         **request)}
+
+
+def test_container_name_defaults_to_instance_and_key():
+    states = normalize(_build({"instances": {"shop": DOCK}}))
+    by_id = {entry[2]: entry for entry in states}
+    assert by_id["appsvc_shop_docker_plain"][3]["name"] == "shop-plain"
+    assert by_id["appsvc_shop_docker_plain"][3]["networks"] == ["shop"]
+    assert "appsvc_shop_docker_app_skipped" in by_id and "appsvc_shop_docker_app" not in by_id
+
+
+def test_container_names_are_unique_across_all_instances_even_filtered_out():
+    other = {"install_dir": "/srv/o", "docker": {"containers": {"plain": {"image": "x", "name": "shop-plain"}}}}
+    with pytest.raises(ValueError, match=r"shop-plain <- shop:plain, other:plain"):
+        _build({"instances": {"shop": DOCK, "other": other}, "filter": "name: blog"})
+
+
+def test_docker_errors_name_the_instance_and_container():
+    bad = dict(DOCK, docker={"containers": {"app": {"image": "x", "log_opt": {"a": "b"}}}})
+    with pytest.raises(ValueError, match="instance shop: docker.containers.app: `log_opt` without `log_driver`"):
+        _build({"instances": {"shop": bad}})
+
+
+@pytest.mark.parametrize("appsvc, match", [
+    ({"instances": {}, "typo": 1}, r"appsvc: unknown key\(s\) typo - allowed: instances, presets"),
+    ({"instances": {}, "_ci_deploy_docker_v2": {}}, r"unknown key\(s\) _ci_deploy_docker_v2"),
+    ({"instances": {}, "ci_deploy_docker_full": "yes"}, "ci_deploy_docker_full must be true or false"),
+])
+def test_top_level_appsvc_keys_are_checked(appsvc, match):
+    with pytest.raises(ValueError, match=match):
+        _build(appsvc)
+
+
+def test_every_documented_top_level_key_passes():
+    _build({"instances": {}, "presets": {}, "vars": {}, "filter": "", "github_token": "x",
+            "ci_deploy_docker_full": False})
+
+
+def test_full_deploys_ci_only_containers_and_combines_with_filter():
+    full = _docker_ids(_build({"instances": {"shop": DOCK, "blog": BLOG}, "ci_deploy_docker_full": True}))
+    assert "appsvc_shop_docker_app" in full and "appsvc_shop_docker_app_skipped" not in full
+    assert "appsvc_shop_docker_noenv" in full
+    scoped = _build({"instances": {"shop": DOCK, "blog": BLOG}, "ci_deploy_docker_full": True,
+                     "filter": "name: blog"})
+    assert _docker_ids(scoped) == []
+    scoped = _build({"instances": {"shop": DOCK, "blog": BLOG}, "ci_deploy_docker_full": True,
+                     "filter": "name: shop; block: docker"})
+    assert "appsvc_shop_docker_app" in _docker_ids(scoped) and all(e["id"].startswith("appsvc_shop_docker")
+                                                                    or "pull" in e["id"] for e in scoped)
+
+
+def test_valid_ci_request_emits_only_that_containers_states():
+    states = _build(_deploy(environment={"RELEASE": "x"}, environment_file={"vars": {"K": "v"}}))
+    assert _docker_ids(states) == [
+        "appsvc_shop_docker_pull_shared", "appsvc_shop_docker_app_envfile", "appsvc_shop_docker_app_mark",
+        "appsvc_shop_docker_app_replace", "appsvc_shop_docker_app", "appsvc_shop_docker_app_clear",
+        "appsvc_shop_docker_app_exec_x"]
+    assert len(states) == 7                     # no cron, no config, no other instance, no other container
+    by_id = {entry[2]: entry for entry in normalize(states)}
+    assert by_id["appsvc_shop_docker_app"][3]["image"] == REG + "/shop/app:x"
+    assert by_id["appsvc_shop_docker_app"][3]["environment"] == {"APP_ENV": "prod", "RELEASE": "x"}
+    assert by_id["appsvc_shop_docker_app_envfile"][3]["contents"] == "DB=pw\nK=v\n"
+    assert json_images(by_id["appsvc_shop_docker_pull_shared"]) == [{"image": REG + "/shop/app:x", "pull": "always"}]
+
+
+def json_images(entry):
+    import json
+    return json.loads(entry[3]["stdin"])["images"]
+
+
+def test_ci_request_without_variables_needs_no_environment_file():
+    states = _build({"instances": {"shop": DOCK}, "_ci_deploy_docker_v1": {
+        "instance": "shop", "container": "noenv", "image": REG + "/shop/noenv:x"}})
+    assert _docker_ids(states) == ["appsvc_shop_docker_pull_shared", "appsvc_shop_docker_noenv"]
+
+
+def _gone(instance, **extra):
+    return {"instances": {"shop": dict(DOCK, **instance), "blog": BLOG},
+            "_ci_deploy_docker_v1": {"instance": "shop", "container": "app", "image": "i:1"}, **extra}
+
+
+@pytest.mark.parametrize("appsvc, match", [
+    (_deploy(instance="nope"), r"instance 'nope' is not in appsvc:instances \(declared: blog, shop\)"),
+    (_gone({"when_pillar": "no:such"}), "instance 'shop' is not applied on this minion"),
+    (_gone({}, filter="name: shop"), "cannot be combined with appsvc:filter"),
+    (_gone({}, ci_deploy_docker_full=True), "cannot be combined with appsvc:ci_deploy_docker_full"),
+    (_gone({"docker": dict(DOCK["docker"], manage=False)}), "instance 'shop' has docker.manage: false"),
+    (_deploy(container="nope"), r"no container 'nope' \(declared: app, plain, dead, noenv\)"),
+    (_deploy(container="plain"), "container 'plain' is not ci_deploy_only"),
+    (_deploy(container="dead"), "container 'dead' is `delete: true`"),
+    (_deploy(container="noenv", environment_file={"vars": {"K": "v"}}),
+     "environment_file given but container 'noenv' has no environment_file"),
+    (_deploy(image=""), "`image` is required"),
+    (_deploy(environment={"A": 1}), "value must be a string, got int"),
+    (_deploy(environment={"A-B": "x"}), "invalid variable name"),
+    (_deploy(environment_file={"vars": {"A": "x\ny"}}), "newline"),
+    (_deploy(environment_file={"target": "/x"}), "unknown key.*target"),
+    (_deploy(extra=1), "unknown key.*extra"),
+])
+def test_ci_request_failures_each_name_their_cause(appsvc, match):
+    with pytest.raises(ValueError, match=match):
+        _build(appsvc)
+
+
+def test_ci_request_must_be_a_mapping():
+    with pytest.raises(ValueError, match="_ci_deploy_docker_v1 must be a mapping"):
+        _build({"instances": {"shop": DOCK}, "_ci_deploy_docker_v1": None})

@@ -119,7 +119,7 @@ ID_BLOCKS = [
     ("*_pyenv_*", "pyenv"), ("*_nvm_*", "nvm"), ("*_tool_*", "tools"), ("*_tools_*", "tools"),
     ("*_env_sh*", "shell_env"), ("*_source_*", "sources"), ("*_config_*", "config"),
     ("*_venv*", "venv"), ("*_php_fpm_*", "php_fpm"), ("*_cmd_*", "commands"),
-    ("*_systemd_*", "systemd"), ("*_cron_*", "cron"), ("*_nginx*", "nginx"),
+    ("*_systemd_*", "systemd"), ("*_docker_*", "docker"), ("*_cron_*", "cron"), ("*_nginx*", "nginx"),
     ("*_logrotate*", "logrotate"),
 ]
 
@@ -133,8 +133,8 @@ def _block_of(state_id):
 
 def test_full_dispatch_covers_every_block():
     emitted = {_block_of(state_id) for _, state_id in _emit(None)}
-    # not used by either instance; APP's log dirs are all explicit `dirs`
-    assert emitted == set(BLOCKS) - {"pyenv", "venv"}
+    # not used by either instance (docker has its own tests: APP and VM stay as the golden snapshots have them); APP's log dirs are all explicit `dirs`
+    assert emitted == set(BLOCKS) - {"pyenv", "venv", "docker"}
 
 
 @pytest.mark.parametrize("blocks", [None] + [{b} for b in BLOCKS] + [
