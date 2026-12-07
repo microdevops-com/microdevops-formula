@@ -3,7 +3,7 @@
 Run multiple services and applications on one host from a shared formula.
 appsvc can fetch released binaries and scripts, manage Python daemons under
 systemd, and deploy web applications using Git checkouts, language runtimes,
-PHP-FPM pools, nginx vhosts, cron, and log rotation. See [TODO.md](TODO.md)
+PHP-FPM pools, nginx vhosts, cron, and log rotation. See [TODO.md](docs/TODO.md)
 for planned work, including Docker management.
 
 Formerly `binsvc`. appsvc does not include other formulas. The web blocks

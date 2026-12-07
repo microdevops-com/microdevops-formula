@@ -7,7 +7,7 @@ Usually that's the wrong first move. This note records *how* to extend appsvc
 for app-specific management without breaking what the design bought you.
 
 Read [WHITEPAPER.md](../WHITEPAPER.md) first (esp. §3 logic/directives split, §6 the
-`changed`/`watch` contract). For live gaps referenced here, see [TODO.md](../TODO.md).
+`changed`/`watch` contract). For live gaps referenced here, see [TODO.md](TODO.md).
 
 ## The governing principle
 

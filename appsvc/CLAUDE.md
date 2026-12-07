@@ -9,7 +9,7 @@ Keep this file short. It says where things are, not how they work.
 | Pillar keys, defaults, examples | `pillar.example` (every key), `readme.md` |
 | How the code works now | `WHITEPAPER.md` (§3 edge/plan/emit, §4 pipeline, §6 dispatch contract) |
 | Why something is the way it is | `docs/decisions/NNNN-*.md`, one per decision, indexed in WHITEPAPER §10. Read the one for the area you change; don't relitigate without it |
-| Open work | `TODO.md` (open items only), plans in `todos/` |
+| Open work | `docs/TODO.md` (open items only), plans in `docs/todos/` |
 | Operator-facing changes, migrations | `CHANGELOG.md` |
 | Adding a block or app-specific logic | `docs/extending-with-app-blocks.md` |
 

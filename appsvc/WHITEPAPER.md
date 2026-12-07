@@ -5,7 +5,7 @@ way it is, plus the non-obvious mechanics you'd otherwise re-derive from scratch
 Read this before touching `init.sls`, `lib/`, or the building-block contract.
 
 - `readme.md` — how to use it. `pillar.example` — the full pillar shape.
-- `TODO.md` — *live* open concerns / follow-ups.
+- `docs/TODO.md` — *live* open concerns / follow-ups.
 - **This file records *settled* decisions** — don't relitigate the ones listed in §10 (`docs/decisions/`)
   without reading the rationale there first.
 
@@ -308,7 +308,7 @@ fileserver access, since it uses a different file client.
 ## 10. Settled decisions — do not relitigate
 
 One file per decision in [`docs/decisions/`](docs/decisions/). Read the one
-for the area you are changing; open items live in `TODO.md`.
+for the area you are changing; open items live in `docs/TODO.md`.
 
 - [0001](docs/decisions/0001-blocks-as-plans.md): blocks build a plan; pyobjects only emits it.
 - [0002](docs/decisions/0002-github-releases-not-tags.md): GitHub release resolvers read releases, not tags.
@@ -350,4 +350,4 @@ for the area you are changing; open items live in `TODO.md`.
 | How do I add app-specific management (Grafana datasources, etc.)? | `docs/extending-with-app-blocks.md` — generic gap → generic block; app knowledge → preset data; irreducible app logic → a thin app block |
 | Why is `{install_dir}` sometimes a real path, sometimes a template? | §5 — depends which expansion phase |
 | Is it safe to run twice / does it restart unnecessarily? | §6 — restarts are `onchanges`-based off the `changed`/`watch` contract |
-| What's still open / planned? | `TODO.md` |
+| What's still open / planned? | `docs/TODO.md` |

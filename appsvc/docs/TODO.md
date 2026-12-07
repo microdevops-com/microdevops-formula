@@ -2,7 +2,7 @@
 
 Open items only. When an item is done, delete it: git keeps the history, and
 anything worth keeping as a decision goes to `docs/decisions/` (one file per
-decision, indexed in WHITEPAPER §10). Larger plans live in `todos/`; an item
+decision, indexed in WHITEPAPER §10). Larger plans live in `docs/todos/`; an item
 here then only points at its plan.
 
 Status legend: `[ ]` open · `[~]` in progress
@@ -85,7 +85,7 @@ Plan and decisions: [todos/2026-12-04-systemd-timers.md](todos/2026-12-04-system
 
 ### [ ] Root writes into user-owned directories (follow-up to ADR 0023)
 
-[ADR 0023](docs/decisions/0023-root-never-runs-user-controlled-files.md) stops
+[ADR 0023](decisions/0023-root-never-runs-user-controlled-files.md) stops
 root from *executing* user-controlled files and from installing program files
 into a user-controlled chain (`svc` instances). The same class of bug is still
 open where root *writes* into a directory the service user owns: Salt can
