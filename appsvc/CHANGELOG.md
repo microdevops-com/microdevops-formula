@@ -29,6 +29,16 @@ is still to come.
 - Secrets go into `environment_file`, never `environment` (Salt prints the
   container's environment diff).
 
+### `appsvc-activate` tests the current config first
+
+Additive, no pillar change. Before activating a vhost or pool config, the
+helper runs the test (`nginx -t`, `php-fpm<v> -t`) once on the current
+config. A failure that was already there no longer reads as caused by this
+config: the error says so and shows both outputs. A new config that fixes such
+a failure is activated, with a note. nginx's `[warn]` lines are dropped from
+the reported output. See
+[0025](docs/decisions/0025-web-configs-staged-and-rolled-back.md).
+
 ### Unknown top-level `appsvc` keys fail the render
 
 `appsvc:` accepts only `instances`, `presets`, `vars`, `filter`,

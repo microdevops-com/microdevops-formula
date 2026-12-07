@@ -31,7 +31,9 @@ Per vhost and per pool:
    CMD --reload CMD [--dry-run]`:
    - live bytes equal staged bytes and the link (if any) is a symlink to L:
      `changed: false`, no test, no reload;
-   - otherwise it remembers the old bytes (or "absent"), writes the staged
+   - otherwise it runs `--test` once on the current config (the pre-check,
+     added 2026-12-07, see below), remembers the old bytes (or "absent"),
+     writes the staged
      bytes to L atomically (temp file, `644`, `root:root`, `os.replace`),
      creates the link if missing (an existing `E` that is not that symlink
      fails the run before anything is touched), runs `--test`, then
@@ -44,10 +46,17 @@ Per vhost and per pool:
      restores the same way, so a run never leaves an untested L that the next
      run would take as up to date. A restore that fails itself is reported
      as such. Command output is decoded with replacement, so non-UTF-8 bytes
-     cannot raise;
+     cannot raise, and nginx's `[warn]` lines are dropped from it (they
+     would fill the trimmed output and hide the error);
    - `--dry-run` (`test=True`) reports "would activate" or "up to date" and
      touches and runs nothing.
-3. The activation state requires the staged file plus what gates going live
+3. **Pre-check** (2026-12-07): a failing pre-check does not stop the run.
+   If the test of the new config fails too, the error says the config
+   already failed before this change and shows both outputs, so a failure
+   that another vhost, a missing cert or a hand edit caused is not blamed on
+   this file. If the new config passes, it is activated and the comment says
+   it fixed a failure that was there before. `--dry-run` still runs nothing.
+4. The activation state requires the staged file plus what gates going live
    (log directories, htpasswd, ACME issuance), not the rendering.
 
 `php_fpm` pools with `reload: false` keep the test but pass `--reload true`: the
@@ -65,7 +74,15 @@ file goes live and is validated, nothing is reloaded (as before).
 - **`onchanges` / `unless: cmp` on the activation:** the helper deciding itself
   also covers the link and reports correctly under `test=True`.
 
+- **Stopping untouched when the pre-check fails:** blames nothing wrongly,
+  but a broken live file that the new config would fix (a cert that went
+  missing, a path that moved) could then never be fixed by appsvc, only by
+  hand.
+
 ## Consequences
+
+- One more test run per activation (the pre-check); none for an up-to-date
+  file.
 
 - Per-file test and reload: a few extra reloads when several configs change at
   once (before, one per instance for nginx, one per version for php-fpm).

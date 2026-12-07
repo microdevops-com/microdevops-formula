@@ -10,16 +10,22 @@ mode); nothing is installed on the host. ADR 0025.
     appsvc-activate --staged S --live L [--link E] --test CMD --reload CMD [--dry-run]
 
 Up to date (live bytes == staged bytes, and --link, if given, is a symlink to
-L): `changed: false`, no test, no reload. Otherwise the staged bytes are
-written to L atomically (644 root:root), the link is created if missing, then
---test and --reload run via /bin/sh -c. If either fails, or anything else goes
-wrong once L may have been written (an exception included), the old bytes are
-put back (L is removed if it was absent), a link created by this run is
-removed, and the run fails; nothing is reloaded after a restore, the daemon
-still runs the old config. The next run finds live != staged and tries again.
+L): `changed: false`, no test, no reload. Otherwise --test runs once on the
+current config first (the pre-check), then the staged bytes are written to L
+atomically (644 root:root), the link is created if missing, then --test and
+--reload run via /bin/sh -c. A failing pre-check does not stop the run (the
+new config may be what fixes it) but is reported: a later test failure says
+the config already failed before this change, with both outputs, and a
+passing one says the change fixed it. If the test or reload fails, or
+anything else goes wrong once L may have been written (an exception
+included), the old bytes are put back (L is removed if it was absent), a link
+created by this run is removed, and the run fails; nothing is reloaded after
+a restore, the daemon still runs the old config. The next run finds live != staged and tries again.
 If the restore itself fails, the error says so: L may then hold the untested
 config, and the next run would take it as up to date.
 Command output is decoded as UTF-8 with replacement: any bytes are fine.
+nginx's `[warn]` lines are dropped from it (a host's deprecation warnings
+would otherwise fill the trimmed output and hide the error).
 
 Stdout is Salt stateful output, one JSON object and nothing else:
     {"changed": true|false, "comment": "..."}
@@ -35,6 +41,7 @@ import sys
 import tempfile
 
 TRIM = 2000
+WARN = " [warn] "     # nginx: "2026/12/07 13:20:55 [warn] 185762#185762: ..."
 
 
 class Failure(Exception):
@@ -82,7 +89,8 @@ def write_atomic(path, data):
 def run(command):
     log("+ " + command)
     result = subprocess.run(["/bin/sh", "-c", command], capture_output=True)
-    output = (result.stdout + result.stderr).decode("utf-8", errors="replace").strip()
+    output = (result.stdout + result.stderr).decode("utf-8", errors="replace")
+    output = "\n".join(line for line in output.splitlines() if WARN not in line).strip()
     if len(output) > TRIM:
         output = "..." + output[-TRIM:]
     return result.returncode, output
@@ -103,6 +111,10 @@ def activate(staged, live, link, test, reload_cmd, dry_run):
     link_present = bool(link) and link_ok(link, live)
     if old == new and (not link or link_present):
         return False, "{} is up to date".format(live)
+
+    # The pre-check: whether the config already fails the test before this
+    # run touches anything, so a failure below is attributed correctly.
+    pre_code, pre_output = run(test)
 
     created_link = False
 
@@ -132,6 +144,11 @@ def activate(staged, live, link, test, reload_cmd, dry_run):
             created_link = True
         for what, command in (("test", test), ("reload", reload_cmd)):
             code, output = run(command)
+            if code and what == "test" and pre_code:
+                raise Failure("test failed (exit {}), and the config already failed it before this "
+                              "change (exit {})".format(code, pre_code),
+                              "before: {} | with this change: {}".format(pre_output or "no output",
+                                                                         output or "no output"))
             if code:
                 raise Failure("{} failed (exit {})".format(what, code), output or "no output")
     except BaseException as err:
@@ -148,7 +165,9 @@ def activate(staged, live, link, test, reload_cmd, dry_run):
         if not isinstance(err, Exception):
             raise       # KeyboardInterrupt & co. stay what they are, after the restore
         raise Failure("{} for {}, old config restored: {}".format(reason, live, detail)) from err
-    return True, "activated {}{}".format(live, " and linked " + link if created_link else "")
+    fixed = "; it fixes a test failure that was there before (exit {}): {}".format(
+        pre_code, pre_output or "no output") if pre_code else ""
+    return True, "activated {}{}{}".format(live, " and linked " + link if created_link else "", fixed)
 
 
 def stateful(changed, comment):
