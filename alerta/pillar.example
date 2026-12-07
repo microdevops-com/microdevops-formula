@@ -64,6 +64,10 @@ alerta:
     name: alerta
   secret_key: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx # cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 32 | head -n 1
   cli_key: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx # cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 40 | head -n 1
+  nginx:
+    # optional: listen queue for 443, for bursts of many senders at once (default: nginx 511);
+    # keep it <= net.core.somaxconn on the host
+    listen_backlog: 4096
   uwsgi:
     processes: 30
     listen: 1500
