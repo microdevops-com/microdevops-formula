@@ -12,7 +12,7 @@ from salt://appsvc/lib/docker.py import merge_ci, render_env_file
 # replacement of a container whose env file or watched config changed, go
 # through the appsvc-docker script (files/scripts/appsvc_docker), run straight
 # from salt:// by cmd.script like appsvc-unit: `pull` per Docker config
-# directory, `mark` / `replace` / `clear` per container.
+# directory, `mark` / `replace` / `clear` / `restore` per container.
 # A `ci_deploy_only` container is left alone on a normal apply; a CI deploy
 # (`deploy`) or `ci_deploy_docker_full` (`full`) deploys it. `delete: true`
 # stops and removes it once. Containers dropped from pillar are left alone.
@@ -132,9 +132,9 @@ def docker(plan, prefix, settings, containers, require=None, config_refs=None, d
             replace = ("cmd", sid + "_replace")
             run_script(plan, sid + "_replace", SCRIPT,
                        "replace --container {}{}".format(name, timeout),
-                       # Everything the container itself waits for: removing the old
-                       # container when its successor can't be created (a failed pre
-                       # command, dir, config) would leave none running.
+                       # Everything the container itself waits for: stopping the old
+                       # container when its successor can't even be attempted (a failed
+                       # pre command, dir, config) would only make _restore undo it.
                        require=_unique(([mark] if mark else []) + [pull] + ([envfile] if envfile else []) + watch
                                        + require))
         gate = replace or envfile
@@ -143,7 +143,11 @@ def docker(plan, prefix, settings, containers, require=None, config_refs=None, d
                        require=_unique([pull] + ([gate] if gate else []) + require))
         emitted.append(ref)
         if pending:
+            # _replace kept the old container stopped as <name>.appsvc-old: removed once
+            # the new one runs, renamed back and started if Salt failed to create or
+            # start it (Salt checks networks, image and options only then).
             run_script(plan, sid + "_clear", SCRIPT, "clear --container " + name, require=[ref])
+            run_script(plan, sid + "_restore", SCRIPT, "restore --container " + name, onfail=[ref])
 
         previous = None
         for exec_key, item in container["exec"]:

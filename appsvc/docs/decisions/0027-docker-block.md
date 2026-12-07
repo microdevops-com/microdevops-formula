@@ -39,9 +39,12 @@ deploys by calling that state with an image override. Problems found:
     pulls and reports a change only when the image ID moved.
   - `mark` / `replace` / `clear`: a pending-replacement marker in
     `/var/lib/appsvc/docker`, as `appsvc_unit` does for restarts. The env file
-    and `watch: [config:<key>]` sources mark; `replace` stops and removes the
-    container while the marker exists; Salt then creates it; `clear` removes
-    the marker after that succeeded. A failed apply keeps the marker.
+    and `watch: [config:<key>]` sources mark; `replace` stops the container
+    while the marker exists and keeps it, renamed `<name>.appsvc-old`; Salt
+    then creates `<name>`; `clear` removes the kept container and the marker
+    after that succeeded. If Salt fails to create or start it, `restore`
+    (`onfail`) removes the failed one, renames the kept one back and starts
+    it. A failed apply keeps the marker, so the next one retries.
   - `delete`: graceful stop and removal for `delete: true`.
   - Stop timeouts: `shutdown_timeout` when set, else Docker's own (the
     container's `stop_timeout`), as Salt does.
@@ -103,6 +106,13 @@ deploys by calling that state with an image override. Problems found:
   after a failed apply.
 - **A versioned env-file path** (content hash in the path): a hash of secrets
   in a path, plus cleanup of old files.
+- **`replace` removing the old container** (v1 as first built): Salt checks
+  networks, the image and options only when it creates the successor, so a
+  missing network left no container running (found in review, reproduced on
+  a live apply). Salt's own recreation is safe (it creates the new container
+  under a temporary name first), but a pending replacement is ours.
+- **Pre-checking networks and image in `replace`:** covers only the failures
+  we can predict; a port conflict or a bad option would still leave none.
 - **A hash probe inside the container:** needs tools in the image; a probe
   failure would fail deploys.
 - **appsvc fetching secrets itself** (Vault / GitLab API at state render): no
@@ -114,6 +124,14 @@ deploys by calling that state with an image override. Problems found:
   every render of that host. The only stray key found in client repos is
   `globals`, already reported by `compat.py`.
 - `blocks/config_file.config_files` returns `{key: ref}` (for `watch`).
+- During a pending replacement the old container stays stopped until the new
+  one runs (no overlap: ports and names are free for it). If both `<name>`
+  and `<name>.appsvc-old` exist (a restore or clear that itself failed),
+  `replace` fails and asks the operator to remove the wrong one. A kept
+  container keeps its restart policy: a Docker daemon restart in that window
+  can start it.
+  Verified on the dev host: a missing network and a port conflict (created,
+  not started) both restore the old container; the retry replaces it.
 - Verified by an external review: the env file with a numeric `target_uid`
   applies on Salt 3006.25 and 3008.5. Verified on a dev host (Salt 3006,
   Docker 29.1): CI deploys, a moved tag recreates the container, no-op applies

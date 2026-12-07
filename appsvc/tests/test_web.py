@@ -329,3 +329,25 @@ def test_web_ownership_checks_across_instances(blocks, settings, match):
     plans = {name: web_plan(settings, name, blocks) for name in ("first", "second")}
     with pytest.raises(ValueError, match=match):
         check_web_ownership(plans, blocks)
+
+
+def _acme_vhosts(**vhosts):
+    return {"nginx": {"manage": True, "vhosts": {
+        key: dict({"name": key, "upstream": "localhost:80"}, **conf) for key, conf in vhosts.items()}}}
+
+
+def test_two_vhosts_on_one_acme_certificate_record_fail():
+    plans = {"first": web_plan(_acme_vhosts(a={"names": ["a.example.com"], "acme_account": "acc"}), "first"),
+             "second": web_plan(_acme_vhosts(b={"names": ["a.example.com", "b.example.com"],
+                                                 "acme_account": "acc"}), "second")}
+    with pytest.raises(ValueError, match=r"ACME certificate 'a.example.com \(account acc\)' is declared by "
+                                         r"both first:nginx.vhosts.a and second:nginx.vhosts.b"):
+        check_web_ownership(plans)
+
+
+def test_acme_certificate_records_are_per_account_and_main_domain():
+    settings = _acme_vhosts(a={"names": ["a.example.com"], "acme_account": "one"},
+                            b={"names": ["a.example.com"], "acme_account": "two"},
+                            c={"names": ["c.example.com", "a.example.com"], "acme_account": "one"},
+                            d={"names": ["a.example.com"]})
+    check_web_ownership({"app": web_plan(settings, "app")})

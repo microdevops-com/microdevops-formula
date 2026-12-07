@@ -38,6 +38,18 @@ with `success_retcodes: [2]`. Problems:
   3. `--dry-run` runs only `--info` and predicts: no cert, domains changed (a
      set, as acme.sh compares them), renewal due, install settings differ,
      or no change. It doesn't see an early renewal from the CA's ARI hint.
+- **One key type:** every call works on the ECC (`ec-256`) record:
+  `--issue --keylength ec-256`, `--info --ecc`, `--install-cert --ecc`.
+  Without a key length acme.sh's `--info` and `--install-cert` pick the RSA
+  record whenever one exists (`_initpath`), while `--issue` defaults to ECC:
+  on a domain with both records the helper would check one certificate and
+  install the other. Ours come last on the command line, so they win over a
+  `--keylength` in the account's `args`.
+- **One vhost per certificate record:** acme.sh keeps one record per account
+  and main domain (the first of `names`), with one set of install paths. Two
+  vhosts on the host with the same account and first name fail the render
+  (`check_web_ownership`); otherwise each apply would reinstall the cert to
+  the other's paths and renewal would update only the last one.
 - **Contract with the acme formula:** `/opt/acme/<acct>/home/acme_local.sh`
   (acme.sh with the account's home, config, vars and `args`) and acme.sh's
   CLI, instead of `verify_and_issue.sh`'s argument order. Cert paths stay
@@ -60,6 +72,12 @@ with `success_retcodes: [2]`. Problems:
   would never be reissued; nginx would serve a cert without it.
 - **Read the domain conf file directly:** acme.sh stores the reload command
   base64-encoded in its own format; `--info` decodes it and is public CLI.
+- **A pending-reload marker** (retry a failed reload on the next apply): the
+  failing run already fails, and nothing stale is left that a later run
+  would miss. After a reissue the vhost's activation was blocked by the
+  failure, so it runs on the next apply and reloads nginx; after an install
+  to new paths or a reinstall, nginx already holds the same certificate.
+  Reload failures of cron renewals are acme.sh's, not appsvc's.
 - **`--install-cert` on every apply:** rewrites the files and reloads nginx
   every time.
 
@@ -71,6 +89,8 @@ with `success_retcodes: [2]`. Problems:
 - A host whose acme state predates `acme_local.sh` fails the vhost with
   "apply the acme state for this account first".
 - Renewals by `acme.sh --cron` now reload nginx.
+- A domain with only an RSA record (issued by acme.sh before 3.0) gets an
+  ECC certificate issued once (a CA call).
 - Verified on a dev host (acme.sh 3.1.7, Cloudflare DNS account, 2026-12-07):
   a cert with a foreign reload command is installed once, then no change;
   a deleted cert file is reinstalled; an added name is reissued (exit 0) and

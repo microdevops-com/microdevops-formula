@@ -168,7 +168,8 @@ def test_full_deploys_the_ci_container_with_its_pillar_image():
     assert dangling(states) == []
     assert only(states, "app") == [
         "appsvc_shop_docker_app_envfile", "appsvc_shop_docker_app_mark", "appsvc_shop_docker_app_replace",
-        "appsvc_shop_docker_app", "appsvc_shop_docker_app_clear", "appsvc_shop_docker_app_exec_preload",
+        "appsvc_shop_docker_app", "appsvc_shop_docker_app_clear", "appsvc_shop_docker_app_restore",
+        "appsvc_shop_docker_app_exec_preload",
         "appsvc_shop_docker_app_exec_reset"]
     assert ("test", "appsvc_shop_docker_app_skipped") not in states
     env = ("file", "appsvc_shop_docker_app_envfile")
@@ -197,11 +198,15 @@ def test_full_deploys_the_ci_container_with_its_pillar_image():
     clear = kwargs_of(states, "cmd", "appsvc_shop_docker_app_clear")
     assert clear["name"] == SCRIPT + " clear --container shop-app"
     assert clear["require"] == [("docker_container", "appsvc_shop_docker_app")]
+    restore = kwargs_of(states, "cmd", "appsvc_shop_docker_app_restore")
+    assert restore["name"] == SCRIPT + " restore --container shop-app"
+    assert restore["onfail"] == [("docker_container", "appsvc_shop_docker_app")] and "require" not in restore
     stdin = json.loads(kwargs_of(states, "cmd", "appsvc_shop_docker_pull_shared")["stdin"])
     assert {"image": REGISTRY + "/shop/app:master", "pull": "always"} in stdin["images"]
 
 
 def test_without_env_file_or_watch_there_is_no_marker_machinery():
+    # Salt replaces such a container itself (a new one under a temporary name first)
     states = emit()
     assert only(states, "web") == ["appsvc_shop_docker_web"]
     assert only(states, "db") == ["appsvc_shop_docker_db"]
@@ -228,6 +233,7 @@ def test_watch_only_with_config_filtered_out_still_replaces_a_pending_marker():
     assert kwargs_of(states, "cmd", "appsvc_shop_docker_app_replace")["require"] == [
         ("cmd", "appsvc_shop_docker_pull_shared")]
     assert ("cmd", "appsvc_shop_docker_app_clear") in states
+    assert ("cmd", "appsvc_shop_docker_app_restore") in states
 
 
 # ── exec ──────────────────────────────────────────────────────────────────────
@@ -269,7 +275,8 @@ def test_ci_deploy_touches_only_its_container_with_its_image_and_always_pulls():
     assert {state_id for _, state_id in states} == {
         "appsvc_shop_docker_pull_shared", "appsvc_shop_docker_app_envfile", "appsvc_shop_docker_app_mark",
         "appsvc_shop_docker_app_replace",
-        "appsvc_shop_docker_app", "appsvc_shop_docker_app_clear", "appsvc_shop_docker_app_exec_preload",
+        "appsvc_shop_docker_app", "appsvc_shop_docker_app_clear", "appsvc_shop_docker_app_restore",
+        "appsvc_shop_docker_app_exec_preload",
         "appsvc_shop_docker_app_exec_reset"}
     container = kwargs_of(states, "docker_container", "appsvc_shop_docker_app")
     assert container["image"] == REGISTRY + "/shop/app:feature-x"

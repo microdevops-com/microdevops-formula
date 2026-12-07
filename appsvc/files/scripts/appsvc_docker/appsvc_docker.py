@@ -11,6 +11,7 @@ orders the calls; all logic is here.
     appsvc-docker pull    --config DIR [--dry-run]       (JSON on stdin)
     appsvc-docker mark    --container NAME [--dry-run]
     appsvc-docker replace --container NAME [--timeout SECONDS] [--dry-run]
+    appsvc-docker restore --container NAME [--dry-run]
     appsvc-docker clear   --container NAME [--dry-run]
     appsvc-docker delete  --container NAME [--timeout SECONDS] [--dry-run]
 
@@ -31,10 +32,14 @@ change only when the image ID behind the tag moved. Under --dry-run `missing`
 is exact and `always` says it is checked on a real run only.
 
 `mark` records that a container must be recreated (a marker file under
-APPSVC_DOCKER_STATE_DIR, default /var/lib/appsvc/docker); `replace` stops and
-removes the container while the marker exists, and leaves the marker; `clear`
-removes it once the container was created afresh. A failed apply in between
-keeps the marker, so the next apply retries. `delete` removes a container once.
+APPSVC_DOCKER_STATE_DIR, default /var/lib/appsvc/docker). While the marker
+exists, `replace` stops the container and renames it NAME.appsvc-old (the
+old container is kept, not removed), and leaves the marker. Salt then
+creates NAME afresh. `clear`, after that succeeded, removes NAME.appsvc-old
+and the marker. `restore`, run only when Salt failed to create or start NAME
+(a missing network, a port conflict, a bad option), removes the failed NAME,
+renames NAME.appsvc-old back and starts it; the marker stays, so the next
+apply retries. `delete` removes a container once.
 Standard library only.
 """
 
@@ -50,6 +55,7 @@ NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 PULL_MODES = ("missing", "always")
 LOGIN_FIELDS = ("registry", "username", "password")
 HELPER_KEYS = ("credsStore", "credHelpers")
+OLD = ".appsvc-old"     # suffix of a container kept during its replacement
 
 
 class Failure(Exception):
@@ -206,18 +212,52 @@ class Docker:
             self.did("replacement pending")
 
     def replace(self, name, timeout):
+        old = name + OLD
         if not os.path.exists(self.marker(name)):
             self.did("no replacement pending", changed=False)
-        elif not self.exists(name):
+            return
+        current, kept = self.exists(name), self.exists(old)
+        if current and kept:
+            raise Failure("{} and {} both exist: an earlier replacement did not finish; remove the one "
+                          "that should not run".format(name, old))
+        if kept:
+            self.did("{} kept from an earlier run; {} is created afresh".format(old, name), changed=False)
+        elif not current:
             self.did("no container {} to replace".format(name), changed=False)
         elif self.dry_run:
             self.did("would replace {}".format(name))
         else:
-            self.remove(name, timeout)
-            self.did("stopped and removed {} for replacement".format(name))
+            # No --timeout: `docker stop` waits for the container's own StopTimeout.
+            self.docker("stop", *(["-t", str(timeout)] if timeout is not None else []), name)
+            try:
+                self.docker("rename", name, old)
+            except Failure as err:
+                self.docker("start", name)
+                raise Failure("{}; {} started again".format(err, name))
+            self.did("stopped {} and kept it as {} until its replacement runs".format(name, old))
+
+    def restore(self, name):
+        old = name + OLD
+        if not self.exists(old):
+            self.did("no {} to restore".format(old), changed=False)
+        elif self.dry_run:
+            self.did("would restore {} from {}".format(name, old))
+        else:
+            if self.exists(name):
+                self.docker("rm", "-f", name)
+            self.docker("rename", old, name)
+            self.docker("start", name)
+            self.did("restored the old {} (its replacement failed); the replacement stays pending".format(name))
 
     def clear(self, name):
+        old = name + OLD
         marker = self.marker(name)
+        if self.exists(old):
+            if self.dry_run:
+                self.did("would remove {}".format(old))
+            else:
+                self.docker("rm", old)
+                self.did("removed {}".format(old))
         if not os.path.exists(marker):
             self.did("no replacement pending", changed=False)
         elif self.dry_run:
@@ -228,6 +268,13 @@ class Docker:
 
     def delete(self, name, timeout):
         marker = self.marker(name)
+        old = name + OLD
+        if self.exists(old):
+            if self.dry_run:
+                self.did("would remove {}".format(old))
+            else:
+                self.docker("rm", "-f", old)
+                self.did("removed {}".format(old))
         if self.exists(name):
             if self.dry_run:
                 self.did("would remove {}".format(name))
@@ -274,7 +321,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     pull = commands.add_parser("pull", parents=[common])
     pull.add_argument("--config", required=True)
-    for command in ("mark", "replace", "clear", "delete"):
+    for command in ("mark", "replace", "restore", "clear", "delete"):
         sub = commands.add_parser(command, parents=[common])
         sub.add_argument("--container", required=True)
         if command in ("replace", "delete"):
@@ -299,6 +346,8 @@ def main(argv=None):
             docker.mark(args.container)
         elif args.command == "replace":
             docker.replace(args.container, args.timeout)
+        elif args.command == "restore":
+            docker.restore(args.container)
         elif args.command == "clear":
             docker.clear(args.container)
         else:

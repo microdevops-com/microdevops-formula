@@ -45,8 +45,16 @@ elif argv[0] == "stop":
         print("Error: cannot stop " + argv[-1], file=sys.stderr)
         sys.exit(1)
 elif argv[0] == "rm":
-    state["containers"].remove(argv[1])
+    state["containers"].remove(argv[-1])
     save()
+elif argv[0] == "rename":
+    if argv[1] in state.get("fail_rename", []):
+        print("Error: cannot rename " + argv[1], file=sys.stderr)
+        sys.exit(1)
+    state["containers"][state["containers"].index(argv[1])] = argv[2]
+    save()
+elif argv[0] == "start":
+    pass
 else:
     sys.exit(99)
 '''
@@ -268,20 +276,87 @@ def test_mark_dry_run_writes_nothing(env):
     assert not env.marker("shop-app").exists()
 
 
-def test_replace_stops_and_removes_while_the_marker_exists_and_keeps_it(env):
+def test_replace_keeps_the_old_container_while_the_marker_exists_and_keeps_the_marker(env):
     env.state(containers=["shop-app"])
     assert result(env.call("replace", "--container", "shop-app", "--timeout", "2100")) == {
         "changed": False, "comment": "no replacement pending"}
     assert env.calls() == []
     env.call("mark", "--container", "shop-app")
     proc = env.call("replace", "--container", "shop-app", "--timeout", "2100")
-    assert result(proc) == {"changed": True, "comment": "stopped and removed shop-app for replacement"}
-    assert ["stop", "-t", "2100", "shop-app"] in env.calls() and ["rm", "shop-app"] in env.calls()
-    assert env.read_state()["containers"] == [] and env.marker("shop-app").exists()
-    # the container is gone (and not yet recreated): nothing to do, the marker stays for `clear`
+    assert result(proc) == {"changed": True,
+                            "comment": "stopped shop-app and kept it as shop-app.appsvc-old until its replacement runs"}
+    assert ["stop", "-t", "2100", "shop-app"] in env.calls()
+    assert ["rename", "shop-app", "shop-app.appsvc-old"] in env.calls()
+    assert not [c for c in env.calls() if c[0] == "rm"]
+    assert env.read_state()["containers"] == ["shop-app.appsvc-old"] and env.marker("shop-app").exists()
+    # a rerun before Salt created the successor (an apply killed in between): nothing to do
+    assert result(env.call("replace", "--container", "shop-app")) == {
+        "changed": False, "comment": "shop-app.appsvc-old kept from an earlier run; shop-app is created afresh"}
+
+
+def test_replace_without_a_container_does_nothing(env):
+    env.call("mark", "--container", "shop-app")
     assert result(env.call("replace", "--container", "shop-app")) == {
         "changed": False, "comment": "no container shop-app to replace"}
     assert env.marker("shop-app").exists()
+
+
+def test_replace_with_both_the_container_and_a_kept_one_fails(env):
+    env.state(containers=["shop-app", "shop-app.appsvc-old"])
+    env.call("mark", "--container", "shop-app")
+    proc = env.call("replace", "--container", "shop-app")
+    assert proc.returncode == 1
+    assert "shop-app and shop-app.appsvc-old both exist" in result(proc)["comment"]
+    assert env.read_state()["containers"] == ["shop-app", "shop-app.appsvc-old"]
+
+
+def test_a_failed_rename_starts_the_old_container_again(env):
+    env.state(containers=["shop-app"], fail_rename=["shop-app"])
+    env.call("mark", "--container", "shop-app")
+    proc = env.call("replace", "--container", "shop-app")
+    assert proc.returncode == 1 and "cannot rename shop-app" in result(proc)["comment"]
+    assert "shop-app started again" in result(proc)["comment"]
+    assert env.calls()[-1] == ["start", "shop-app"] and env.read_state()["containers"] == ["shop-app"]
+
+
+def test_restore_brings_the_old_container_back_and_keeps_the_marker(env):
+    env.state(containers=["shop-app.appsvc-old", "shop-app"])     # the failed successor exists
+    env.call("mark", "--container", "shop-app")
+    assert result(env.call("restore", "--container", "shop-app", "--dry-run")) == {
+        "changed": True, "comment": "would restore shop-app from shop-app.appsvc-old"}
+    proc = env.call("restore", "--container", "shop-app")
+    assert result(proc) == {"changed": True, "comment": "restored the old shop-app (its replacement failed); "
+                                                        "the replacement stays pending"}
+    assert [c for c in env.calls() if c[0] in ("rm", "rename", "start")] == [
+        ["rm", "-f", "shop-app"], ["rename", "shop-app.appsvc-old", "shop-app"], ["start", "shop-app"]]
+    assert env.read_state()["containers"] == ["shop-app"] and env.marker("shop-app").exists()
+    assert result(env.call("restore", "--container", "shop-app")) == {
+        "changed": False, "comment": "no shop-app.appsvc-old to restore"}
+
+
+def test_restore_when_salt_created_nothing(env):
+    env.state(containers=["shop-app.appsvc-old"])
+    assert result(env.call("restore", "--container", "shop-app"))["changed"] is True
+    assert not [c for c in env.calls() if c[0] == "rm"]
+    assert env.read_state()["containers"] == ["shop-app"]
+
+
+def test_clear_removes_the_kept_container_and_the_marker(env):
+    env.state(containers=["shop-app", "shop-app.appsvc-old"])
+    env.call("mark", "--container", "shop-app")
+    assert result(env.call("clear", "--container", "shop-app", "--dry-run")) == {
+        "changed": True, "comment": "would remove shop-app.appsvc-old; would clear the pending replacement"}
+    assert env.read_state()["containers"] == ["shop-app", "shop-app.appsvc-old"]
+    assert result(env.call("clear", "--container", "shop-app")) == {
+        "changed": True, "comment": "removed shop-app.appsvc-old; replacement cleared"}
+    assert env.read_state()["containers"] == ["shop-app"] and not env.marker("shop-app").exists()
+
+
+def test_delete_also_removes_a_kept_container(env):
+    env.state(containers=["shop-old", "shop-old.appsvc-old"])
+    proc = env.call("delete", "--container", "shop-old")
+    assert result(proc) == {"changed": True, "comment": "removed shop-old.appsvc-old; stopped and removed shop-old"}
+    assert env.read_state()["containers"] == []
 
 
 def test_replace_dry_run_says_would_replace(env):
@@ -333,7 +408,7 @@ def test_delete_dry_run_changes_nothing(env):
 
 @pytest.mark.parametrize("name", ["-x", "a b", "a/b", "../x", "", "a;b"])
 def test_container_names_are_validated(env, name):
-    for command in ("mark", "replace", "clear", "delete"):
+    for command in ("mark", "replace", "restore", "clear", "delete"):
         proc = env.call(command, "--container=" + name)
         assert proc.returncode == 1 and "invalid container name" in result(proc)["comment"]
     assert not env.state_dir.exists() and env.calls() == []

@@ -28,6 +28,9 @@ is still to come.
   them to the pillar image with `appsvc:ci_deploy_docker_full: true`.
 - Secrets go into `environment_file`, never `environment` (Salt prints the
   container's environment diff).
+- A replacement for a changed env file or watched config keeps the old
+  container (stopped, `<name>.appsvc-old`) until the new one runs, and starts
+  it again if Salt can't create the new one.
 
 ### `appsvc-activate` tests the current config first
 
@@ -53,6 +56,10 @@ unchanged. See [0028](docs/decisions/0028-acme-issued-by-appsvc-acme.md).
 - A cert acme.sh already holds under other paths (a vhost moved from the
   legacy `app` formula) is installed to appsvc's paths instead of failing
   `nginx -t`.
+- Certificates are ECC (`ec-256`), whatever the account's `args` say. A
+  domain with only an RSA certificate gets an ECC one issued once.
+- Two vhosts on a host with the same `acme_account` and the same first name
+  fail the render: acme.sh keeps one certificate record for them.
 - **Once per ACME vhost:** the first apply reports "installed the
   certificate" (stores the reload command) and reloads nginx.
 

@@ -25,6 +25,10 @@ args = sys.argv[1:]
 with open(os.path.join(state, "calls"), "a") as f:
     f.write(json.dumps(args) + "\n")
 conf_path = os.path.join(state, "conf.json")
+# Like acme.sh's _initpath: without a key length, an RSA record wins.
+rsa_path = os.path.join(state, "conf_rsa.json")
+if "--ecc" not in args and "--keylength" not in args and os.path.exists(rsa_path):
+    conf_path = rsa_path
 conf = json.load(open(conf_path)) if os.path.exists(conf_path) else None
 def rc(name):
     path = os.path.join(state, name)
@@ -132,7 +136,8 @@ def test_new_certificate_is_issued_with_our_paths_and_reload_command(env):
     proc = env.call("a.example.com", "b.example.com")
     assert proc.returncode == 0, proc.stderr
     assert result(proc) == (True, "issued a certificate for a.example.com, b.example.com")
-    assert env.calls() == [["--issue", "-d", "a.example.com", "-d", "b.example.com"] + ours(env)]
+    assert env.calls() == [["--issue", "-d", "a.example.com", "-d", "b.example.com",
+                            "--keylength", "ec-256"] + ours(env)]
     assert "issue log line" in proc.stderr
 
 
@@ -144,6 +149,7 @@ def test_certificate_not_due_with_our_settings_is_no_change(env):
     changed, comment = result(proc)
     assert not changed and comment == "certificate for a.example.com is up to date, next renewal tomorrow"
     assert [c[0] for c in env.calls()] == ["--issue", "--info"]
+    assert env.calls()[1] == ["--info", "-d", "a.example.com", "--ecc"]
 
 
 def test_certificate_installed_elsewhere_is_installed_to_our_paths(env, tmp_path):
@@ -153,10 +159,21 @@ def test_certificate_installed_elsewhere_is_installed_to_our_paths(env, tmp_path
     assert proc.returncode == 0, proc.stderr
     changed, comment = result(proc)
     assert changed and comment.startswith("installed the certificate for a.example.com: Le_RealCACertPath is ")
-    assert env.calls()[-1] == ["--install-cert", "-d", "a.example.com"] + ours(env)
+    assert env.calls()[-1] == ["--install-cert", "-d", "a.example.com", "--ecc"] + ours(env)
     assert env.conf()["Le_RealFullChainPath"] == env.base + "_fullchain.cer"
     assert "install log line" in proc.stderr and "[warn]" not in proc.stderr
     assert os.path.exists(env.base + "_key.key")
+
+
+def test_an_rsa_record_of_the_same_domain_is_not_used(env, tmp_path):
+    env.stored()
+    (env.state / "conf_rsa.json").write_text(json.dumps(
+        {"Le_Domain": "a.example.com", "Le_Alt": "no", "Le_NextRenewTime": "9999999999",
+         "Le_RealFullChainPath": str(tmp_path / "rsa_fullchain.cer"), "Le_ReloadCmd": ""}))
+    env.set("issue_rc", 2)
+    assert result(env.call()) == (False, "certificate for a.example.com is up to date, next renewal tomorrow")
+    (env.state / "calls").unlink()
+    assert dry(env)[0] is False
 
 
 def test_certificate_without_reload_command_gets_one(env):

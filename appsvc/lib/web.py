@@ -463,6 +463,13 @@ def check_web_ownership(plans, blocks=None):
         if "nginx" in enabled:
             for vhost in plan["vhosts"]:
                 claim("nginx vhost", vhost["name"], "{}:nginx.vhosts.{}".format(instance, vhost["key"]))
+                # acme.sh keeps one certificate record per account and main
+                # domain, with one set of install paths: two vhosts would
+                # reinstall it to their own paths on every apply, and renewal
+                # would update only the last one (ADR 0028).
+                if vhost["acme_account"]:
+                    claim("ACME certificate", "{} (account {})".format(vhost["names"][0], vhost["acme_account"]),
+                          "{}:nginx.vhosts.{}".format(instance, vhost["key"]))
         if "php_fpm" in enabled:
             for pool in plan["pools"]:
                 owner = "{}:php_fpm.pools.{}".format(instance, pool["key"])

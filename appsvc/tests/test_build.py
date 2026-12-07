@@ -307,8 +307,8 @@ def test_valid_ci_request_emits_only_that_containers_states():
     assert _docker_ids(states) == [
         "appsvc_shop_docker_pull_shared", "appsvc_shop_docker_app_envfile", "appsvc_shop_docker_app_mark",
         "appsvc_shop_docker_app_replace", "appsvc_shop_docker_app", "appsvc_shop_docker_app_clear",
-        "appsvc_shop_docker_app_exec_x"]
-    assert len(states) == 7                     # no cron, no config, no other instance, no other container
+        "appsvc_shop_docker_app_restore", "appsvc_shop_docker_app_exec_x"]
+    assert len(states) == 8                     # no cron, no config, no other instance, no other container
     by_id = {entry[2]: entry for entry in normalize(states)}
     assert by_id["appsvc_shop_docker_app"][3]["image"] == REG + "/shop/app:x"
     assert by_id["appsvc_shop_docker_app"][3]["environment"] == {"APP_ENV": "prod", "RELEASE": "x"}

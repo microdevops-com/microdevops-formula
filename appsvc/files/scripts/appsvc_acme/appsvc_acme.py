@@ -15,6 +15,10 @@ BASE_cert.cer, BASE_key.key, BASE_ca.cer and BASE_fullchain.cer; the first
 --domain is the certificate's main domain. CMD is stored as acme.sh's
 reload command, so the nightly `acme.sh --cron` renewal runs it too.
 
+Every call works on the ECC (ec-256) record: --issue gets --keylength ec-256,
+--info and --install-cert get --ecc. A domain with only an RSA record gets an
+ECC certificate issued once.
+
 1. `acme_local.sh --issue` with the domains, the four paths and CMD. acme.sh
    decides: exit 0 issued (installed, CMD run) - a change; exit 2 not due and
    the domains unchanged - step 2; anything else fails.
@@ -45,6 +49,11 @@ import time
 
 TRIM = 2000
 RENEW_SKIP = 2          # acme.sh: not due, domains unchanged
+# One key type in every call: without a key length acme.sh's --info and
+# --install-cert pick the RSA record when one exists, while --issue defaults
+# to ECC. Ours come last, so they also win over a --keylength in the account's args.
+ISSUE_KEY = ["--keylength", "ec-256"]
+SELECT_KEY = ["--ecc"]
 WARN = " [warn] "       # nginx, from the reload command: "2026/12/07 13:20:55 [warn] 185762#185762: ..."
 SUFFIXES = (("Le_RealCertPath", "cert-file", "_cert.cer"),
             ("Le_RealKeyPath", "key-file", "_key.key"),
@@ -92,7 +101,7 @@ def install_args(cert_base, reload_cmd):
 def info(acme_local, domain):
     """The stored domain conf as {key: value} (values decoded by acme.sh);
     empty when acme.sh has no cert for `domain`."""
-    code, output = run([acme_local, "--info", "-d", domain])
+    code, output = run([acme_local, "--info", "-d", domain] + SELECT_KEY)
     if code:
         raise Failure("acme.sh --info failed (exit {}): {}".format(code, trim(output)))
     conf = dict(m.groups() for m in map(INFO_LINE.match, output.splitlines()) if m)
@@ -139,7 +148,7 @@ def apply(acme_local, cert_base, reload_cmd, domains):
     domain_args = []
     for domain in domains:
         domain_args += ["-d", domain]
-    code, output = run([acme_local, "--issue"] + domain_args + install_args(cert_base, reload_cmd))
+    code, output = run([acme_local, "--issue"] + domain_args + ISSUE_KEY + install_args(cert_base, reload_cmd))
     if code == 0:
         return True, "issued a certificate for {}".format(", ".join(domains))
     if code != RENEW_SKIP:
@@ -151,7 +160,7 @@ def apply(acme_local, cert_base, reload_cmd, domains):
     if not drift:
         return False, "certificate for {} is up to date, next renewal {}".format(
             domains[0], conf.get("Le_NextRenewTimeStr", "unknown"))
-    code, output = run([acme_local, "--install-cert", "-d", domains[0]] + install_args(cert_base, reload_cmd))
+    code, output = run([acme_local, "--install-cert", "-d", domains[0]] + SELECT_KEY + install_args(cert_base, reload_cmd))
     if code:
         raise Failure("acme.sh --install-cert failed (exit {}): {}".format(code, trim(output)))
     return True, "installed the certificate for {}: {}".format(domains[0], "; ".join(drift))
