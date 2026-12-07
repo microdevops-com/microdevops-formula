@@ -49,6 +49,7 @@ acme_local_{{ loop.index }}:
   file.managed:
     - name: /opt/acme/{{ acme_acc }}/home/acme_local.sh
     - mode: 0700
+    - show_changes: False  # contents hold the DNS API credentials from pillar vars: never print a diff
     - contents: |
         #!/bin/bash
     {%- if "vars" in acme_params %}
@@ -84,16 +85,6 @@ symlink for backwards compatibility {{ loop.index }}:
     - target: /opt/acme/{{ acme_acc }}/home/verify_and_issue.sh
     - makedirs: True
     - force: True
-
-    {%- set a_loop = loop %}
-    {%- for var_key, var_val in acme_params["vars"].items() %}
-acme_acc_setenv_{{ a_loop.index }}_{{ loop.index }}:
-  environ.setenv:
-    - name: {{ var_key }}
-    - value: "{{ var_val }}"
-    - update_minion: True
-
-    {%- endfor %}
 
     {%- if "chown" in acme_params %}
 acme_chown_{{ loop.index }}:
