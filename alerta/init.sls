@@ -320,7 +320,8 @@ alerta_main_nginx:
 
   {%- endif %}
             server {
-                listen 443 ssl http2;
+                # backlog may be set on one listen per address:port only, so only on the main server block
+                listen 443 ssl http2{% if pillar["alerta"].get("nginx", {}).get("listen_backlog") %} backlog={{ pillar["alerta"]["nginx"]["listen_backlog"] }}{% endif %};
                 server_name {{ pillar["alerta"]["domain"] }};
 
                 include snippets/ssl-params.conf;
