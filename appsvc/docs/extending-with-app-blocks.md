@@ -77,7 +77,7 @@ Alertmanager will want the same `config_dir` / `commands` / INI capabilities).
 
 `dispatch` currently runs a *fixed* block list. App blocks should slot in via
 an app-block registry: run a `grafana` block when `settings` has a `grafana:`
-key (mirroring how nginx/systemd already run on key presence / `manage: true`).
+key (as list blocks run on their entries; readme, "`manage` inconsistency").
 This generalizes — a future `loki:` / `prometheus:` block registers
 identically. Keep it data-driven (key → handler), not a growing `if/elif`
 chain.

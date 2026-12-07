@@ -79,9 +79,6 @@ systemd:
         User: "{user_name}"
         Group: "{user_group}"
 
-nginx:
-  manage: false
-
 # ── Expected usage ─────────────────────────────────────────────────────────────
 # The target list lives in config.yaml. Any local vmagent scrapes it. All keys:
 # pillar.example.

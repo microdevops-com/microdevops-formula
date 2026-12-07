@@ -56,9 +56,6 @@ systemd:
         User: "{user_name}"
         Group: "{user_group}"
 
-nginx:
-  manage: false
-
 # ── Expected usage ─────────────────────────────────────────────────────────────
 # mysqld_exporter needs a MySQL account: by upstream default it reads
 # --config.my-cnf (~/.my.cnf of the user, root here). Any local vmagent scrapes

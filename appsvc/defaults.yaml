@@ -14,9 +14,10 @@ resolve_cache_ttl: 3600
 # /opt/services/{type}/{name} silently.
 
 # Managed Python venv for a Python-based daemon. block runs only when
-# venv.manage is true (like user/nginx). Top-level, not svc.venv - a
-# PyPI-distributed daemon (requirements: [some-exporter]) is a valid instance
-# with no svc block at all. See blocks/venv.py and WHITEPAPER.md §6.
+# venv.manage is true, like user (readme, "`manage` inconsistency").
+# Top-level, not svc.venv - a PyPI-distributed daemon (requirements:
+# [some-exporter]) is a valid instance with no svc block at all. See
+# blocks/venv.py and WHITEPAPER.md §6.
 venv:
   manage: false
   dir: "{install_dir}/venv"
@@ -33,7 +34,7 @@ user:
   name: root
 
 nginx:
-  manage: false
+  manage: true      # no vhosts: nothing; false: hands off (readme, "`manage` inconsistency")
   # Merged under every nginx.vhosts.<vhost> entry (the entry wins), like
   # systemd.defaults - a preset can set logs, a template, ... for all of its
   # vhosts. {vhost} is the entry's key, {vhost_name} the resolved name
@@ -49,6 +50,7 @@ nginx:
 # ("<instance>_<pool>"), {php_version} the pool's version - NOT {version},
 # which is svc.version. slow_* apply only to a pool that sets log.slow.
 php_fpm:
+  manage: true      # no pools: nothing; false: hands off
   defaults:
     log:
       slow_timeout: 10         # seconds, or "5s"/"1m"

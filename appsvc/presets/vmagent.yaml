@@ -78,9 +78,6 @@ systemd:
         User: "{user_name}"
         Group: "{user_group}"
 
-nginx:
-  manage: false
-
 # ── Expected usage ─────────────────────────────────────────────────────────────
 # vmagent collects the `scrape` jobs of every instance on the host that
 # names it in `scrape.vmagent` (the exporter presets default to ["*"]), into

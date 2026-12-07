@@ -189,7 +189,7 @@ def normalize_nginx_vhosts(nginx, instance_name):
     `log.access` / `log.error`, default /var/log/nginx/<name>.*.log), auth_basic (list),
     htpasswd_file|None. Each vhost is merge(nginx.defaults, vhost); then {vhost}
     (the key) is filled in `name`, and {vhost}, {vhost_name} everywhere.
-    ACME cert paths derive from `name` + the first domain.
+    ACME cert paths derive from `name` + the first domain. No vhosts: [].
 
     Raises ValueError on unknown keys (the pre-vhosts top-level shape is
     reported by compat.py), missing/empty `names`, not exactly one
@@ -198,8 +198,7 @@ def normalize_nginx_vhosts(nginx, instance_name):
     nginx = nginx or {}
     vhosts = nginx.get("vhosts")
     if not vhosts:
-        raise ValueError("instance {!r}: nginx.manage is true but nginx.vhosts is empty"
-                         .format(instance_name))
+        return []
     if not isinstance(vhosts, dict):
         raise ValueError("nginx.vhosts must be a keyed map, got {!r}".format(vhosts))
 
@@ -425,10 +424,12 @@ def web_plan(settings, instance_name, blocks=None):
         return {"vhosts": [], "pools": [], "rotation": None, "log_dirs": []}
     rotation = settings.get("logrotate") or {} if "logrotate" in enabled else {}
     rotate = "logrotate" in enabled and rotation.get("manage", True)
-    # Empty unless nginx or rotation is selected, so `manage` alone decides.
+    # Empty unless nginx or rotation is selected. nginx and php_fpm go by
+    # their lists (vhosts, pools); `manage: false` is "hands off" (readme,
+    # "`manage` inconsistency").
     nginx = settings.get("nginx") or {} if "nginx" in enabled or rotate else {}
     vhosts = []
-    if nginx.get("manage"):
+    if nginx.get("manage", True):
         vhosts = normalize_nginx_vhosts(nginx, instance_name)
 
     user = settings.get("user") or {}
@@ -436,7 +437,7 @@ def web_plan(settings, instance_name, blocks=None):
     group = user.get("group", name)
     php = settings.get("php_fpm") or {}
     pools = []
-    if "php_fpm" in enabled or (vhosts and "nginx" in enabled) or rotate:
+    if php.get("manage", True) and ("php_fpm" in enabled or (vhosts and "nginx" in enabled) or rotate):
         pools = normalize_php_pools(php.get("pools"), instance_name, name, group, php.get("defaults"))
 
     return {

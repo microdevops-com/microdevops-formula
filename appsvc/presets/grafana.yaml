@@ -68,10 +68,8 @@ systemd:
         Group: "{user_group}"
         WorkingDirectory: "{install_dir}"
 
-# Enable per instance with nginx.manage: true and
-# nginx.vhosts.<key>: {names: [...], upstream: "127.0.0.1:3000", acme_account: ...}.
-nginx:
-  manage: false
+# A vhost per instance: nginx.vhosts.<key>: {names: [...], upstream: "127.0.0.1:3000",
+# acme_account: ...}.
 
 # ── Expected usage ─────────────────────────────────────────────────────────────
 # All keys: pillar.example.
@@ -85,7 +83,6 @@ nginx:
 #         # every run. Omit to keep Grafana's own. A secret.
 #         admin_password: "{pillar:grafana:admin_password}"
 #       nginx:
-#         manage: true
 #         vhosts:
 #           grafana:
 #             upstream: "127.0.0.1:3000"

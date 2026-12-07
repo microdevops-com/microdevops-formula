@@ -60,9 +60,6 @@ systemd:
         User: "{user_name}"
         Group: "{user_group}"
 
-nginx:
-  manage: false
-
 # ── Expected usage ─────────────────────────────────────────────────────────────
 # The preset scrapes redis://localhost:6379 (redis_exporter's default), and any
 # local vmagent scrapes it. All keys: pillar.example.

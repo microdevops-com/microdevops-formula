@@ -57,9 +57,6 @@ systemd:
         User: "{user_name}"
         Group: "{user_group}"
 
-nginx:
-  manage: false
-
 # ── Expected usage ─────────────────────────────────────────────────────────────
 # The preset is complete; an instance needs only `preset`. Keys set here are
 # merged over this file. All keys: pillar.example.
@@ -79,7 +76,6 @@ nginx:
 #         args:                 # merged by flag name: the preset's storageDataPath
 #           - httpListenAddr: "127.0.0.1:9438"   # and retentionPeriod stay
 #       nginx:
-#         manage: true
 #         vhosts:
 #           public:             # ACME DNS account from the acme state
 #             upstream: "127.0.0.1:9438"

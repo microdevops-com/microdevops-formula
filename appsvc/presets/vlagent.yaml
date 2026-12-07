@@ -64,9 +64,6 @@ systemd:
         User: "{user_name}"
         Group: "{user_group}"
 
-nginx:
-  manage: false
-
 # ── Expected usage ─────────────────────────────────────────────────────────────
 # The preset ships to vlserver on 127.0.0.1:9428; point remoteWrite.url
 # elsewhere for a remote one. All keys: pillar.example.

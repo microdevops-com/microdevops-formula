@@ -61,9 +61,6 @@ systemd:
         User: "{user_name}"
         Group: "{user_group}"
 
-nginx:
-  manage: false
-
 # ── Expected usage ─────────────────────────────────────────────────────────────
 # The preset is complete, and any local vmagent scrapes it. All keys:
 # pillar.example.

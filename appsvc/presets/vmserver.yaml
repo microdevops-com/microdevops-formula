@@ -71,9 +71,6 @@ systemd:
         User: "{user_name}"
         Group: "{user_group}"
 
-nginx:
-  manage: false
-
 # ── Expected usage ─────────────────────────────────────────────────────────────
 # The preset is complete; an instance needs only `preset`. All keys:
 # pillar.example.

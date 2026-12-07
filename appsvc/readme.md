@@ -249,6 +249,38 @@ What still breaks it, so check:
 
 Without a mapping, appsvc leaves the directory mode unmanaged.
 
+## `manage` inconsistency
+
+Every instance is `merge(defaults.yaml, vars, preset, instance)`, one shape:
+after the merge the code can't tell a key the operator wrote from a default.
+So `manage` doesn't mean "this block is in pillar". Its default differs by
+kind of block:
+
+- **Blocks driven by a list**: `systemd.units`, `docker.containers`,
+  `nginx.vhosts`, `php_fpm.pools`. The entries decide; no entries, nothing is
+  rendered. `manage` defaults to `true` and `manage: false` only means "hands
+  off": nothing is rendered even with entries (also a preset's). `nvm`/`pyenv`
+  (`versions`), `config`, `commands`, `cron`, `dirs` have no `manage` at all,
+  only their entries.
+- **Single-resource blocks**: `user`, `venv`. Their defaults alone describe a
+  real resource (`user.name: root`, `venv.dir: {install_dir}/venv`), so only
+  an explicit `manage: true` creates or changes it. Default `false`.
+- **`logrotate`**: `manage` defaults to `true` with nothing to list: every
+  instance gets `/etc/logrotate.d/appsvc-<name>` composed from its pool and
+  vhost logs, or a `file.absent` that removes a stale one. `manage: false`
+  drops both.
+
+Rejected: "the block is managed when the instance (or its preset) has the
+key", with `defaults.yaml` holding only the block's default behavior.
+Recording which layer set a key is cheap; the rule itself is not:
+
+- A preset is a layer too. A preset with a `user:` section would manage a user
+  for every instance using it, and opting out would need `manage: false`
+  again.
+- It is implicit: `venv: {pip_args: ...}` would build a venv, and `venv: {}`
+  would be the way to ask for one.
+- `logrotate` needs to run without being mentioned, to remove a stale file.
+
 ## Building blocks (`blocks/*.py`)
 
 | block | settings key | does |
@@ -267,10 +299,10 @@ Without a mapping, appsvc leaves the directory mode unmanaged.
 | `sources` | `sources` | git checkouts from a keyed map: `git.latest` by default, `git.cloned` (clone if missing, never update) with `once: true`. `target` must be absolute after expansion (use `{home}`, not `~`). `force_reset` is **not** defaulted: a dirty tree fails loud instead of being discarded. Returns per-key refs; a change restarts the service (`changed` contract) and gates `commands.onchanges` |
 | `commands` | `commands` | run ordered one-shot commands; `phase: pre\|post` controls before/after service start (default post; a post command waits for the units' activation, or, in an instance without a kept unit, for the checkouts, config and pre commands, so a failed one stops it), `when_set` gates on a truthy value in the merged `vars`, `stdin` supports secrets, `onchanges: [sources:<key>]` (or `[sources]`) runs the command only when that source changed (see the trap in `pillar.example`). Commands run as the instance user (`user.name`, like `sources`); `runas: root` or another account overrides it |
 | `cron` | `cron` | crontab entries from a keyed map (`schedule` = five fields or one `@special`, `cmd`, `user` default the instance user, `comment`, `disabled`, `absent`), tagged with identifier `appsvc_<instance>_<key>`. Removing an entry from pillar does NOT remove it from the crontab. Set `absent: true` to remove by identifier, including special schedules. A `schedule` on an absent entry selects only the kind of job: an `@special` removes just that special job, five fields remove the ordinary job whatever its time fields (Salt's `cron.absent` matches by identifier, not by time) |
-| `php_fpm` | `php_fpm` | php-fpm **pools only** (never installs PHP) from the keyed map `php_fpm.pools`: one `/etc/php/<ver>/fpm/pool.d/<name>.conf` per pool (`version` is required and must be a quoted string; `name`, `user`/`group`, `listen`, `listen_*`, `log.error` (`php_admin_value[error_log]`), `log.slow` (php-fpm `slowlog`, with `log.slow_timeout` default 10 seconds - or a `"5s"`/`"1m"` string - and `log.slow_trace_depth` default 0; both used only with `log.slow`), raw `config` lines). `php_fpm.defaults` is merged under every pool (the pool wins), with `{pool}` (key), `{pool_name}` (resolved name, default `<instance>_<key>`) and `{php_version}` filled in; `defaults.yaml` carries the slowlog tuning there. The pool is rendered to `/etc/appsvc/staged/<live path>`, then `appsvc-activate` (`<key>_activate`) copies it live, runs `php-fpm<ver> -t` and `systemctl reload php<ver>-fpm`, and restores the old file if either fails (`reload: false` keeps the test and skips the reload; [ADR 0025](docs/decisions/0025-web-configs-staged-and-rolled-back.md)). Removing a pool from pillar does NOT delete its file. The pool plan supplies `{pool_key: socket}` to nginx templates. No-op without pools |
+| `php_fpm` | `php_fpm` | php-fpm **pools only** (never installs PHP) from the keyed map `php_fpm.pools`: one `/etc/php/<ver>/fpm/pool.d/<name>.conf` per pool (`version` is required and must be a quoted string; `name`, `user`/`group`, `listen`, `listen_*`, `log.error` (`php_admin_value[error_log]`), `log.slow` (php-fpm `slowlog`, with `log.slow_timeout` default 10 seconds - or a `"5s"`/`"1m"` string - and `log.slow_trace_depth` default 0; both used only with `log.slow`), raw `config` lines). `php_fpm.defaults` is merged under every pool (the pool wins), with `{pool}` (key), `{pool_name}` (resolved name, default `<instance>_<key>`) and `{php_version}` filled in; `defaults.yaml` carries the slowlog tuning there. The pool is rendered to `/etc/appsvc/staged/<live path>`, then `appsvc-activate` (`<key>_activate`) copies it live, runs `php-fpm<ver> -t` and `systemctl reload php<ver>-fpm`, and restores the old file if either fails (`reload: false` keeps the test and skips the reload; [ADR 0025](docs/decisions/0025-web-configs-staged-and-rolled-back.md)). Removing a pool from pillar does NOT delete its file. The pool plan supplies `{pool_key: socket}` to nginx templates. No pools, or `php_fpm.manage: false`, renders nothing |
 | `systemd_unit` | `systemd` | one `/etc/systemd/system/<name>.service` per key of the keyed map `systemd.units`, each merged over `systemd.defaults` (`{Unit,Service,Install}` + `name`, default `"appsvc_{name}_{unit}"`; bundled presets pin `name: "appsvc_{name}"` on their `main` unit). Every kept unit is enabled & (re)started by `appsvc-unit` (see below) and restarts on `watch` changes; `delete: true` stops, disables and removes a unit once, while a unit dropped from pillar is left alone. `{unit}` (key) and `{unit_name}` (resolved name) work inside a unit. Unit names must be unique across all instances, `.service` only, no `@`, no distro names (`nginx`, `php*-fpm`, ...). `scope: user` makes it a user unit (see below). No units, or `systemd.manage: false`, renders nothing |
 | `logrotate` | `logrotate` (optional tunables) | one `/etc/logrotate.d/appsvc-<instance>` composed from the logs the pillar already declares: every php pool `log.error`/`log.slow` (one stanza per PHP version, `postrotate` php-fpm's `reopenlogs` helper) and every vhost `log.access`/`log.error` (`postrotate nginx -s reopen`). Paths matching `logrotate.skip` (default `/var/log/nginx/*.log`, which the distro's nginx config already rotates) are left out, because logrotate aborts on a log listed by two configs; a path declared twice in managed appsvc rotation files fails the render. Validated with `logrotate -d` before install; removed when no log remains. Defaults: daily, rotate 31, compress + delaycompress, `create 640 <user> <group>`. `logrotate.manage: false` disables |
-| `nginx_vhost` | `nginx` | one vhost per key of `nginx.vhosts` (keyed map): built-in reverse proxy (`upstream`) or a custom jinja `template` (+ `vars`, and `php_fpm_sockets` in its context), optional per-vhost TLS and basic auth (`auth_basic` makes `/etc/nginx/htpasswd/<name>` hold exactly the listed users, hashed `$6$` at render; removing the list removes the file); `nginx.defaults` is merged under every vhost (the vhost wins), with `{vhost}` (key) and `{vhost_name}` (resolved name) filled in; logs under `log.access`/`log.error` (default `nginx.defaults.log` in `defaults.yaml`: `/var/log/nginx/{vhost_name}.{access,error}.log`; a template still sees them as `access_log`/`error_log`); ACME issuance per vhost (`appsvc-acme`, `<key>_acme`, [ADR 0028](docs/decisions/0028-acme-issued-by-appsvc-acme.md)); each vhost is rendered to `/etc/appsvc/staged/<live path>`, then `appsvc-activate` (`<key>_activate`) copies it live, links `sites-enabled`, runs `nginx -t` and `nginx -s reload`, and restores the old file and link if either fails ([ADR 0025](docs/decisions/0025-web-configs-staged-and-rolled-back.md)) - no-op unless `nginx.manage` |
+| `nginx_vhost` | `nginx` | one vhost per key of `nginx.vhosts` (keyed map): built-in reverse proxy (`upstream`) or a custom jinja `template` (+ `vars`, and `php_fpm_sockets` in its context), optional per-vhost TLS and basic auth (`auth_basic` makes `/etc/nginx/htpasswd/<name>` hold exactly the listed users, hashed `$6$` at render; removing the list removes the file); `nginx.defaults` is merged under every vhost (the vhost wins), with `{vhost}` (key) and `{vhost_name}` (resolved name) filled in; logs under `log.access`/`log.error` (default `nginx.defaults.log` in `defaults.yaml`: `/var/log/nginx/{vhost_name}.{access,error}.log`; a template still sees them as `access_log`/`error_log`); ACME issuance per vhost (`appsvc-acme`, `<key>_acme`, [ADR 0028](docs/decisions/0028-acme-issued-by-appsvc-acme.md)); each vhost is rendered to `/etc/appsvc/staged/<live path>`, then `appsvc-activate` (`<key>_activate`) copies it live, links `sites-enabled`, runs `nginx -t` and `nginx -s reload`, and restores the old file and link if either fails ([ADR 0025](docs/decisions/0025-web-configs-staged-and-rolled-back.md)). No vhosts, or `nginx.manage: false`, renders nothing |
 
 #### Python for managed venvs
 

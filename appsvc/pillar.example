@@ -307,6 +307,7 @@ appsvc:
 
       # ── php-fpm pools (PHP itself is installed elsewhere) ─────────────────────
       # php_fpm:
+      #   manage: true          # optional, default true; false: no pools (also a preset's)
       #   defaults: {}          # optional: merged under every pool (the pool wins)
       #   pools:                # optional, default none. One pool.d file per key;
       #     web:                # staged, tested and reloaded per pool (ADR 0025)
@@ -460,7 +461,7 @@ appsvc:
 
       # ── nginx vhosts (nginx itself is installed elsewhere) ────────────────────
       # nginx:
-      #   manage: false         # optional, default false; true manages the vhosts
+      #   manage: true          # optional, default true; false: no vhosts (also a preset's)
       #   defaults:             # optional: merged under every vhost (the vhost wins)
       #     log:
       #       access: "/var/log/nginx/{vhost_name}.access.log"   # default shown
@@ -594,7 +595,6 @@ appsvc:
               pm = dynamic
               pm.max_children = 20
       nginx:
-        manage: true
         vhosts:
           backend:
             names: [shop.example.com]

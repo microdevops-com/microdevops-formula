@@ -96,15 +96,18 @@ def test_nginx_vhosts_upstream_xor_template_and_vars_need_template():
         _norm({"w": _vh(vars={"a": 1})})
 
 
-def test_nginx_vhosts_reject_bad_key_name_unknown_key_and_empty():
+def test_nginx_vhosts_reject_bad_key_name_and_unknown_key():
     with pytest.raises(ValueError, match="invalid key"):
         _norm({"bad key": _vh()})
     with pytest.raises(ValueError, match="invalid `name`"):
         _norm({"w": _vh(name="a/b")})
     with pytest.raises(ValueError, match="unknown key"):
         _norm({"w": _vh(bogus=1)})
-    with pytest.raises(ValueError, match="vhosts is empty"):
-        normalize_nginx_vhosts({"manage": True}, "app")
+
+
+def test_no_vhosts_is_no_vhosts():
+    assert normalize_nginx_vhosts({}, "app") == []
+    assert normalize_nginx_vhosts({"vhosts": {}}, "app") == []
 
 
 def test_nginx_vhost_log():
@@ -306,6 +309,43 @@ def test_logrotate_rejects_bad_options(conf):
 def test_logrotate_relative_path_raises():
     with pytest.raises(ValueError, match="absolute"):
         logrotate_plan({}, [_pool("a", "8.3", "log/a.log")], [], "u", "u")
+
+
+def _with_defaults(instance):
+    return merge(_repo_defaults(), instance)
+
+
+def test_vhosts_and_pools_are_managed_without_a_manage_key():
+    plan = web_plan(_with_defaults({"nginx": {"vhosts": {"web": _vh()}},
+                                    "php_fpm": {"pools": {"fpm": {"version": "8.3"}}}}), "app")
+    assert [v["key"] for v in plan["vhosts"]] == ["web"]
+    assert [p["key"] for p in plan["pools"]] == ["fpm"]
+
+
+@pytest.mark.parametrize("block", ["nginx", "php_fpm"])
+def test_manage_false_is_hands_off_even_with_entries(block):
+    instance = {"nginx": {"vhosts": {"web": _vh()}}, "php_fpm": {"pools": {"fpm": {"version": "8.3"}}}}
+    instance[block]["manage"] = False
+    plan = web_plan(_with_defaults(instance), "app")
+    assert plan["vhosts" if block == "nginx" else "pools"] == []
+    assert plan["pools" if block == "nginx" else "vhosts"] != []
+
+
+def test_no_vhosts_and_no_pools_plan_nothing():
+    plan = web_plan(_with_defaults({}), "app")
+    assert plan["vhosts"] == [] and plan["pools"] == [] and plan["log_dirs"] == []
+
+
+def test_defaults_manage_list_blocks_and_not_single_resources():
+    # readme, "`manage` inconsistency": a block driven by a list (or logrotate)
+    # is on by default and does nothing without entries; a single-resource
+    # block's defaults describe a real resource, so it needs manage: true.
+    defaults = _repo_defaults()
+    assert {b: defaults[b]["manage"] for b in ("nginx", "php_fpm", "systemd", "docker", "logrotate")} == \
+        dict.fromkeys(("nginx", "php_fpm", "systemd", "docker", "logrotate"), True)
+    assert {b: defaults[b]["manage"] for b in ("user", "venv")} == {"user": False, "venv": False}
+    assert sorted(b for b, v in defaults.items() if isinstance(v, dict) and "manage" in v) == \
+        ["docker", "logrotate", "nginx", "php_fpm", "systemd", "user", "venv"]
 
 
 def test_unrelated_filter_does_not_plan_php():
