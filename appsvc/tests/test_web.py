@@ -337,7 +337,7 @@ def test_no_vhosts_and_no_pools_plan_nothing():
 
 
 def test_defaults_manage_list_blocks_and_not_single_resources():
-    # readme, "`manage` inconsistency": a block driven by a list (or logrotate)
+    # docs/usage/readme.md, "`manage` inconsistency": a block driven by a list (or logrotate)
     # is on by default and does nothing without entries; a single-resource
     # block's defaults describe a real resource, so it needs manage: true.
     defaults = _repo_defaults()

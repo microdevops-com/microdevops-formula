@@ -95,6 +95,6 @@ the OS `python3 -m venv` + pip.
    and pillar shape.
 2. `uv` block (+ placeholder, filter block name, tests).
 3. `venv.installer: uv` in the venv helper (+ tests).
-4. Docs: pillar.example, readme block table, CHANGELOG.
+4. Docs: pillar.example, docs/usage/blocks.md, CHANGELOG.
 5. Migrate one pyenv instance on a dev host; compare.
 6. Later: deprecate pyenv in docs; remove once nothing uses it.

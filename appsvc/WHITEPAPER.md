@@ -4,7 +4,7 @@ Short orientation for maintainers (human or model): *why* `appsvc` is shaped the
 way it is, plus the non-obvious mechanics you'd otherwise re-derive from scratch.
 Read this before touching `init.sls`, `lib/`, or the building-block contract.
 
-- `readme.md` — how to use it. `pillar.example` — the full pillar shape.
+- `readme.md` — what appsvc is. `docs/usage/` — how to use it. `pillar.example` — the full pillar shape.
 - `docs/TODO.md` — *live* open concerns / follow-ups.
 - **This file records *settled* decisions** — don't relitigate the ones listed in §10 (`docs/decisions/`)
   without reading the rationale there first.
@@ -23,7 +23,7 @@ instance names an optional **preset** (a bundled type config — "this is a
 vlserver") plus per-instance overrides. For each instance, appsvc
 merges formula defaults, preset, and instance settings. It expands placeholders
 against the instance's identity and paths, then emits states for the applicable
-blocks. The [operator reference](readme.md#building-blocks-blockspy) lists the
+blocks. The [operator reference](docs/usage/blocks.md) lists the
 blocks, their inputs, and their change triggers.
 
 ## 3. Core decision: logic is plain Python, Salt is a thin edge
@@ -67,6 +67,27 @@ blocks share, what `build`/`dispatch` need, and `core` ([ADR 0022](docs/decision
   block depends on the factories pyobjects injects (those exist only for state
   modules that load on the *rendering* host, which under salt-ssh may lack the
   binary a module's `__virtual__` needs: `crontab`, `git`).
+
+### The `lib/` modules
+
+Pure functions over plain dicts, one module per area:
+
+| module | holds |
+|---|---|
+| `lib/core.py` | placeholder expansion, deep merge, scrape collection, the apply filter, user home, home/install_dir permissions + the isolation check, keyed-map key checks, source containment (`sources_containing`), `svc.args` merge/join |
+| `lib/release.py` | fetch targets, `latest` resolvers + resolve cache (the only network code) |
+| `lib/runtimes.py` | runtime layout, nvm, pyenv, tools, env_sh |
+| `lib/web.py` | php-fpm pool, nginx vhost and logrotate planning |
+| `lib/systemd.py` | `systemd.units` planning (incl. `scope`), unit-name checks |
+| `lib/docker.py` | `docker.containers` planning, container-name checks, the CI deploy request |
+| `lib/plan.py` | `Plan`: the ordered state entries the blocks add (see above) |
+| `lib/dispatch.py` | runs the blocks of one instance in order (§6) |
+| `lib/build.py` | the whole render: layers, gates, both passes (§4), host-wide checks |
+
+The area modules (`core`, `release`, `runtimes`, `web`, `systemd`, `docker`)
+depend only on `core.py`, never the other way round and never on each other;
+`dispatch` and `build` sit on top. `compat.py` (old pillar shapes) imports
+nothing from `lib/`.
 
 ### How files reach each other (no sys.path, no hardcoded paths)
 
@@ -152,6 +173,10 @@ of resources managed by the selected web blocks across the host.
    systemd's restart trigger (§6).
 
 ## 5. Placeholder expansion
+
+The names and what they hold, and what an operator can write:
+[docs/usage/placeholders.md](docs/usage/placeholders.md). This section is the
+mechanism.
 
 `lib/core.py` provides `deep_format(value, scope)`, which replaces simple
 `{key}` placeholders in nested values and preserves unknown placeholders,
@@ -343,7 +368,7 @@ for the area you are changing; open items live in `docs/TODO.md`.
 
 | Question | Look at |
 |---|---|
-| What pillar keys does an instance support? | `pillar.example` (inline docs), `readme.md` placeholder table |
+| What pillar keys does an instance support? | `pillar.example` (inline docs), `docs/usage/placeholders.md` |
 | What does the merged/expanded settings dict look like for instance X? | `state.show_sls appsvc` on a minion |
 | Why can `lib/` functions be called inside block functions? | §3 — each file has its own top-level `from salt://appsvc/lib/<module>.py import ...` |
 | How do I add a version resolver? | Add a pure helper in `lib/release.py`, register it in `VERSION_RESOLVERS`, and have it return a settings patch for `resolve_latest` |

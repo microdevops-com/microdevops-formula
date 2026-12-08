@@ -196,7 +196,6 @@ is still running. `job_defaults` sets an explicit `TimeoutStartSec`, or
    - tests.
 3. Block / helper: render files; enable+start the timer; restart on timer
    change, reload only on service change; health check; `delete`; tests.
-4. Docs: pillar.example (every key, defaults, required/optional), readme
-   block table, CHANGELOG.
+4. Docs: pillar.example (every key, defaults, required/optional), docs/usage/blocks.md, CHANGELOG.
 5. Migrate one real job (the `disc_cleaner` timer) on a dev host; compare
    with the hand-written units.

@@ -425,8 +425,8 @@ def web_plan(settings, instance_name, blocks=None):
     rotation = settings.get("logrotate") or {} if "logrotate" in enabled else {}
     rotate = "logrotate" in enabled and rotation.get("manage", True)
     # Empty unless nginx or rotation is selected. nginx and php_fpm go by
-    # their lists (vhosts, pools); `manage: false` is "hands off" (readme,
-    # "`manage` inconsistency").
+    # their lists (vhosts, pools); `manage: false` is "hands off"
+    # (docs/usage/readme.md, "`manage` inconsistency").
     nginx = settings.get("nginx") or {} if "nginx" in enabled or rotate else {}
     vhosts = []
     if nginx.get("manage", True):

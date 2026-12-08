@@ -6,7 +6,7 @@ Keep this file short. It says where things are, not how they work.
 
 | Need | Read |
 |---|---|
-| Pillar keys, defaults, examples | `pillar.example` (every key), `readme.md` |
+| Pillar keys, defaults, examples | `pillar.example` (every key), `docs/usage/` (`readme.md` there is the index) |
 | How the code works now | `WHITEPAPER.md` (§3 edge/plan/emit, §4 pipeline, §6 dispatch contract) |
 | Why something is the way it is | `docs/decisions/NNNN-*.md`, one per decision, indexed in WHITEPAPER §10. Read the one for the area you change; don't relitigate without it |
 | Open work | `docs/TODO.md` (open items only), plans in `docs/todos/` |

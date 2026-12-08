@@ -10,7 +10,6 @@ once everything below is done or decided.
 - [ ] Health check after (re)creating, like `settle` for units: wait N
       seconds, fail if not `running` or restarting (`State.Restarting`,
       restart count increased). Build it, or record why not.
-- [ ] readme: the block table and a short `docker` section.
 - [ ] gitlab-ci-functions (upstream): `ssh_salt_call_appsvc_deploy SERVER
       INSTANCE CONTAINER IMAGE [--environment VAR]... [--environment-file
       VAR]...`; `VAR`s are CI variable names, JSON built with `jq`; no

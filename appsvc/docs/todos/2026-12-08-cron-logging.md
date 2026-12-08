@@ -98,7 +98,7 @@ Notes on the shape:
   flat map of entries, so `cron.defaults` would be a job named `defaults`.
   No client pillar or bundled preset uses appsvc `cron` (checked 2026-12-08),
   so the reshape is cheap now. `manage` defaults to true; no jobs, nothing
-  (readme, "`manage` inconsistency").
+  (docs/usage/readme.md, "`manage` inconsistency").
 - **`logdir`** in `cron.defaults` or per job (the job wins), merged like the
   other `defaults`. No default in `defaults.yaml`: required only by a job
   that uses `{cron_log}`.
@@ -161,7 +161,8 @@ Notes on the shape:
       Stanzas carry their own `create` owner (today one `create` from the
       instance user for the whole file).
 - [ ] `defaults.yaml`: as in Shape.
-- [ ] `pillar.example`, readme (`cron` row, placeholder list, logrotate row),
+- [ ] `pillar.example`, docs/usage/blocks.md (`cron` and `logrotate` rows),
+      docs/usage/placeholders.md,
       the `manage` section's list of list blocks.
 - [ ] Tests: shape and compat, placeholders, missing `logdir`, logdir owner
       conflict, absent jobs ignored, rotation stanza and owner, host-wide

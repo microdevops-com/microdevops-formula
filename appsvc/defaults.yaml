@@ -14,7 +14,8 @@ resolve_cache_ttl: 3600
 # /opt/services/{type}/{name} silently.
 
 # Managed Python venv for a Python-based daemon. block runs only when
-# venv.manage is true, like user (readme, "`manage` inconsistency").
+# venv.manage is true, like user
+# (docs/usage/readme.md, "`manage` inconsistency").
 # Top-level, not svc.venv - a PyPI-distributed daemon (requirements:
 # [some-exporter]) is a valid instance with no svc block at all. See
 # blocks/venv.py and WHITEPAPER.md §6.
@@ -34,7 +35,7 @@ user:
   name: root
 
 nginx:
-  manage: true      # no vhosts: nothing; false: hands off (readme, "`manage` inconsistency")
+  manage: true      # no vhosts: nothing; false: hands off (docs/usage/readme.md, "`manage` inconsistency")
   # Merged under every nginx.vhosts.<vhost> entry (the entry wins), like
   # systemd.defaults - a preset can set logs, a template, ... for all of its
   # vhosts. {vhost} is the entry's key, {vhost_name} the resolved name

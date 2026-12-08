@@ -20,8 +20,8 @@ apply finds a non-empty, non-repository target, and `git.latest` /
 Won't fix. A filtered apply is an operator's tool for an instance that is
 already deployed. Running `config`, `nginx` or `php_fpm` alone before the
 first full apply has cloned the repository is an operator error, and
-avoiding it is the operator's job, not the formula's. The readme already
-says this: a config entry inside a skipped source drops its `require`, and
+avoiding it is the operator's job, not the formula's. The usage docs already
+say this ([gating & targeting](../usage/readme.md#gating--targeting)): a config entry inside a skipped source drops its `require`, and
 the checkout is assumed to exist.
 
 ## Rejected

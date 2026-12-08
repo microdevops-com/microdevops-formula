@@ -180,7 +180,7 @@ which are template-owned, so the change goes upstream. Follow-up; not blocking.
    `only_on_minion`, the pillar shape of the `rabbitmq` / `mysql` blocks.
 2. `only_on_minion` gate in `init.sls` + `lib/core.py` (with tests).
 3. rabbitmq: render-time merge/collision/ownership checks, helper script, block,
-   filter name, docs (pillar.example, readme block table, CHANGELOG).
+   filter name, docs (pillar.example, docs/usage/blocks.md, CHANGELOG).
 4. Measure on the 256-vhost dev host against the formula's state.
 5. mysql: the same, after the plugin check.
 6. Upstream: the roster check for `only_on_minion` targeting.

@@ -584,7 +584,7 @@ Also in 0.2:
   behaves as before. Use it for per-site isolation: `750 <user>:www-data` on
   the site's top directory lets nginx in and keeps other site users out. The
   render fails if a managed user is in the group guarding another instance's
-  directory (see readme, "Directory isolation"). Layers merge key by key (a
+  directory (see docs/usage/directory-isolation.md). Layers merge key by key (a
   path string counts as `{name: <path>}`), so a preset's `{group, mode}`
   survives an instance's plain path.
 
