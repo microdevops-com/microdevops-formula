@@ -32,7 +32,7 @@ change only when the image ID behind the tag moved. Under --dry-run `missing`
 is exact and `always` says it is checked on a real run only.
 
 `mark` records that a container must be recreated (a marker file under
-APPSVC_DOCKER_STATE_DIR, default /var/lib/appsvc/docker). While the marker
+APPSVC_DOCKER_STATE_DIR, default /run/appsvc/docker). While the marker
 exists, `replace` stops the container and renames it NAME.appsvc-old (the
 old container is kept, not removed), and leaves the marker. Salt then
 creates NAME afresh. `clear`, after that succeeded, removes NAME.appsvc-old
@@ -65,7 +65,7 @@ class Failure(Exception):
 
 
 def state_dir():
-    return os.environ.get("APPSVC_DOCKER_STATE_DIR", "/var/lib/appsvc/docker")
+    return os.environ.get("APPSVC_DOCKER_STATE_DIR", "/run/appsvc/docker")
 
 
 def log(message):

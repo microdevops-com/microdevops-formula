@@ -32,7 +32,7 @@ the job cache).
 Salt recreates a container when its image or settings differ. A change Salt
 can't see, an `environment_file` or a watched `config` entry
 (`watch: [config:<key>]`), records a pending replacement on the host
-(`/var/lib/appsvc/docker`), which survives a failed apply. Then:
+(`/run/appsvc/docker`), which survives a failed apply but not a reboot. Then:
 
 1. The running container is stopped and kept, renamed `<name>.appsvc-old`.
 2. Salt creates and starts the new one.

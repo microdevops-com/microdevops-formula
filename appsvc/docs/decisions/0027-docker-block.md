@@ -38,7 +38,8 @@ deploys by calling that state with an image override. Problems found:
     `credsStore` / `credHelpers`. `pull: missing` pulls when absent; `always`
     pulls and reports a change only when the image ID moved.
   - `mark` / `replace` / `clear`: a pending-replacement marker in
-    `/var/lib/appsvc/docker`, as `appsvc_unit` does for restarts. The env file
+    `/run/appsvc/docker`, as `appsvc_unit` does for restarts (both in
+    `/run`: a replacement left pending across a reboot is not handled). The env file
     and `watch: [config:<key>]` sources mark; `replace` stops the container
     while the marker exists and keeps it, renamed `<name>.appsvc-old`; Salt
     then creates `<name>`; `clear` removes the kept container and the marker
