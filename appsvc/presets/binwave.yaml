@@ -46,9 +46,12 @@ config:
     # tmpfs). The check runs as the unit runs binwave: its user and the
     # variables its StateDirectory and RuntimeDirectory set - variables only:
     # this transient unit must not manage, and on stop remove, the service's
-    # directories. A full apply requires the fetch before validating the file.
+    # directories.
     tmp_dir: /run
     check_cmd: "systemd-run --quiet --wait --pipe --collect --uid={user_name} --gid={user_group} --setenv=STATE_DIRECTORY=/var/lib/{run_dir} --setenv=RUNTIME_DIRECTORY=/run/{run_dir} {exec} check --config"
+    # The check runs the binary this apply installs: wait for the fetch, and a
+    # failed one blocks the write (dropped under a block filter without svc).
+    require: [svc]
 
 commands:
   check_config:

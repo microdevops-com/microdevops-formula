@@ -33,6 +33,11 @@ from salt://appsvc/lib/core.py import _check_unknown_keys, absolute_path, check_
 #       contents: "app ALL=(root) NOPASSWD: /usr/bin/systemctl restart app\n"
 #       check_cmd: /usr/sbin/visudo -c -f  # gets the new file appended; written only on exit 0
 #       tmp_dir: /etc/sudoers.d            # where that file is created (salt's default: its cwd)
+#     app.yaml:
+#       name: /etc/app/app.yaml
+#       contents: {...}
+#       check_cmd: "/usr/local/bin/app check --config"   # the binary this apply fetches
+#       require: [svc]                     # so it waits for that fetch; a failed one blocks the write
 #
 # This deliberately stays narrower than _include/file_manager - it covers the
 # common case of explicitly named files per instance.
@@ -85,7 +90,11 @@ def _render_ini(contents):
 
 
 CONFIG_KEYS = ("name", "contents", "format", "source", "template", "user", "group", "mode", "makedirs",
-               "show_changes", "check_cmd", "tmp_dir")
+               "show_changes", "check_cmd", "tmp_dir", "require")
+# What a config entry's `require` may name: the instance's blocks, as `<block>`
+# or `<block>:<key>` (the grammar of commands' onchanges and docker's watch).
+# Only svc for now: the one real case.
+CONFIG_REQUIRE = ("svc",)
 
 
 def check_config(key, item):
@@ -105,6 +114,12 @@ def check_config(key, item):
     if "show_changes" in item and not isinstance(item["show_changes"], bool):
         raise ValueError("config:{}: `show_changes` must be true or false (a boolean), got {!r}".format(
             key, item["show_changes"]))
+    if "require" in item:
+        require = item["require"]
+        if not isinstance(require, list) or not all(isinstance(ref, str) and ref in CONFIG_REQUIRE
+                                                    for ref in require):
+            raise ValueError("config:{}: `require` must be a list of: {}, got {!r}".format(
+                key, ", ".join(CONFIG_REQUIRE), require))
 
 
 def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
@@ -118,8 +133,10 @@ def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
 
     An entry inside `install_dir` requires the fetch (`fetch_refs`, the svc
     block's restart refs): an archive extracted after it could overwrite it
-    with the vendor's copy, and the service would start with that. Entries with check_cmd also
-    require the selected fetch so validation uses the installed release."""
+    with the vendor's copy, and the service would start with that. An entry
+    elsewhere requires it only when it says so (`require: [svc]`), e.g. when
+    its check_cmd runs the binary this apply installs. Both are dropped when
+    the svc block isn't in the apply (ADR 0007)."""
 
     source_refs = source_refs or {}
     install_dir = settings.get("install_dir")
@@ -131,6 +148,8 @@ def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
 
     for key, item in config.items():
         check_config(key, item)
+        if "svc" in item.get("require", ()) and not settings.get("svc"):
+            raise ValueError("config:{}: `require: [svc]`, but the instance has no svc".format(key))
 
         # {confname} = this entry's key; narrow late expansion (like fetch's
         # {file}), so the filename lives in one place. Other
@@ -164,7 +183,7 @@ def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
 
         needs = [source_refs[k] for k in sources_containing(item["name"], settings.get("sources"))
                  if k in source_refs]
-        if fetch_refs and (item.get("check_cmd") or (install_dir and path_inside(item["name"], install_dir))):
+        if fetch_refs and ("svc" in item.get("require", ()) or (install_dir and path_inside(item["name"], install_dir))):
             needs += [ref for ref in fetch_refs if ref not in needs]
         if needs:
             kwargs["require"] = needs

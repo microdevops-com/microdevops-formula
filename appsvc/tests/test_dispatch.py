@@ -245,19 +245,28 @@ def test_binwave_config_is_written_only_after_the_check():
 
 
 @pytest.mark.parametrize("blocks", [None, {"config"}])
-def test_checked_config_requires_selected_fetch(blocks):
+def test_config_require_svc_waits_for_the_selected_fetch(blocks):
+    # Only `require: [svc]` makes an entry outside install_dir wait for the
+    # fetch: a check_cmd alone (visudo, say) runs no fetched binary.
     instance = dict(BINWAVE, config={
         **BINWAVE["config"],
         "plain": {"name": "/etc/binwave/plain", "contents": "plain"},
+        "checked": {"name": "/etc/sudoers.d/binwave", "contents": "x\n", "check_cmd": "/usr/sbin/visudo -c -f"},
     })
     states = _emit_instances(blocks, [("binwave", instance)])
     fetch = ("file", "appsvc_binwave_file")
-    checked = states[("file", "appsvc_binwave_config_config.yaml")][1]
-    plain = states[("file", "appsvc_binwave_config_plain")][1]
+    required = states[("file", "appsvc_binwave_config_config.yaml")][1]
     assert (fetch in states) == (blocks is None)
-    assert checked.get("require", []) == ([fetch] if blocks is None else [])
-    assert fetch not in plain.get("require", [])
+    assert required.get("require", []) == ([fetch] if blocks is None else [])
+    for key in ("plain", "checked"):
+        assert fetch not in states[("file", "appsvc_binwave_config_" + key)][1].get("require", [])
     assert not dangling(states)
+
+
+def test_config_require_svc_on_an_instance_without_svc_fails():
+    app = dict(APP, config={"a": {"name": "/etc/helium/a", "contents": "x", "require": ["svc"]}})
+    with pytest.raises(ValueError, match=r"config:a: `require: \[svc\]`, but the instance has no svc"):
+        _emit_instances({"config"}, [("app", app)])
 
 
 def _expected_usage(preset):

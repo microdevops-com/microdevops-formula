@@ -609,14 +609,15 @@ Also in 0.2:
   the service user with its state and runtime directory variables.
   Usage: `presets/binwave.md`, the first preset with its own page.
 - A `config` entry takes `show_changes`, `check_cmd` and `tmp_dir` (passed to
-  `file.managed`): `show_changes: false` keeps a file's diff, e.g. passwords,
+  `file.managed`), and `require`: `show_changes: false` keeps a file's diff, e.g. passwords,
   out of salt's output (a boolean only: a string such as `"false"` fails the
   render, as `file.managed` would take it for true); `check_cmd` validates the new contents in a temporary
-  file (in `tmp_dir`) and the file is replaced only if it passes. An entry
-  with `check_cmd` waits for the fetch when the `svc` block runs in the same
-  apply: the check is done by the program that apply installs, and a failed
-  download leaves the file as it is (a `block:` filter without `svc` drops the
-  requisite, ADR 0007). The `binwave` preset uses all three.
+  file (in `tmp_dir`) and the file is replaced only if it passes.
+  `require: [svc]` makes the entry wait for the fetch when the `svc` block runs
+  in the same apply, so a check done by the program that apply installs uses
+  the new release, and a failed download leaves the file as it is (a `block:`
+  filter without `svc` drops the requisite, ADR 0007). `check_cmd` alone adds
+  no requisite. The `binwave` preset uses all four.
 
 - `appsvc:filter` takes a `block:` clause (`"name: mt-argon; block: cron"`)
   that applies only those blocks. Without `name`/`preset` it covers every
