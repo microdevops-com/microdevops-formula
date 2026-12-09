@@ -37,56 +37,14 @@ Key files:
 - `app/_nginx.sls`: Nginx vhost configuration
 - `app/_user_and_source.sls`: User setup and source code management
 
-## Common Salt Commands
+## Salt specifics
 
-### Basic Operations
-```bash
-# Apply a specific state
-salt 'minion-id' state.apply nginx
-
-# Apply with specific pillar data
-salt 'minion-id' state.apply app.php-fpm pillar='{"nginx_reload": true}'
-
-# Test configuration
-salt 'minion-id' state.apply test.git_commit
-```
-
-### Application Deployment
-```bash
-# Deploy PHP-FPM application
-salt 'minion-id' state.apply app.php-fpm
-
-# Deploy static application
-salt 'minion-id' state.apply app.static
-
-# Deploy Python application
-salt 'minion-id' state.apply app.python
-```
-
-### System Management
-```bash
-# Bootstrap system (initial setup)
-salt 'minion-id' state.apply bootstrap
-
-# Update firewall rules
-salt 'minion-id' state.apply ufw_simple
-
-# Configure monitoring
-salt 'minion-id' state.apply netdata
-salt 'minion-id' state.apply cmd_check_alert
-```
-
-### Backup Operations
-```bash
-# Update backup configuration
-salt 'minion-id' state.apply rsnapshot_backup.update_config
-
-# Check backup coverage
-salt 'minion-id' state.apply rsnapshot_backup.check_coverage
-
-# Run backup sync
-salt 'minion-id' cmd.run '/opt/sysadmws/rsnapshot_backup/rsnapshot_backup_sync_monthly_weekly_daily_check_backup.sh'
-```
+- State names follow the directory layout: `app.php-fpm` is `app/php-fpm.sls`,
+  `rsnapshot_backup.update_config` is `rsnapshot_backup/update_config.sls`.
+- `app` states read a `nginx_reload` pillar flag (`app/_nginx.sls`).
+- Backup sync runs on the minion as
+  `/opt/sysadmws/rsnapshot_backup/rsnapshot_backup_sync_monthly_weekly_daily_check_backup.sh`,
+  installed by sysadmws-utils, not by this repo.
 
 ## Configuration Management
 
@@ -132,15 +90,6 @@ Comprehensive monitoring setup:
 - `scripts/ci_sudo/`: Scripts for running Salt states via CI/CD
 - `scripts/salt-ssh/`: Salt-SSH specific scripts
 - Integration with GitLab CI for automated deployments
-
-## File Organization
-
-- **Top-level directories**: Each represents a service or component
-- **init.sls**: Main state file for each service
-- **pillar.example**: Configuration template
-- **files/**: Static files, templates, and scripts
-- **defaults.yaml**: Default variables for complex services
-- **map.jinja**: OS-specific variable mapping where needed
 
 ## Important Notes
 
