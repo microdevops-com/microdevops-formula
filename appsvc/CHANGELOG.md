@@ -11,6 +11,15 @@ recognises the old shape itself, which says more than a version number could.
 
 ## 0.2
 
+### Changed: a `block:` filter without `svc` skips the `latest` lookup
+
+Nothing to change in pillar. `filter: "block: rabbitmq"` (or any block clause
+that doesn't name `svc`) no longer asks GitHub for the release of instances
+with `version: latest`. If a block that runs uses `{version}`, `{tag}` & co.
+of such an instance, the render fails and names the paths: add `svc` to the
+block clause. See the amendment in
+[0006](docs/decisions/0006-filter-gates-resolution-and-dispatch.md).
+
 ### New: `rabbitmq` block (vhosts, users, permissions)
 
 Additive: `rabbitmq.users` and `rabbitmq.vhosts` declare broker resources

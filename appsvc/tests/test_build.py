@@ -562,3 +562,73 @@ def test_pillar_references_work_in_rabbitmq_settings():
     (entry,) = _rmq(_build({"instances": {"shop": dict(SHOP, rabbitmq=rmq)}},
                            pillar={"rabbitmq": {"admin": {"password": "sentinel-from-pillar"}}}))
     assert json.loads(entry["kwargs"]["stdin"])["api"]["password"] == "sentinel-from-pillar"
+
+
+# ── latest resolution under a block filter (ADR 0006) ─────────────────────────
+
+LATEST = {"preset": "vmagent", "svc": {"version": "latest"}}
+
+
+@pytest.fixture
+def lookups(monkeypatch):
+    """Record each `latest` lookup instead of calling the network; resolve to v9.9.9."""
+    import appsvc_lib.release as release
+    calls = []
+
+    def fake(svc, resolver, context):
+        calls.append(svc.get("source"))
+        return dict(svc, version="v9.9.9", tag="v9.9.9")
+    monkeypatch.setattr(release, "resolve_latest", fake)
+    return calls
+
+
+@pytest.mark.parametrize("spec", ["block: rabbitmq", "block: systemd cron config", "name: vm; block: docker"])
+def test_a_block_clause_without_svc_skips_the_latest_lookup(lookups, spec):
+    _build({"instances": {"vm": LATEST, "shop": SHOP}, "filter": spec})
+    assert lookups == []
+
+
+@pytest.mark.parametrize("spec", [None, "block: svc", "block: systemd svc", "name: vm"])
+def test_no_block_clause_or_one_naming_svc_looks_latest_up(lookups, spec):
+    appsvc = {"instances": {"vm": LATEST, "shop": SHOP}}
+    if spec:
+        appsvc["filter"] = spec
+    by_id = {entry[2]: entry for entry in normalize(_build(appsvc))}
+    assert len(lookups) == 1
+    if spec in (None, "block: svc", "block: systemd svc"):
+        assert by_id["appsvc_vm_archive"][3]["source"].endswith("vmutils-linux-amd64-v9.9.9.tar.gz")
+
+
+@pytest.mark.parametrize("preset", sorted(name[:-len(".yaml")] for name in os.listdir(os.path.join(ROOT, "presets"))))
+def test_no_shipped_preset_needs_the_release_outside_svc(lookups, preset):
+    _build({"instances": {"x": {"preset": preset, "svc": {"version": "latest"}}},
+            "filter": "block: user install_dir dirs config systemd docker cron nginx logrotate"})
+    assert lookups == []
+
+
+@pytest.mark.parametrize("extra,path", [
+    ({"systemd": {"units": {"main": {"Service": {"Environment": "V={tag}"}}}}},
+     "systemd.units.main.Service.Environment"),
+    ({"svc": {"version": "latest", "args": ["--version={version}"]}},
+     "systemd.units.main.Service.ExecStart, svc.args.4"),   # appended after the preset's 4 args
+    ({"vars": {"rel": "r-{tag_vstrip}"}, "config": {"promscrape.yml": {"name": "{install_dir}/{rel}.yml"}}},
+     "config.promscrape.yml.name"),
+    ({"install_dir": "/opt/vm-{version}"}, "install_dir"),
+])
+def test_a_deferred_latest_used_by_a_running_block_fails_the_render(lookups, extra, path):
+    instance = dict(LATEST, **extra)
+    with pytest.raises(ValueError) as exc:
+        _build({"instances": {"vm": instance}, "filter": "block: systemd config"})
+    assert str(exc.value).startswith("appsvc:instances:vm: svc.version is latest")
+    assert path in str(exc.value) and "add svc to the filter's block clause" in str(exc.value)
+    assert lookups == []
+    _build({"instances": {"vm": instance}, "filter": "block: systemd config svc"})   # resolved: renders
+    assert lookups != []
+
+
+def test_a_deferred_check_spares_pinned_and_unselected_instances(lookups):
+    uses_tag = {"systemd": {"units": {"main": {"Service": {"Environment": "V={tag}"}}}}}
+    pinned = dict(VMAGENT, **uses_tag)
+    _build({"instances": {"vm": pinned}, "filter": "block: systemd"})
+    _build({"instances": {"vm": dict(LATEST, **uses_tag), "shop": SHOP}, "filter": "name: shop; block: cron"})
+    assert lookups == []

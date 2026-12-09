@@ -19,7 +19,7 @@ import yaml
 
 from salt://appsvc/compat.py import check_compat
 from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, PILLAR_MISSING, check_map_key, minion_gate, pillar_gate, resolve_pillar_refs, append_at_path, check_dir_isolation, check_svc_root_owned, check_install_dir_set, check_layer_keys, check_no_install_dir_used, check_vars, collect_scrape_jobs, expand, join_args, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
-from salt://appsvc/lib/release.py import expand_release_phase, fetch_target, normalize_osarch
+from salt://appsvc/lib/release.py import check_release_deferred, expand_release_phase, fetch_target, normalize_osarch
 from salt://appsvc/lib/runtimes.py import RUNTIME_PLACEHOLDERS, runtime_paths
 from salt://appsvc/lib/systemd.py import check_unit_names, systemd_plan
 from salt://appsvc/lib/docker.py import check_ci_request, check_container_names, docker_plan
@@ -202,7 +202,7 @@ def build_plan(ctx):
     # to a subset - e.g. pillar='{appsvc: {filter: "name: vm* *gra*; block: cron"}}'.
     # name/preset gate the expensive `latest` resolution (pass 1) and dispatch
     # (pass 2); `block` limits which blocks dispatch emits for the selected
-    # instances. Formatting itself runs for every instance so cross-instance scrape
+    # instances, and a block clause without svc skips the resolution too. Formatting itself runs for every instance so cross-instance scrape
     # gathering and unit-name checks stay correct.
     filter_spec = parse_filter(cfg("filter", ""))
     selected = select_instances(instances, filter_spec)
@@ -226,6 +226,11 @@ def build_plan(ctx):
     if not selected and instances:
         log.warning("appsvc:filter %r matched no instances; nothing to apply",
                     cfg("filter", ""))
+
+    # `latest` is looked up only when the svc block runs: no block clause, or
+    # one that names svc (ADR 0006). Otherwise the lookup is deferred and
+    # check_release_deferred fails the render if a running block needs it.
+    resolve = blocks is None or "svc" in blocks
 
     release_context = {
         "osarch": normalize_osarch(grains.get("osarch") or ""),
@@ -273,8 +278,10 @@ def build_plan(ctx):
             grain_id=grains.get("id") or "",
         )
         try:
+            in_scope = instance_name in selected
             settings, base_scope = expand_release_phase(
-                settings, identity, release_context if instance_name in selected else None)
+                settings, identity, release_context if in_scope and resolve else None,
+                defer_latest=in_scope and not resolve)
         except ValueError as exc:
             raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
 
@@ -315,6 +322,8 @@ def build_plan(ctx):
             settings = expand(settings, extra_scope)
         except ValueError as exc:
             raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
+        if instance_name in selected and not resolve:
+            check_release_deferred(settings, instance_name)
 
         unit_plans[instance_name] = systemd_plan(settings.get("systemd"), instance_name, settings.get("user"))
         docker_plans[instance_name] = docker_plan(settings.get("docker"), instance_name,

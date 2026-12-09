@@ -156,7 +156,10 @@ gather is cross-instance, so it gets its own.
    packages API, filling `svc.source` and `svc.source_hash` because the tarball
    URL contains a build ID that is not derivable from the version alone ([0014](docs/decisions/0014-grafana-resolves-via-packages-api.md)).
    The render-time network step runs for selected instances; unselected ones still format (so they can
-   be gathered) but keep their unresolved `version`/`tag`.
+   be gathered) but keep their unresolved `version`/`tag`. A `block:` clause without `svc` skips
+   it for every instance: an unresolved `latest` then leaves the release placeholders literal, and
+   `check_release_deferred` fails the render if a block that runs still uses one
+   ([0006](docs/decisions/0006-filter-gates-resolution-and-dispatch.md), amendment).
 4. **Expand placeholders, two passes** (`expand`, §5). Uniform: scrape stanzas
    are expanded by this same pass, in the producer's own scope — there is no
    separate scrape-formatting step.
@@ -358,7 +361,7 @@ for the area you are changing; open items live in `docs/TODO.md`.
 - [0003](docs/decisions/0003-list-merge-wholesale-svc-args.md): Wholesale list-merge, with one exception.
 - [0004](docs/decisions/0004-acme-cross-formula-contract.md): ACME in `nginx_vhost` is a cross-formula dependency.
 - [0005](docs/decisions/0005-two-phase-expand.md): Two-phase expand, no phase 3.
-- [0006](docs/decisions/0006-filter-gates-resolution-and-dispatch.md): `appsvc:filter` gates resolution and dispatch, never merge/format.
+- [0006](docs/decisions/0006-filter-gates-resolution-and-dispatch.md): `appsvc:filter` gates resolution and dispatch, never merge/format; a block clause without `svc` skips resolution.
 - [0007](docs/decisions/0007-block-filter-cuts-requisites.md): `block:` filters blocks, with requisites cut at the boundary.
 - [0008](docs/decisions/0008-pillar-refs-and-when-pillar.md): Pillar references and `when_pillar`.
 - [0009](docs/decisions/0009-operator-placeholders-are-vars.md): Operator placeholders are `vars`, and only `vars`.

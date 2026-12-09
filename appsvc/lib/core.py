@@ -519,6 +519,7 @@ def dir_perms(settings):
 # preset sets a path, or `install_dir: null` when it has no directory of its own.
 
 INSTALL_DIR_PLACEHOLDER = "{install_dir}"
+_INSTALL_DIR_NAME = ("install_dir",)
 
 
 def check_install_dir_set(settings, instance_name):
@@ -531,10 +532,11 @@ def check_install_dir_set(settings, instance_name):
             "directory of its own [0.2, appsvc/CHANGELOG.md#0.2-install-dir]".format(instance_name))
 
 
-def _placeholder_paths(value, path=""):
+def placeholder_paths(value, names, path=""):
+    """Dotted paths of the strings inside `value` that still hold any of the
+    placeholders `names` (bare names, e.g. ("install_dir",))."""
     if isinstance(value, str):
-        return [path] if any(match[0] == INSTALL_DIR_PLACEHOLDER
-                             for match in _PLACEHOLDER.finditer(value)) else []
+        return [path] if any(match[1] in names for match in _PLACEHOLDER.finditer(value)) else []
     if isinstance(value, dict):
         items = value.items()
     elif isinstance(value, (list, tuple)):
@@ -543,7 +545,7 @@ def _placeholder_paths(value, path=""):
         return []
     found = []
     for key, item in items:
-        found += _placeholder_paths(item, "{}.{}".format(path, key) if path else str(key))
+        found += placeholder_paths(item, names, "{}.{}".format(path, key) if path else str(key))
     return found
 
 
@@ -555,12 +557,12 @@ def check_no_install_dir_used(settings, instance_name, units):
     for unit in units:
         if not unit.get("delete"):
             found += ["systemd.units.{}.{}".format(unit["key"], p)
-                      for p in _placeholder_paths(unit.get("sections"))]
+                      for p in placeholder_paths(unit.get("sections"), _INSTALL_DIR_NAME)]
     if (settings.get("venv") or {}).get("manage"):
         found.append("venv.manage")    # writes its requirements file into install_dir
     for key, value in settings.items():
         if key not in (VARS_KEY, "systemd", "venv", "_dir_perms"):
-            found += _placeholder_paths(value, key)
+            found += placeholder_paths(value, _INSTALL_DIR_NAME, key)
     if found:
         raise ValueError(
             "appsvc:instances:{}: install_dir is null but {} still use{} {{install_dir}} - "

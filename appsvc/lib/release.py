@@ -19,7 +19,7 @@ import time
 
 import requests
 
-from salt://appsvc/lib/core.py import deep_format, expand, expansion_scope, first_placeholder
+from salt://appsvc/lib/core.py import VARS_KEY, deep_format, expand, expansion_scope, first_placeholder, placeholder_paths
 
 log = logging.getLogger(__name__)
 
@@ -365,9 +365,22 @@ def version_regex(text):
     return "(^|[^0-9.])" + escaped + "($|[^0-9.])"
 
 
-def expand_release_phase(settings, identity, context=None):
+# The placeholders phase 1 fills from the svc release.
+RELEASE_PLACEHOLDERS = ("version", "tag", "tag_vstrip", "tag_re", "tag_vstrip_re")
+# The svc keys only the svc block (blocks/fetch.py) reads: a release placeholder
+# left unresolved in them is harmless while that block doesn't run.
+FETCH_ONLY_SVC_KEYS = ("version", "tag", "version_resolver", "source", "source_hash", "target", "kind",
+                       "mode", "executable", "tar", "version_check", "version_stamp", "move", "data_dirs")
+
+
+def expand_release_phase(settings, identity, context=None, defer_latest=False):
     """Resolve selection inputs, then expand settings with the resulting release identity.
-    A filtered-out instance gets no resolver context and skips the lookup."""
+    A filtered-out instance gets no resolver context and skips the lookup.
+
+    defer_latest: the lookup is skipped because the svc block won't run (a block
+    filter without svc, ADR 0006). An unresolved `latest` then leaves the release
+    placeholders literal instead of filling them with "latest", so
+    check_release_deferred can fail the render if a running block uses them."""
     svc = settings.get("svc") or {}
     if svc:
         early = expansion_scope(settings, identity)
@@ -389,6 +402,29 @@ def expand_release_phase(settings, identity, context=None):
     version = svc.get("version", "")
     tag = deep_format(svc.get("tag", version), {"version": version})
     _check_release_input("svc.tag", tag)
-    scope = dict(identity, version=version, tag=tag, tag_vstrip=tag.lstrip("v"),
-                 tag_re=version_regex(tag), tag_vstrip_re=version_regex(tag.lstrip("v")))
+    if defer_latest and version == "latest" and "source" in svc:
+        scope = dict(identity)
+    else:
+        scope = dict(identity, version=version, tag=tag, tag_vstrip=tag.lstrip("v"),
+                     tag_re=version_regex(tag), tag_vstrip_re=version_regex(tag.lstrip("v")))
     return expand(settings, scope), scope
+
+
+def check_release_deferred(settings, instance_name):
+    """Raise if expanded `settings` still hold a release placeholder outside
+    the vars and the fetch-only svc keys: expand_release_phase deferred a
+    `latest` lookup, and a block that runs would render it unresolved."""
+    found = []
+    for key, value in settings.items():
+        if key == VARS_KEY:
+            continue
+        if key == "svc" and isinstance(value, dict):
+            value = {k: v for k, v in value.items() if k not in FETCH_ONLY_SVC_KEYS}
+        found += placeholder_paths(value, RELEASE_PLACEHOLDERS, key)
+    if found:
+        raise ValueError(
+            "appsvc:instances:{}: svc.version is latest and the block filter leaves out svc, so the "
+            "release is not resolved, but {} use{} a release placeholder ({}) - add svc to the "
+            "filter's block clause".format(
+                instance_name, ", ".join(found), "s" if len(found) == 1 else "",
+                ", ".join("{" + name + "}" for name in RELEASE_PLACEHOLDERS)))
