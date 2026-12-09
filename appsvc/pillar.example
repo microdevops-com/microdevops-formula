@@ -87,6 +87,14 @@ appsvc:
       #                         # in pillar) unless every path exists and is non-empty.
       #                         # Must be literal (no {pillar:...}). null turns off a
       #                         # preset's gate
+      # only_on_minion: web1.example.com   # optional, default none (every minion). A
+      #                         # minion id or a list of them: on any other minion the
+      #                         # instance is dropped before anything else, as if not in
+      #                         # pillar (when_pillar is not even looked at), and nothing it
+      #                         # deployed earlier is removed. Exact, case-sensitive ids as
+      #                         # in grains:id, no globs. Must be literal (no {pillar:...},
+      #                         # no {placeholders}). A preset can set it; null on the
+      #                         # instance turns off a preset's gate
       # vars:                   # optional, default none. This instance's placeholders,
       #   rmq_pass: "{pillar:rabbitmq:admin:password}"   # over appsvc:vars and the preset's
 

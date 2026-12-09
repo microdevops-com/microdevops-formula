@@ -334,7 +334,9 @@ def _gone(instance, **extra):
 
 @pytest.mark.parametrize("appsvc, match", [
     (_deploy(instance="nope"), r"instance 'nope' is not in appsvc:instances \(declared: blog, shop\)"),
-    (_gone({"when_pillar": "no:such"}), "instance 'shop' is not applied on this minion"),
+    (_gone({"when_pillar": "no:such"}), r"instance 'shop' is not applied on this minion \(dropped by its when_pillar gate\)"),
+    (_gone({"only_on_minion": "elsewhere"}), r"instance 'shop' is not applied on this minion \(dropped by its only_on_minion gate\)"),
+    (_gone({"only_on_minion": "elsewhere", "when_pillar": "no:such"}), "dropped by its only_on_minion gate"),
     (_gone({}, filter="name: shop"), "cannot be combined with appsvc:filter"),
     (_gone({}, ci_deploy_docker_full=True), "cannot be combined with appsvc:ci_deploy_docker_full"),
     (_gone({"docker": dict(DOCK["docker"], manage=False)}), "instance 'shop' has docker.manage: false"),
@@ -358,3 +360,79 @@ def test_ci_request_failures_each_name_their_cause(appsvc, match):
 def test_ci_request_must_be_a_mapping():
     with pytest.raises(ValueError, match="_ci_deploy_docker_v1 must be a mapping"):
         _build({"instances": {"shop": DOCK}, "_ci_deploy_docker_v1": None})
+
+
+# ── only_on_minion ────────────────────────────────────────────────────────────
+
+THIS = GRAINS["id"]
+
+
+def _ids(appsvc, **kwargs):
+    return [entry["id"] for entry in _build(appsvc, **kwargs)]
+
+
+def test_only_on_minion_string_applies_here_only():
+    assert "appsvc_shop_cron_gc" in _ids({"instances": {"shop": dict(SHOP, only_on_minion=THIS)}})
+    log = Log()
+    assert _ids({"instances": {"shop": dict(SHOP, only_on_minion="other.example.com")}}, ) == []
+    assert _build({"instances": {"shop": dict(SHOP, only_on_minion="other.example.com")}}, log=log) == []
+    assert log.messages[0][0] == "debug" and "only_on_minion" in log.messages[0][1] and "shop" in log.messages[0][1]
+
+
+def test_only_on_minion_list_and_case():
+    assert _ids({"instances": {"shop": dict(SHOP, only_on_minion=["a", THIS])}})
+    assert _ids({"instances": {"shop": dict(SHOP, only_on_minion=[THIS.upper()])}}) == []
+
+
+@pytest.mark.parametrize("value", [5, "", [], [""], ["a", 1], True])
+def test_only_on_minion_rejects_bad_values_naming_the_instance(value):
+    with pytest.raises(ValueError, match="appsvc:instances:shop: only_on_minion must be a minion id or a list"):
+        _build({"instances": {"shop": dict(SHOP, only_on_minion=value)}})
+
+
+@pytest.mark.parametrize("value", ["{pillar:a:b}", "{name}", ["ok", "{grain_id}"]])
+def test_only_on_minion_rejects_pillar_refs_and_placeholders(value):
+    with pytest.raises(ValueError, match="only_on_minion"):
+        _build({"instances": {"shop": dict(SHOP, only_on_minion=value)}})
+
+
+def test_only_on_minion_comes_from_the_preset_and_null_clears_it():
+    presets = {"vmagent": {"only_on_minion": "other.example.com"}}
+    assert _build({"instances": {"vm": VMAGENT}, "presets": presets}) == []
+    assert _build({"instances": {"vm": dict(VMAGENT, only_on_minion=None)}, "presets": presets})
+    assert _build({"instances": {"vm": dict(VMAGENT, only_on_minion=THIS)}, "presets": presets})
+    assert _build({"instances": {"vm": dict(VMAGENT, only_on_minion="x")}, "presets": {"vmagent": {"only_on_minion": THIS}}}) == []
+
+
+def test_a_dropped_instance_renders_nothing_and_raises_nothing():
+    broken = dict(SHOP, only_on_minion="other.example.com", config={"c": {"name": "/x", "contents": "{pillar:no:such}"}},
+                  when_pillar="also:missing")
+    log = Log()
+    assert _build({"instances": {"shop": broken}}, log=log) == []
+    assert len(log.messages) == 1 and "only_on_minion" in log.messages[0][1]
+    # applied here, the same settings fail on the missing reference
+    with pytest.raises(ValueError, match="no:such"):
+        _build({"instances": {"shop": dict(broken, only_on_minion=THIS, when_pillar=None)}})
+
+
+def test_only_on_minion_is_checked_before_when_pillar():
+    log = Log()
+    _build({"instances": {"shop": dict(SHOP, only_on_minion="other", when_pillar="gone:missing")}}, log=log)
+    assert "only_on_minion" in log.messages[0][1] and "when_pillar" not in log.messages[0][1]
+    # on the right minion when_pillar still gates
+    log = Log()
+    _build({"instances": {"shop": dict(SHOP, only_on_minion=THIS, when_pillar="gone:missing")}}, log=log)
+    assert "when_pillar" in log.messages[0][1]
+
+
+def test_a_dropped_instance_does_not_take_part_in_cross_instance_checks():
+    twin = dict(PLAIN, systemd={"units": {"main": {"name": "same", "Service": {"ExecStart": "/x"}}}})
+    both = {"a": twin, "b": dict(twin, only_on_minion="other.example.com")}
+    assert _build({"instances": both})
+    with pytest.raises(ValueError, match="same"):
+        _build({"instances": {"a": twin, "b": dict(twin, only_on_minion=THIS)}})
+
+
+def test_dropped_instance_declared_in_gone_ci_request_is_still_declared():
+    with pytest.raises(ValueError, match="not applied on this minion"):
+        _build(_gone({"only_on_minion": ["x", "y"]}))

@@ -57,7 +57,7 @@ Which instances, blocks and entries an apply touches.
 |---|---|---|---|
 | `filter` | `appsvc:filter`, usually on the CLI | which instances and blocks this apply runs | deploy one app, or only its cron |
 | `when_pillar` | instance or preset | whether the instance exists on this minion | an instance that needs another formula's pillar |
-| `only_on_minion` | instance (**planned**) | which minion the instance belongs to | one project split over a web and a db host |
+| `only_on_minion` | instance or preset | which minion the instance belongs to | one project split over a web and a db host |
 | `when_set` | `commands.<key>` | whether one command is emitted | a setup command run only when a var is set |
 | `ci_deploy_only` | `docker.containers.<key>` | whether a normal apply deploys the container | images built and deployed by CI |
 | `ci_deploy_docker_full` | `appsvc:`, on the CLI | a normal apply that also deploys `ci_deploy_only` containers | back to the pillar baseline after CI deploys |
@@ -113,12 +113,36 @@ name checks or scrape collection, and nothing it deployed earlier is
 removed. Example: a RabbitMQ checker with `when_pillar: rabbitmq` sits in a
 pillar shared by many hosts and only exists where `rabbitmq` pillar does.
 
-### `only_on_minion` (planned)
+### `only_on_minion`
 
-An instance gate next to `when_pillar`: the instance applies only on the named
-minion, so one project's pillar (app on a web host, database resources on a db
-host) can live in one place. Not implemented yet; plan:
-[todos/2026-12-03-mysql-rabbitmq-minion_target.md](../todos/2026-12-03-mysql-rabbitmq-minion_target.md).
+`only_on_minion: <minion id>` (or a list of them), on the instance or in its
+preset, applies the instance only on those minions. So one project's pillar
+can live in one file, included on every host it spans, with one instance per
+host:
+
+```yaml
+appsvc:
+  instances:
+    shop_app:
+      only_on_minion: web1.example.com
+      # code, units, vhosts ...
+    shop_broker:
+      only_on_minion: mq1.example.com
+      install_dir: null
+      # rabbitmq: ...
+```
+
+- Ids are compared exactly with `grains:id`: case-sensitive, no globs.
+- It is checked first, before `when_pillar` and before anything is merged or
+  resolved; on another minion the instance is dropped like a failed
+  `when_pillar` (no states, no part in name checks, nothing removed).
+- The instance's own value replaces the preset's; `null` turns the preset's
+  off. Literal only: no `{pillar:...}`, no `{placeholders}`.
+- The file must be in the pillar top of every minion it names: appsvc can't
+  see that a host never got it. Salt still renders the whole file there,
+  Vault lookups included.
+
+Why: [ADR 0029](../decisions/0029-only-on-minion-gate.md).
 
 ### `when_set`
 

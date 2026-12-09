@@ -18,7 +18,7 @@
 import yaml
 
 from salt://appsvc/compat.py import check_compat
-from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, PILLAR_MISSING, check_map_key, pillar_gate, resolve_pillar_refs, append_at_path, check_dir_isolation, check_svc_root_owned, check_install_dir_set, check_layer_keys, check_no_install_dir_used, check_vars, collect_scrape_jobs, expand, join_args, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
+from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, PILLAR_MISSING, check_map_key, minion_gate, pillar_gate, resolve_pillar_refs, append_at_path, check_dir_isolation, check_svc_root_owned, check_install_dir_set, check_layer_keys, check_no_install_dir_used, check_vars, collect_scrape_jobs, expand, join_args, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
 from salt://appsvc/lib/release.py import expand_release_phase, fetch_target, normalize_osarch
 from salt://appsvc/lib/runtimes.py import RUNTIME_PLACEHOLDERS, runtime_paths
 from salt://appsvc/lib/systemd.py import check_unit_names, systemd_plan
@@ -151,6 +151,8 @@ def build_plan(ctx):
     if global_vars is not None and not isinstance(global_vars, dict):
         raise ValueError("appsvc:vars must be a mapping, got {!r}".format(global_vars))
 
+    # `only_on_minion` (instance or preset): an instance not listing this minion's
+    # id is dropped here, before `when_pillar` is even looked at.
     # `when_pillar` (instance or preset): an instance whose pillar path is missing
     # or empty is dropped here, as if it weren't in pillar - no states, no unit-name
     # or scrape participation, and nothing it deployed earlier is removed. Old-shape
@@ -169,19 +171,27 @@ def build_plan(ctx):
 
     declared = instances
     gated = {}
+    dropped = {}    # {instance: the gate that dropped it}
     for instance_name, instance in instances.items():
         instance = instance or {}
         preset = load_preset(instance["preset"]) if instance.get("preset") else {}
         # The instance's own key wins, an explicit null included (turns a preset's
         # gate off); no settings merge needed for one key.
+        only_on = instance["only_on_minion"] if "only_on_minion" in instance else preset.get("only_on_minion")
         gate = instance["when_pillar"] if "when_pillar" in instance else preset.get("when_pillar")
         try:
-            missing = pillar_gate(gate, pillar_lookup)
+            on_this_minion = minion_gate(only_on, grains.get("id"))
+            missing = pillar_gate(gate, pillar_lookup) if on_this_minion else None
         except ValueError as exc:
             raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
-        if missing is None:
+        if not on_this_minion:
+            dropped[instance_name] = "only_on_minion"
+            log.debug("appsvc: skipping instance %s: only_on_minion does not list this minion",
+                      instance_name)
+        elif missing is None:
             gated[instance_name] = instance
         else:
+            dropped[instance_name] = "when_pillar"
             log.debug("appsvc: skipping instance %s: when_pillar %s is missing or empty",
                       instance_name, missing)
     instances = gated
@@ -208,7 +218,7 @@ def build_plan(ctx):
                              .format(request["instance"], ", ".join(sorted(map(str, declared or {}))) or "none"))
         if request["instance"] not in instances:
             raise ValueError("appsvc:_ci_deploy_docker_v1: instance {!r} is not applied on this minion "
-                             "(its when_pillar is missing or empty)".format(request["instance"]))
+                             "(dropped by its {} gate)".format(request["instance"], dropped[request["instance"]]))
         selected = {request["instance"]}
         blocks = {"docker"}
     if not selected and instances:

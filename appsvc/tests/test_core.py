@@ -4,6 +4,7 @@ import pytest
 
 from appsvc_lib.core import (
     PILLAR_MISSING,
+    minion_gate,
     pillar_gate,
     resolve_pillar_refs,
     append_at_path,
@@ -892,6 +893,50 @@ def test_pillar_gate(when, expected):
 def test_pillar_gate_rejects_bad_shape(when):
     with pytest.raises(ValueError, match="when_pillar must be a pillar path or a list of them"):
         pillar_gate(when, _lookup)
+
+
+# ── only_on_minion ────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("value, minion, expected", [
+    (None, "web1", True),
+    ("web1", "web1", True),
+    ("web1", "web2", False),
+    ("web1", "Web1", False),                   # case-sensitive
+    ("web*", "web1", False),                   # no globs
+    ("web1.example.com", "web1", False),       # exact, not a prefix
+    (["web1", "web2"], "web2", True),
+    (["web1", "web2"], "web3", False),
+    (["web1"], "web1", True),
+    ("web1", None, False),
+])
+def test_minion_gate(value, minion, expected):
+    assert minion_gate(value, minion) is expected
+
+
+@pytest.mark.parametrize("value", ["", [], [""], [1], ["a", None], ["a", ""], 5, True, False, {"a": 1}, ("a",)])
+def test_minion_gate_rejects_bad_shape(value):
+    with pytest.raises(ValueError, match="only_on_minion must be a minion id or a list of them, got"):
+        minion_gate(value, "web1")
+
+
+def test_check_layer_keys_rejects_references_and_placeholders_in_only_on_minion():
+    instances = {
+        "ref": {"only_on_minion": "{pillar:hosts:web}"},
+        "ref_list": {"only_on_minion": ["web1", "{pillar:hosts:web}"]},
+        "placeholder": {"only_on_minion": "{grain_id}"},
+        "placeholder_list": {"only_on_minion": ["{name}.example.com"]},
+        "fine": {"only_on_minion": ["web1.example.com", "web2"]},
+        "dollar": {"only_on_minion": "${HOME}"},
+    }
+    presets = {"shared": {"only_on_minion": "{name}"}}
+    with pytest.raises(ValueError) as exc:
+        check_layer_keys(instances, presets)
+    lines = str(exc.value).splitlines()[1:]
+    assert [line.split(": only_on_minion")[0].strip() for line in lines] == [
+        "- appsvc:instances:ref", "- appsvc:instances:ref_list", "- appsvc:instances:placeholder",
+        "- appsvc:instances:placeholder_list", "- appsvc:presets:shared"]
+    assert "use a literal minion id" in lines[0] and "{grain_id} is never expanded" in lines[2]
+    assert "use a literal minion id" in lines[2]
 
 
 # ── source containment ────────────────────────────────────────────────────────

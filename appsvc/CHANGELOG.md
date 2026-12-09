@@ -11,6 +11,15 @@ recognises the old shape itself, which says more than a version number could.
 
 ## 0.2
 
+### New: `only_on_minion`
+
+Additive: `only_on_minion: <minion id>` (or a list) applies an instance only
+on those minions, so a project spread over several hosts keeps one pillar
+file; see [gating & targeting](docs/usage/readme.md#only_on_minion) and
+[0029](docs/decisions/0029-only-on-minion-gate.md). A CI deploy request for an
+instance dropped by a gate now names the gate (`only_on_minion` or
+`when_pillar`).
+
 ### New: `docker` block (containers)
 
 Additive: `docker.containers.<key>` runs containers with Salt's

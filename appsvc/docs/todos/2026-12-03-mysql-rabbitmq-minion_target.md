@@ -1,6 +1,7 @@
 # mysql / rabbitmq resources in appsvc, and `only_on_minion`
 
-Status: plan, not started. Discussed 2026-12-03.
+Status: `only_on_minion` done (ADR 0029, 2026-12-09); rabbitmq and mysql
+open. Discussed 2026-12-03.
 
 ## Goal
 
@@ -320,9 +321,8 @@ which are template-owned, so the change goes upstream. Follow-up; not blocking.
 1. Write a WHITEPAPER.md section: collisions, change semantics,
    `only_on_minion`, the pillar shape of the `rabbitmq` block (decided above)
    and of the `mysql` block (open).
-2. `only_on_minion` gate in `init.sls` + `lib/core.py` (with tests).
-3. rabbitmq: render-time merge/collision checks, helper script, block,
+2. rabbitmq: render-time merge/collision checks, helper script, block,
    filter name, docs (pillar.example, docs/usage/blocks.md, CHANGELOG).
-4. Measure on the 256-vhost dev host against the formula's state.
-5. mysql: the same, after the plugin check.
-6. Upstream: the roster check for `only_on_minion` targeting.
+3. Measure on the 256-vhost dev host against the formula's state.
+4. mysql: the same, after the plugin check.
+5. Upstream: the roster check for `only_on_minion` targeting.

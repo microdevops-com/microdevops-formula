@@ -51,7 +51,7 @@ blocks share, what `build`/`dispatch` need, and `core` ([ADR 0022](docs/decision
   - `grains`: `{"id", "osarch", "kernel", "cpuarch"}`;
   - `load_file(salt_url, missing_ok=False)`: the contents of a `salt://` file
     (`defaults.yaml`, presets), `get_salt_file`;
-  - `log`: a logger (`debug` for `when_pillar` skips, `warning` for a filter
+  - `log`: a logger (`debug` for `only_on_minion`/`when_pillar` skips, `warning` for a filter
     that matches nothing).
 - **Plan entry**: `{"state": "file.managed", "id": "...", "kwargs": {...}}`,
   appended in emission order (which becomes Salt's `order:`), `(module, id)`
@@ -378,6 +378,7 @@ for the area you are changing; open items live in `docs/TODO.md`.
 - [0026](docs/decisions/0026-filtered-apply-assumes-the-checkout-exists.md): a filtered apply assumes the checkout exists; writes inside a skipped source are not guarded (won't fix, for now).
 - [0027](docs/decisions/0027-docker-block.md): Docker containers via `docker_container.running`; pulls, credentials and pending replacements by the `appsvc_docker` helper; `ci_deploy_only` containers deploy only by request.
 - [0028](docs/decisions/0028-acme-issued-by-appsvc-acme.md): ACME certificates via the `appsvc_acme` helper and the account's `acme_local.sh`; renewals reload nginx; certs issued elsewhere are installed to appsvc's paths.
+- [0029](docs/decisions/0029-only-on-minion-gate.md): `only_on_minion` is an instance gate, evaluated first, not a per-block placement key.
 
 ## 11. Where to look for what
 

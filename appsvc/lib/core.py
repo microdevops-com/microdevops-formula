@@ -109,6 +109,18 @@ def pillar_gate(when, lookup):
     return None
 
 
+def minion_gate(value, minion_id):
+    """`only_on_minion` (a minion id or a list of them) -> True when the
+    instance applies on `minion_id`, False when it is dropped here. None
+    applies everywhere. Exact, case-sensitive comparison, no globs."""
+    if value is None:
+        return True
+    ids = [value] if isinstance(value, str) else value
+    if not isinstance(ids, list) or not ids or not all(isinstance(item, str) and item for item in ids):
+        raise ValueError("only_on_minion must be a minion id or a list of them, got {!r}".format(value))
+    return minion_id in ids
+
+
 VARS_KEY = "vars"
 # Top-level settings keys that join the scope on their own: install_dir (a
 # path built from {name}/{type}, used everywhere in phase 1). Every other
@@ -217,6 +229,19 @@ def check_layer_keys(instances, presets):
                 if any(isinstance(item, str) and PILLAR_REF.search(item) for item in values):
                     found.append("  - {}:{}: {}: use a literal value without {{pillar:...}} references"
                                  .format(root, name, key))
+            # Evaluated before expansion: a placeholder would never match a minion id.
+            value = conf.get("only_on_minion")
+            values = value if isinstance(value, list) else [value]
+            for item in values:
+                if isinstance(item, str) and PILLAR_REF.search(item):
+                    found.append("  - {}:{}: only_on_minion: use a literal minion id without "
+                                 "{{pillar:...}} references".format(root, name))
+                    break
+                placeholder = first_placeholder(item)
+                if placeholder:
+                    found.append("  - {}:{}: only_on_minion: {} is never expanded here, the gate is "
+                                 "evaluated first: use a literal minion id".format(root, name, placeholder))
+                    break
     if found:
         raise ValueError("appsvc: invalid settings in pillar layers:\n" + "\n".join(found))
 
