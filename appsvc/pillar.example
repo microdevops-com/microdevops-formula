@@ -463,6 +463,39 @@ appsvc:
       #   mode: "640"           # optional, default "640" (create <mode> <user> <group>)
       #   skip: [/var/log/nginx/*.log]   # optional, default shown: rotated elsewhere
 
+      # ── rabbitmq ──────────────────────────────────────────────────────────────
+      # Broker vhosts, users and permissions, over the management API. Merged
+      # across every instance on the minion: one state per endpoint, before all
+      # instances, no requisites in or out. Only additions and updates: what is
+      # dropped from pillar stays on the broker, `absent: true` removes it, and
+      # permissions not listed here are never revoked.
+      # rabbitmq:
+      #   manage: true          # optional, default true: false is hands off
+      #   defaults:             # optional, default none: merged key by key into every
+      #                         # users/vhosts entry (the entry wins). An endpoint is its
+      #                         # exact api_url; one URL cannot have two logins
+      #     api_url: http://127.0.0.1:15672   # required after the merge: http(s) with an
+      #                         # explicit port, no user name, query or fragment
+      #     api_user: admin     # required after the merge
+      #     api_password: "{{ secret('...') }}"   # required after the merge
+      #   users:                # optional, default none
+      #     app:
+      #       password: "..."   # required unless absent; stored as SHA-256
+      #       tags: [management]   # optional, default []
+      #       vhosts:           # optional, default none: creates each vhost and grants
+      #         app_jobs: [".*", ".*", ".*"]   # [configure, write, read], "" allowed
+      #       perms:            # optional, default none: grants only; the vhost must be
+      #                         # declared present (here or in rabbitmq.vhosts, in any
+      #                         # instance on this minion, "/" included)
+      #         shared: ["^$", "^app\\.", ".*"]
+      #       api_url: http://mq:15673   # optional, default from defaults (also api_user,
+      #                         # api_password)
+      #     old: {absent: true}   # optional, default false: delete the user. Not with
+      #                         # password, tags, vhosts or perms; never the api_user
+      #   vhosts:               # optional, default none
+      #     shared:             # null or {} = present
+      #     legacy: {absent: true}   # optional, default false; not on "/"
+
       # ── scrape jobs for vmagent ───────────────────────────────────────────────
       # scrape:                 # optional, default none: jobs this instance offers
       #   vmagent: ["*"]        # required with scrape: vmagent instance names/globs

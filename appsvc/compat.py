@@ -44,7 +44,7 @@ def _keys_under(section, keys):
 SETTINGS_KEYS = ("preset", "type", "name", "install_dir", "cache_dir", "resolve_cache_ttl",
                  "vars", "when_pillar", "only_on_minion", "user", "ssh", "dirs", "pyenv", "nvm", "tools", "shell_env", "sources",
                  "config", "svc", "venv", "php_fpm", "commands", "systemd", "docker", "cron", "nginx",
-                 "logrotate", "scrape", "scrape_collect")
+                 "logrotate", "rabbitmq", "scrape", "scrape_collect")
 
 
 def _unknown_top_level(conf):

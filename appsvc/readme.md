@@ -10,7 +10,8 @@ Target systems: Debian-based (apt, systemd), Debian itself first of all.
 appsvc is built to take an application from "the host is ready" to "the code
 runs". It works through blocks, each managing its own scope, and the name and
 settings of a block say what that scope is: `user`, `sources`, `config`,
-`venv`, `systemd`, `docker`, `php_fpm`, `nginx`, `cron`, `logrotate` and more
+`venv`, `systemd`, `docker`, `php_fpm`, `nginx`, `cron`, `logrotate`,
+`rabbitmq` and more
 ([all blocks](docs/usage/blocks.md)).
 
 It doesn't take a bare Linux host to a working environment. Services the

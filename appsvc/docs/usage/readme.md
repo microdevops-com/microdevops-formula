@@ -34,6 +34,8 @@ How appsvc does things that plain Salt states don't:
   (`appsvc-acme`).
 - [how-docker.md](how-docker.md): containers, pulls, credentials, safe
   replacement, CI deploys (`appsvc-docker`).
+- [how-rabbitmq.md](how-rabbitmq.md): broker vhosts, users and permissions,
+  once per broker before every instance (`appsvc-rabbitmq`).
 - [how-version-resolution.md](how-version-resolution.md): `version: latest`
   and the release resolvers.
 - [how-scrape-collection.md](how-scrape-collection.md): exporters' scrape jobs
@@ -76,7 +78,7 @@ Semicolon-separated clauses:
 - `name: <globs>` and `preset: <globs>` select instances; a union: an
   instance matching any clause is in.
 - `block: <names>` runs only those blocks for the selected instances. Names
-  are exact: `user` (user + ssh), `install_dir`, `dirs`, `pyenv`, `nvm`,
+  are exact: `rabbitmq`, `user` (user + ssh), `install_dir`, `dirs`, `pyenv`, `nvm`,
   `tools`, `shell_env`, `sources`, `config`, `svc` (the fetch), `venv`,
   `php_fpm`, `commands`, `systemd`, `docker`, `cron`, `nginx`, `logrotate`.
   Anything else fails the render.

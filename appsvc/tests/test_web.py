@@ -341,11 +341,11 @@ def test_defaults_manage_list_blocks_and_not_single_resources():
     # is on by default and does nothing without entries; a single-resource
     # block's defaults describe a real resource, so it needs manage: true.
     defaults = _repo_defaults()
-    assert {b: defaults[b]["manage"] for b in ("nginx", "php_fpm", "systemd", "docker", "logrotate")} == \
-        dict.fromkeys(("nginx", "php_fpm", "systemd", "docker", "logrotate"), True)
+    assert {b: defaults[b]["manage"] for b in ("nginx", "php_fpm", "systemd", "docker", "logrotate", "rabbitmq")} == \
+        dict.fromkeys(("nginx", "php_fpm", "systemd", "docker", "logrotate", "rabbitmq"), True)
     assert {b: defaults[b]["manage"] for b in ("user", "venv")} == {"user": False, "venv": False}
     assert sorted(b for b, v in defaults.items() if isinstance(v, dict) and "manage" in v) == \
-        ["docker", "logrotate", "nginx", "php_fpm", "systemd", "user", "venv"]
+        ["docker", "logrotate", "nginx", "php_fpm", "rabbitmq", "systemd", "user", "venv"]
 
 
 def test_unrelated_filter_does_not_plan_php():

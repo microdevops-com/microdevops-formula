@@ -323,7 +323,7 @@ FILTER_KEYS = ("name", "preset", "block")
 
 # Block names for `block:` - the pillar keys an operator edits, in dispatch
 # order. `user` covers user + ssh; `svc` is the fetch; `shell_env` the env_sh.
-BLOCKS = ("user", "install_dir", "dirs", "pyenv", "nvm", "tools", "shell_env", "sources",
+BLOCKS = ("rabbitmq", "user", "install_dir", "dirs", "pyenv", "nvm", "tools", "shell_env", "sources",
           "config", "svc", "venv", "php_fpm", "commands", "systemd", "docker", "cron", "nginx",
           "logrotate")
 

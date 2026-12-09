@@ -1,6 +1,7 @@
 """build_plan(ctx) end to end with a fake ctx: dict pillar, fake grains,
 load_file reading from the repo. No Salt anywhere."""
 
+import json
 import logging
 import os
 
@@ -436,3 +437,128 @@ def test_a_dropped_instance_does_not_take_part_in_cross_instance_checks():
 def test_dropped_instance_declared_in_gone_ci_request_is_still_declared():
     with pytest.raises(ValueError, match="not applied on this minion"):
         _build(_gone({"only_on_minion": ["x", "y"]}))
+
+
+# ── rabbitmq ──────────────────────────────────────────────────────────────────
+
+ADMIN = {"api_url": "http://127.0.0.1:15672", "api_user": "admin", "api_password": "sentinel-admin-pw"}
+USER_PW = "sentinel-user-pw"
+RMQ = {"defaults": ADMIN, "users": {"app": {"password": USER_PW, "tags": ["management"],
+                                            "vhosts": {"app_jobs": [".*", ".*", ".*"]}}}}
+RMQ_ID = "appsvc_rabbitmq_127.0.0.1_15672"
+REQUISITES = ("require", "watch", "onchanges", "onchanges_any", "onfail", "onfail_any", "prereq", "use", "listen",
+              "require_any", "watch_any")
+
+
+def _rmq(states):
+    return [entry for entry in states if entry["id"].startswith("appsvc_rabbitmq_")]
+
+
+def _requisite_targets(states):
+    return {ref for entry in states for key in REQUISITES for ref in (entry["kwargs"].get(key) or [])}
+
+
+def test_rabbitmq_states_come_before_every_instance_state():
+    states = _build({"instances": {"vm": VMAGENT, "shop": dict(SHOP, rabbitmq=RMQ)}})
+    ids = [entry["id"] for entry in states]
+    assert ids[0] == RMQ_ID and ids.count(RMQ_ID) == 1
+    assert all(i.startswith("appsvc_") for i in ids)
+    assert len(ids) > 3
+
+
+def test_rabbitmq_states_have_no_requisites_in_or_out():
+    states = _build({"instances": {"vm": VMAGENT, "shop": dict(SHOP, rabbitmq=RMQ)}})
+    assert ("cmd", RMQ_ID) not in _requisite_targets(states)
+    for entry in _rmq(states):
+        assert not [key for key in REQUISITES if key in entry["kwargs"]]
+
+
+def test_rabbitmq_state_is_a_helper_call_with_everything_on_stdin():
+    (entry,) = _rmq(_build({"instances": {"shop": dict(SHOP, rabbitmq=RMQ)}}))
+    kwargs = entry["kwargs"]
+    assert entry["state"] == "cmd.script"
+    assert kwargs["name"] == "salt://appsvc/files/scripts/appsvc_rabbitmq/appsvc_rabbitmq.py apply"
+    assert kwargs["stateful"] == [{"test_name": kwargs["name"] + " --dry-run"}]
+    assert kwargs["stdin_raw_newlines"] is True and kwargs["output_loglevel"] == "quiet"
+    assert json.loads(kwargs["stdin"]) == {
+        "api": {"url": ADMIN["api_url"], "user": "admin", "password": "sentinel-admin-pw"},
+        "vhosts": {"app_jobs": "present"},
+        "users": {"app": {"absent": False, "password": USER_PW, "tags": ["management"]}},
+        "permissions": [{"user": "app", "vhost": "app_jobs", "configure": ".*", "write": ".*", "read": ".*"}]}
+
+
+def test_secrets_appear_only_in_the_stdin_kwarg():
+    states = _build({"instances": {"shop": dict(SHOP, rabbitmq=RMQ)}})
+    for entry in states:
+        for key, value in [("id", entry["id"])] + list(entry["kwargs"].items()):
+            if entry["id"] == RMQ_ID and key == "stdin":
+                assert USER_PW in value and "sentinel-admin-pw" in value
+            else:
+                assert USER_PW not in json.dumps(value) and "sentinel-admin-pw" not in json.dumps(value)
+
+
+def test_two_endpoints_make_two_states_in_id_order():
+    rmq = {"defaults": ADMIN, "users": {
+        "app": dict(RMQ["users"]["app"]),
+        "other": {"password": USER_PW, "api_url": "http://mq-2:15673", "vhosts": {"o": [".*", ".*", ".*"]}}}}
+    ids = [entry["id"] for entry in _rmq(_build({"instances": {"shop": dict(SHOP, rabbitmq=rmq)}}))]
+    assert ids == [RMQ_ID, "appsvc_rabbitmq_mq-2_15673"]
+
+
+def test_manage_false_and_instances_without_the_block_need_no_credentials():
+    assert _rmq(_build({"instances": {"a": SHOP, "b": dict(SHOP, rabbitmq={"manage": False, "users": {"x": {}}})}})) == []
+    # no endpoint of its own, no entries: nothing to plan, nothing required
+    assert _rmq(_build({"instances": {"a": dict(SHOP, rabbitmq={"users": {}})}})) == []
+    # with entries the credentials are required
+    with pytest.raises(ValueError, match="appsvc:instances:a: rabbitmq:vhosts:v: api_url is required"):
+        _build({"instances": {"a": dict(SHOP, rabbitmq={"vhosts": {"v": None}})}})
+
+
+def test_block_rabbitmq_emits_only_the_rabbitmq_states():
+    ids = _ids({"instances": {"vm": VMAGENT, "shop": dict(SHOP, rabbitmq=RMQ)}, "filter": "block: rabbitmq"})
+    assert ids == [RMQ_ID]
+
+
+def test_other_blocks_and_a_ci_docker_request_emit_none():
+    instances = {"shop": dict(DOCK, rabbitmq=RMQ), "blog": BLOG}
+    assert RMQ_ID not in _ids({"instances": instances, "filter": "block: cron"})
+    assert RMQ_ID in _ids({"instances": instances})
+    states = _build({"instances": instances, "_ci_deploy_docker_v1": {
+        "instance": "shop", "container": "noenv", "image": REG + "/shop/noenv:x"}})
+    assert _rmq(states) == [] and states
+
+
+def test_the_name_filter_narrows_the_payload_but_conflicts_still_fail():
+    other = {"install_dir": "/srv/o", "rabbitmq": {"defaults": ADMIN, "users": {
+        "rep": {"password": USER_PW, "perms": {"app_jobs": ["^$", "^$", ".*"]}}}}}
+    instances = {"shop": dict(SHOP, rabbitmq=RMQ), "report": other}
+    (entry,) = _rmq(_build({"instances": instances, "filter": "name: report"}))
+    payload = json.loads(entry["kwargs"]["stdin"])
+    assert list(payload["users"]) == ["rep"] and payload["vhosts"] == {}      # shop's vhost is not applied
+    assert [p["vhost"] for p in payload["permissions"]] == ["app_jobs"]
+    clash = dict(RMQ, users={"app": dict(RMQ["users"]["app"], password="sentinel-other-pw")})
+    with pytest.raises(ValueError) as exc:
+        _build({"instances": {"shop": dict(SHOP, rabbitmq=RMQ), "report": dict(other, rabbitmq=clash)},
+                "filter": "name: report"})
+    assert "password differs" in str(exc.value) and "shop" in str(exc.value) and "report" in str(exc.value)
+    assert "sentinel" not in str(exc.value)
+
+
+def test_rabbitmq_errors_name_the_instance_and_path():
+    bad = dict(RMQ, users={"app": {"password": USER_PW, "tags": "management"}})
+    with pytest.raises(ValueError, match="appsvc:instances:shop: rabbitmq:users:app: tags must be a list"):
+        _build({"instances": {"shop": dict(SHOP, rabbitmq=bad)}})
+
+
+def test_a_gated_out_instance_does_not_take_part_in_the_merge():
+    clash = dict(RMQ, users={"app": dict(RMQ["users"]["app"], password="sentinel-other-pw")})
+    instances = {"shop": dict(SHOP, rabbitmq=RMQ), "db": dict(SHOP, rabbitmq=clash, only_on_minion="other")}
+    (entry,) = _rmq(_build({"instances": instances}))
+    assert json.loads(entry["kwargs"]["stdin"])["users"]["app"]["password"] == USER_PW
+
+
+def test_pillar_references_work_in_rabbitmq_settings():
+    rmq = dict(RMQ, defaults=dict(ADMIN, api_password="{pillar:rabbitmq:admin:password}"))
+    (entry,) = _rmq(_build({"instances": {"shop": dict(SHOP, rabbitmq=rmq)}},
+                           pillar={"rabbitmq": {"admin": {"password": "sentinel-from-pillar"}}}))
+    assert json.loads(entry["kwargs"]["stdin"])["api"]["password"] == "sentinel-from-pillar"

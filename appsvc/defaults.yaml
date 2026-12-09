@@ -102,6 +102,14 @@ systemd:
     Install:
       WantedBy: multi-user.target
 
+# Broker vhosts, users and permissions (rabbitmq.users / rabbitmq.vhosts),
+# merged across instances and applied once per management API endpoint,
+# before every instance (blocks/rabbitmq.py). Like the other list-driven
+# blocks: no entries plan nothing; false is hands off. No endpoint default:
+# api_url, api_user and api_password come from the pillar.
+rabbitmq:
+  manage: true
+
 # nvm / pyenv: defaults only supply rev/repo/build_pkgs (`build_pkgs: []` skips
 # the package state). The blocks do nothing until an instance sets `versions` (a
 # list of QUOTED strings, first = default), so these stay inert. See

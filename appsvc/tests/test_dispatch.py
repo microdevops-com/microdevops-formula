@@ -134,7 +134,8 @@ def _block_of(state_id):
 def test_full_dispatch_covers_every_block():
     emitted = {_block_of(state_id) for _, state_id in _emit(None)}
     # not used by either instance (docker has its own tests: APP and VM stay as the golden snapshots have them); APP's log dirs are all explicit `dirs`
-    assert emitted == set(BLOCKS) - {"pyenv", "venv", "docker"}
+    # rabbitmq is an independent block: build_plan emits it, dispatch never does
+    assert emitted == set(BLOCKS) - {"pyenv", "venv", "docker", "rabbitmq"}
 
 
 @pytest.mark.parametrize("blocks", [None] + [{b} for b in BLOCKS] + [

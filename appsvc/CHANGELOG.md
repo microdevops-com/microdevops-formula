@@ -11,6 +11,22 @@ recognises the old shape itself, which says more than a version number could.
 
 ## 0.2
 
+### New: `rabbitmq` block (vhosts, users, permissions)
+
+Additive: `rabbitmq.users` and `rabbitmq.vhosts` declare broker resources
+next to the project that uses them; see `pillar.example`,
+[how-rabbitmq.md](docs/usage/how-rabbitmq.md) and
+[0030](docs/decisions/0030-rabbitmq-block.md). Nothing changes for an
+instance without `rabbitmq`.
+
+- One state per management API endpoint, merged across instances, placed
+  before every instance, with no requisites. `block: rabbitmq` selects it.
+- Only additions and updates; `absent: true` deletes. Resources declared in
+  the rabbitmq formula's pillar aren't looked at: move a user and its vhosts
+  over in one edit, and remove them from the formula's pillar yourself.
+- The first apply rewrites any managed user whose stored hash isn't SHA-256
+  (reported as a rehash; the password stays the same).
+
 ### New: `only_on_minion`
 
 Additive: `only_on_minion: <minion id>` (or a list) applies an instance only

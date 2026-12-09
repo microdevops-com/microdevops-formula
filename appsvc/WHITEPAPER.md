@@ -80,11 +80,12 @@ Pure functions over plain dicts, one module per area:
 | `lib/web.py` | php-fpm pool, nginx vhost and logrotate planning |
 | `lib/systemd.py` | `systemd.units` planning (incl. `scope`), unit-name checks |
 | `lib/docker.py` | `docker.containers` planning, container-name checks, the CI deploy request |
+| `lib/rabbitmq.py` | `rabbitmq` validation, the cross-instance merge and one payload per endpoint |
 | `lib/plan.py` | `Plan`: the ordered state entries the blocks add (see above) |
 | `lib/dispatch.py` | runs the blocks of one instance in order (§6) |
 | `lib/build.py` | the whole render: layers, gates, both passes (§4), host-wide checks |
 
-The area modules (`core`, `release`, `runtimes`, `web`, `systemd`, `docker`)
+The area modules (`core`, `release`, `runtimes`, `web`, `systemd`, `docker`, `rabbitmq`)
 depend only on `core.py`, never the other way round and never on each other;
 `dispatch` and `build` sit on top. `compat.py` (old pillar shapes) imports
 nothing from `lib/`.
@@ -249,20 +250,22 @@ Salt's own diff (image ID, settings) or by the `appsvc_docker` pending
 marker, which `environment_file` and `watch: [config:<key>]` set and which
 survives a failed apply. For `watch`, `config_files` returns `{key: ref}`.
 
-### Independent blocks (planned; first: `rabbitmq`)
+### Independent blocks (`rabbitmq`)
 
 Some resources belong to the host rather than to an instance: broker vhosts
 and users, later database users. An **independent block** is merged across
 all instances (collision checks as for unit names), planned once per host
 (or once per target, e.g. per broker endpoint:
 `appsvc_rabbitmq_<host>_<port>`), and placed in the plan before
-every instance's states. It takes **no requisites and gives none**: whether
+every instance's states: `lib/build.py` emits it between the cross-instance
+checks and pass 2, and `dispatch` never sees it. It takes **no requisites and gives none**: whether
 an app needs its broker user before migrations or start is business logic
 appsvc can't see at the state level (an instance declaring `rabbitmq` may
 only grant a reporting user). Its position in the plan only orders it; its
-failure blocks nothing else. `instance:` filters narrow what it receives
-(safe, as it only adds and updates); `block: <name>` selects it alone. Plan:
-[mysql / rabbitmq](docs/todos/2026-12-03-mysql-rabbitmq-minion_target.md).
+failure blocks nothing else. The `name:` and `preset:` filters narrow what
+it receives (safe, as it only adds and updates); `block: <name>` selects it
+alone. `rabbitmq`: [0030](docs/decisions/0030-rabbitmq-block.md),
+[how-rabbitmq.md](docs/usage/how-rabbitmq.md).
 
 appsvc is no longer archive-only: `fetch_source` (`blocks/fetch.py`) picks between two
 fetch **kinds** via `blocks/fetch.py`'s `fetch_kind` — `archive` (the original download
@@ -379,6 +382,7 @@ for the area you are changing; open items live in `docs/TODO.md`.
 - [0027](docs/decisions/0027-docker-block.md): Docker containers via `docker_container.running`; pulls, credentials and pending replacements by the `appsvc_docker` helper; `ci_deploy_only` containers deploy only by request.
 - [0028](docs/decisions/0028-acme-issued-by-appsvc-acme.md): ACME certificates via the `appsvc_acme` helper and the account's `acme_local.sh`; renewals reload nginx; certs issued elsewhere are installed to appsvc's paths.
 - [0029](docs/decisions/0029-only-on-minion-gate.md): `only_on_minion` is an instance gate, evaluated first, not a per-block placement key.
+- [0030](docs/decisions/0030-rabbitmq-block.md): RabbitMQ resources are an independent block: merged across instances, one helper call per endpoint, no requisites.
 
 ## 11. Where to look for what
 

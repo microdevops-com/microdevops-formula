@@ -79,6 +79,11 @@ escaping needed and none available:
 - other braces: JSON, `awk '{print $1}'`, nginx blocks, a shell group
   `{ a; b; }`, a lone `{` or `}`.
 
+Secrets and regexes are no exception: a password (a registry login, an
+`environment_file` var, a RabbitMQ user) or a permission regex holding a
+known `{name}` is expanded like any other value. Regex quantifiers such as
+`{2}` or `{2,3}` are not names and stay.
+
 ## Pillar values: `{pillar:a:b:c}`
 
 Reads another formula's pillar; see

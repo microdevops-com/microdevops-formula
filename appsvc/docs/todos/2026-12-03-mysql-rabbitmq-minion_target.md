@@ -1,7 +1,7 @@
 # mysql / rabbitmq resources in appsvc, and `only_on_minion`
 
-Status: `only_on_minion` done (ADR 0029, 2026-12-09); rabbitmq and mysql
-open. Discussed 2026-12-03.
+Status: `only_on_minion` done (ADR 0029), `rabbitmq` done (ADR 0030),
+both 2026-12-09; mysql and the measurement open. Discussed 2026-12-03.
 
 ## Goal
 
@@ -121,6 +121,19 @@ rabbitmq:
   operator's job.
 - The render does structural checks only. Whatever passes them is deployed
   as written; a vhost name with a typo becomes a vhost.
+- **Decided 2026-12-09, from the implementation review:**
+  - Across instances, a user's account (absent, password, tags) and its
+    grants are compared separately: two instances may declare the same
+    account with different grants. A conflicting triple for one
+    (user, vhost) fails.
+  - A user with `absent: true` and any of `password`, `tags`, `vhosts`,
+    `perms` fails the render. So does `absent: true` on the vhost `/`.
+  - No live-broker preflight for a grant whose vhost is declared only by a
+    filtered-out instance: the broker refuses the grant and the state fails.
+  - Passwords and permission regexes go through `{pillar:...}` and
+    placeholder expansion like every other value (registry passwords, env
+    file vars). Opaque secret fields would be a cross-block change of their
+    own, not part of this block.
 
 #### Endpoints: `defaults` and per-entry `api_*` (decided 2026-12-09)
 
@@ -208,14 +221,16 @@ So we write our own helpers, shaped like `appsvc_unit` / `appsvc_venv`:
   `appsvc_unit`.
 - **No endpoint discovery:** the URL and admin credentials come from the
   entries (`api_*`, see "Endpoints"), on stdin with the rest.
-- **Reads:** current state from `GET /api/vhosts`, `/api/users` and
-  `/api/permissions`; 256 vhosts take seconds.
+- **Reads:** one `GET /api/definitions` (vhosts, users with their hashes,
+  permissions). RabbitMQ 4 hides `password_hash` from `/api/users`;
+  `/api/definitions` has it on 3.x and 4.x (checked on 3.13.7 and 4.4.1,
+  2026-12-09).
 - **Passwords: always written as SHA-256** (decided 2026-12-09). The helper
   sends `password_hash` = base64(4-byte random salt + sha256(salt +
   password)) with `hashing_algorithm: rabbit_password_hashing_sha256`, never
   a plaintext `password`: independent of the broker's
   `password_hashing_module`, and the plaintext never crosses the API.
-- **Password check without logging in:** `GET /api/users/<u>` returns
+- **Password check without logging in:** `/api/definitions` returns
   `password_hash` and `hashing_algorithm` (stored per user). For SHA-256,
   recompute with the stored salt and compare: no needless updates, no
   failed-auth noise in the broker log. Any other algorithm (sha512, md5,
@@ -318,11 +333,6 @@ which are template-owned, so the change goes upstream. Follow-up; not blocking.
 
 ## Steps
 
-1. Write a WHITEPAPER.md section: collisions, change semantics,
-   `only_on_minion`, the pillar shape of the `rabbitmq` block (decided above)
-   and of the `mysql` block (open).
-2. rabbitmq: render-time merge/collision checks, helper script, block,
-   filter name, docs (pillar.example, docs/usage/blocks.md, CHANGELOG).
-3. Measure on the 256-vhost dev host against the formula's state.
-4. mysql: the same, after the plugin check.
-5. Upstream: the roster check for `only_on_minion` targeting.
+1. Measure on the 256-vhost dev host against the formula's state.
+2. mysql: the same as rabbitmq (ADR 0030), after the plugin check.
+3. Upstream: the roster check for `only_on_minion` targeting.

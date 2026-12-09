@@ -23,9 +23,11 @@ from salt://appsvc/lib/release.py import expand_release_phase, fetch_target, nor
 from salt://appsvc/lib/runtimes.py import RUNTIME_PLACEHOLDERS, runtime_paths
 from salt://appsvc/lib/systemd.py import check_unit_names, systemd_plan
 from salt://appsvc/lib/docker.py import check_ci_request, check_container_names, docker_plan
+from salt://appsvc/lib/rabbitmq.py import rabbitmq_endpoints, rabbitmq_plan
 from salt://appsvc/lib/web.py import check_web_ownership, web_plan
 from salt://appsvc/lib/dispatch.py import dispatch
 from salt://appsvc/blocks/cron.py import check_cron_identifiers
+from salt://appsvc/blocks/rabbitmq.py import rabbitmq
 from salt://appsvc/lib/plan.py import Plan
 
 # The keys of the appsvc pillar subtree. `_ci_deploy_docker_v1` is the machine
@@ -236,6 +238,7 @@ def build_plan(ctx):
     expanded = {}
     unit_plans = {}     # {instance: systemd_plan}, built once per instance
     docker_plans = {}   # {instance: docker_plan}, likewise
+    rabbitmq_plans = {}  # {instance: rabbitmq_plan}, likewise
     for instance_name, instance in instances.items():
         preset_name = instance.get("preset")
         preset = load_preset(preset_name) if preset_name else {}
@@ -316,6 +319,10 @@ def build_plan(ctx):
         unit_plans[instance_name] = systemd_plan(settings.get("systemd"), instance_name, settings.get("user"))
         docker_plans[instance_name] = docker_plan(settings.get("docker"), instance_name,
                                                   list((settings.get("config") or {}).keys()))
+        try:
+            rabbitmq_plans[instance_name] = rabbitmq_plan(settings.get("rabbitmq"), instance_name)
+        except ValueError as exc:
+            raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
         if no_install_dir:
             check_no_install_dir_used(settings, instance_name, unit_plans[instance_name])
             settings["install_dir"] = None
@@ -338,6 +345,11 @@ def build_plan(ctx):
     if selected and (blocks is None or blocks & {"nginx", "php_fpm", "logrotate"}):
         web_plans = {name: web_plan(settings, name, blocks) for name, settings in expanded.items()}
         check_web_ownership(web_plans, blocks)
+
+    # RabbitMQ is an independent block (WHITEPAPER §6): merged across every
+    # applicable instance, one state per broker endpoint, before every
+    # instance and with no requisite in or out.
+    rabbitmq(plan, rabbitmq_endpoints(rabbitmq_plans, selected, blocks))
 
     # Pass 2: gather cross-instance scrape jobs and dispatch the selected instances.
     for instance_name, settings in expanded.items():
