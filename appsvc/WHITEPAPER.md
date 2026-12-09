@@ -249,6 +249,21 @@ Salt's own diff (image ID, settings) or by the `appsvc_docker` pending
 marker, which `environment_file` and `watch: [config:<key>]` set and which
 survives a failed apply. For `watch`, `config_files` returns `{key: ref}`.
 
+### Independent blocks (planned; first: `rabbitmq`)
+
+Some resources belong to the host rather than to an instance: broker vhosts
+and users, later database users. An **independent block** is merged across
+all instances (collision checks as for unit names), planned once per host
+(or once per target, e.g. per broker endpoint:
+`appsvc_rabbitmq_<host>_<port>`), and placed in the plan before
+every instance's states. It takes **no requisites and gives none**: whether
+an app needs its broker user before migrations or start is business logic
+appsvc can't see at the state level (an instance declaring `rabbitmq` may
+only grant a reporting user). Its position in the plan only orders it; its
+failure blocks nothing else. `instance:` filters narrow what it receives
+(safe, as it only adds and updates); `block: <name>` selects it alone. Plan:
+[mysql / rabbitmq](docs/todos/2026-12-03-mysql-rabbitmq-minion_target.md).
+
 appsvc is no longer archive-only: `fetch_source` (`blocks/fetch.py`) picks between two
 fetch **kinds** via `blocks/fetch.py`'s `fetch_kind` — `archive` (the original download
 → cache → optional `tar`-extract shape) and `file` (a bare script or binary
