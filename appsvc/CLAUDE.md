@@ -31,8 +31,12 @@ Don't read every document up front. Open the one the task needs.
   from `requirements.txt` before each recipe (`just venv` alone does only
   that). The venv is git-ignored; a new dependency goes into `requirements.txt`.
 - Tests: `just -f appsvc/justfile` (or `test [pytest args]`) from the repo root.
-  After changing `init.sls`, also run with `APPSVC_SALT_IMAGE=<docker image
-  with salt-call>` so `tests/test_emit.py` renders through real Salt.
+- Real Salt before `master`: a change to `init.sls`, or to what blocks hand it
+  (a new requisite kind, a new kind of kwarg value), does not reach `master`
+  until it has rendered through real Salt: the test suite with
+  `APPSVC_SALT_IMAGE=<docker image with salt-call>` (so `tests/test_emit.py`
+  runs, not skips), or an apply on a dev host. Say which one ran before the
+  merge; golden snapshots stop at the plan and don't cover this.
 - Mutation tests: `just -f appsvc/justfile mutants [file[:function]]` (usage in
   `tools/mutation_test.py`).
 - Every new pillar key goes into `pillar.example` (a test checks it).
