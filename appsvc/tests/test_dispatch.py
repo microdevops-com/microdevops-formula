@@ -166,6 +166,129 @@ def test_skipped_sources_drop_onchanges_command_and_config_require():
         ("git", "appsvc_app_source_back")]
 
 
+def test_config_file_managed_options_pass_through_only_when_set():
+    app = dict(APP, config={
+        "secret.env": {"name": "/etc/helium/secret.env", "contents": "TOKEN=x\n", "show_changes": False},
+        "sudoers": {"name": "/etc/sudoers.d/helium", "contents": "x\n",
+                    "check_cmd": "/usr/sbin/visudo -c -f", "tmp_dir": "/etc/sudoers.d"},
+        "plain.conf": {"name": "/etc/helium/plain.conf", "contents": "a: 1\n"},
+    })
+    states = _emit_instances({"config"}, [("app", app)])
+    assert states[("file", "appsvc_app_config_secret.env")][1]["show_changes"] is False
+    sudoers = states[("file", "appsvc_app_config_sudoers")][1]
+    assert (sudoers["check_cmd"], sudoers["tmp_dir"]) == ("/usr/sbin/visudo -c -f", "/etc/sudoers.d")
+    plain = states[("file", "appsvc_app_config_plain.conf")][1]
+    assert not {"show_changes", "check_cmd", "tmp_dir"} & set(plain)
+
+
+# The variable systemd sets for each *Directory= of a system unit, and its base.
+UNIT_DIRECTORY_VARS = {
+    "StateDirectory": ("STATE_DIRECTORY", "/var/lib/"),
+    "RuntimeDirectory": ("RUNTIME_DIRECTORY", "/run/"),
+    "CacheDirectory": ("CACHE_DIRECTORY", "/var/cache/"),
+    "LogsDirectory": ("LOGS_DIRECTORY", "/var/log/"),
+    "ConfigurationDirectory": ("CONFIGURATION_DIRECTORY", "/etc/"),
+}
+
+
+BINWAVE = {"preset": "binwave", "config": {"config.yaml": {"contents": "a: 1\n"}}}
+
+
+def _binwave_unit(states):
+    contents = states[("file", "appsvc_binwave_systemd_main_unit")][1]["contents"]
+    return dict(line.split("=", 1) for line in contents.splitlines() if "=" in line)
+
+
+def test_binwave_preset_is_one_file_kept_out_of_salt_output():
+    # The passwords live in config.yaml: one file, so a new host and its new
+    # password land together or not at all; no env file, no diff in output.
+    states = _emit_instances({"config", "systemd"}, [("binwave", BINWAVE)])
+    files = [key for key in states if key[1].startswith("appsvc_binwave_config_")]
+    assert files == [("file", "appsvc_binwave_config_config.yaml")]
+    config = states[files[0]][1]
+    assert (config["name"], config["user"], config["mode"], config["show_changes"]) == \
+        ("/etc/binwave/config.yaml", "root", "640", False)
+    assert config["group"] == _binwave_unit(states)["Group"]
+    assert "EnvironmentFile" not in _binwave_unit(states)
+
+
+def test_binwave_config_is_written_only_after_the_check():
+    # check_cmd: salt writes the new contents to a temporary file in tmp_dir
+    # (/run: always there, before /etc/binwave is), appends it - and runs the
+    # command without a shell - and replaces config.yaml only on exit 0. Both
+    # checks run the way the unit runs binwave: its user and the variables of
+    # its *Directory= settings - variables only: the transient unit must not
+    # manage, and on stop remove, the service's directories.
+    states = _emit_instances({"config", "commands", "systemd"}, [("binwave", BINWAVE)])
+    unit = _binwave_unit(states)
+    binary, config_path = unit["ExecStart"].split(" run --config ")
+
+    options = ["--uid=" + unit["User"], "--gid=" + unit["Group"]]
+    options += ["--setenv={}={}{}".format(var, base, unit[key])
+                for key, (var, base) in UNIT_DIRECTORY_VARS.items() if key in unit]
+    assert len(options) == 4  # StateDirectory and RuntimeDirectory
+    check_cmd = "systemd-run --quiet --wait --pipe --collect {} {} check --config".format(
+        " ".join(options), binary)
+
+    config = states[("file", "appsvc_binwave_config_config.yaml")][1]
+    assert config["name"] == config_path and config["tmp_dir"] == "/run"
+    assert config["check_cmd"] == check_cmd
+
+    pre = states[("cmd", "appsvc_binwave_cmd_check_config")][1]
+    assert pre["name"] == check_cmd + " " + config_path
+    assert pre["unless"] == pre["name"] + " >/dev/null 2>&1"
+    assert "Directory" not in config["check_cmd"] + pre["name"]
+    # systemd-run needs root; commands default to the instance user (binwave)
+    assert "runas" not in pre
+    assert ("cmd", "appsvc_binwave_cmd_check_config") in \
+        states[("cmd", "appsvc_binwave_systemd_main_reconcile")][1]["require"]
+
+
+@pytest.mark.parametrize("blocks", [None, {"config"}])
+def test_config_require_svc_waits_for_the_selected_fetch(blocks):
+    # Only `require: [svc]` makes an entry outside install_dir wait for the
+    # fetch: a check_cmd alone (visudo, say) runs no fetched binary.
+    instance = dict(BINWAVE, config={
+        **BINWAVE["config"],
+        "plain": {"name": "/etc/binwave/plain", "contents": "plain"},
+        "checked": {"name": "/etc/sudoers.d/binwave", "contents": "x\n", "check_cmd": "/usr/sbin/visudo -c -f"},
+    })
+    states = _emit_instances(blocks, [("binwave", instance)])
+    fetch = ("file", "appsvc_binwave_file")
+    required = states[("file", "appsvc_binwave_config_config.yaml")][1]
+    assert (fetch in states) == (blocks is None)
+    assert required.get("require", []) == ([fetch] if blocks is None else [])
+    for key in ("plain", "checked"):
+        assert fetch not in states[("file", "appsvc_binwave_config_" + key)][1].get("require", [])
+    assert not dangling(states)
+
+
+def test_config_require_svc_on_an_instance_without_svc_fails():
+    app = dict(APP, config={"a": {"name": "/etc/helium/a", "contents": "x", "require": ["svc"]}})
+    with pytest.raises(ValueError, match=r"config:a: `require: \[svc\]`, but the instance has no svc"):
+        _emit_instances({"config"}, [("app", app)])
+
+
+def _expected_usage(preset):
+    """The instance in a preset's "Expected usage" comment block, parsed."""
+    with open(os.path.join(ROOT, "presets", preset + ".yaml")) as f:
+        lines = f.read().splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("# ── Expected usage"))
+    body = [line[2:] for line in lines[start + 1:] if line.startswith("# ")]
+    body = body[next(i for i, line in enumerate(body) if line.startswith("appsvc:")):]
+    return yaml.safe_load("\n".join(body))["appsvc"]["instances"][preset]
+
+
+def test_binwave_expected_usage_writes_passwords_in():
+    # No ${NAME} references: binwave would find no variable to expand them.
+    instance = _expected_usage("binwave")
+    assert set(instance["config"]) == {"config.yaml"}
+    states = _emit_instances({"config"}, [("binwave", instance)])
+    contents = states[("file", "appsvc_binwave_config_config.yaml")][1]["contents"]
+    assert "${" not in contents
+    assert contents.count("    password: ") == 2
+
+
 def test_nginx_alone_still_gets_php_sockets():
     full = _emit(None)
     alone = _emit({"nginx"})
@@ -432,7 +555,7 @@ def test_bundled_svc_presets_pass_the_root_owned_rule():
         if settings.get("svc"):
             check_svc_root_owned({"x": settings})
             checked.append(name)
-    assert len(checked) == 12
+    assert len(checked) == 13
 
 
 def _unitless(**extra):

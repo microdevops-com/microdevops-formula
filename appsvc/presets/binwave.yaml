@@ -1,0 +1,166 @@
+# binwave - MySQL -> ClickHouse replication from the binary log
+# (https://github.com/thealexjo/binwave). Usage: presets/binwave.md.
+
+type: binwave
+# No directory of its own: /usr/local/bin, /etc/binwave, /run/binwave, /var/lib/binwave.
+install_dir: null
+
+vars:
+  config_file: /etc/binwave/config.yaml
+  # RuntimeDirectory and StateDirectory: /run/<run_dir>, /var/lib/<run_dir>.
+  run_dir: binwave
+
+user:
+  manage: true
+  name: binwave
+  system: true
+  shell: /usr/sbin/nologin
+  home: /nonexistent
+  createhome: false
+
+svc:
+  version_resolver: github
+  # Pinned: a new binary restarts the replication, so an upgrade is a
+  # deliberate change (here or svc.version in the instance), never `latest`.
+  version: v0.2.0
+  kind: file
+  source: "https://github.com/thealexjo/binwave/releases/download/{tag}/binwave_{tag_vstrip}_{kernel_lower}_{osarch}"
+  source_hash: "https://github.com/thealexjo/binwave/releases/download/{tag}/checksums.txt"
+  target: /usr/local/bin/binwave
+  mode: "755"
+  exec: "{svc_target}"
+
+config:
+  config.yaml:
+    name: "{config_file}"
+    user: root
+    group: "{user_group}"
+    mode: "640"
+    format: yaml
+    # contents: the binwave configuration with its passwords, from the instance.
+    # One file, so a change of host and password lands together or not at all.
+    # Passwords: keep them out of salt's output.
+    show_changes: false
+    # Written only after `binwave check` passed on the new contents (salt's
+    # check_cmd: the temporary path is appended after --config; /run always exists and is
+    # tmpfs). The check runs as the unit runs binwave: its user and the
+    # variables its StateDirectory and RuntimeDirectory set - variables only:
+    # this transient unit must not manage, and on stop remove, the service's
+    # directories.
+    tmp_dir: /run
+    check_cmd: "systemd-run --quiet --wait --pipe --collect --uid={user_name} --gid={user_group} --setenv=STATE_DIRECTORY=/var/lib/{run_dir} --setenv=RUNTIME_DIRECTORY=/run/{run_dir} {exec} check --config"
+    # The check runs the binary this apply installs: wait for the fetch, and a
+    # failed one blocks the write (dropped under a block filter without svc).
+    require: [svc]
+
+commands:
+  check_config:
+    # Before the unit (re)starts, with the binary of this apply: covers the
+    # first install and a new version. A failed check fails the apply and the
+    # restart is skipped. `unless` is the same check, so a valid one shows no
+    # change.
+    phase: pre
+    # systemd-run starts a system transient unit, which needs root; a command
+    # runs as the instance user (binwave) unless it says otherwise.
+    runas: root
+    cmd: "systemd-run --quiet --wait --pipe --collect --uid={user_name} --gid={user_group} --setenv=STATE_DIRECTORY=/var/lib/{run_dir} --setenv=RUNTIME_DIRECTORY=/run/{run_dir} {exec} check --config {config_file}"
+    unless: "systemd-run --quiet --wait --pipe --collect --uid={user_name} --gid={user_group} --setenv=STATE_DIRECTORY=/var/lib/{run_dir} --setenv=RUNTIME_DIRECTORY=/run/{run_dir} {exec} check --config {config_file} >/dev/null 2>&1"
+
+systemd:
+  units:
+    main:
+      name: "appsvc_{name}"
+      Unit:
+        Description: "binwave MySQL -> ClickHouse replication ({name})"
+        Documentation: https://github.com/thealexjo/binwave
+        Wants: network-online.target
+        After: network-online.target
+      Service:
+        # READY=1 once both databases accepted the connection and the checks
+        # passed; the watchdog is pinged while the pipeline makes progress.
+        Type: notify
+        NotifyAccess: main
+        WatchdogSec: 60s
+        # Longer than binwave's retry.startup_budget (default 10m).
+        TimeoutStartSec: 15min
+        User: "{user_name}"
+        Group: "{user_group}"
+        ExecStart: "{exec} run --config {config_file}"
+        # The defaults' "{install_dir}" does not exist here.
+        WorkingDirectory: /
+        # SIGTERM: flush the buffers and save the position before SIGKILL.
+        KillSignal: SIGTERM
+        TimeoutStopSec: 120s
+        Restart: on-failure
+        RestartSec: 5s
+        # 78 (EX_CONFIG): invalid configuration or unmet source requirements,
+        # a restart would not help.
+        RestartPreventExitStatus: 78
+        StateDirectory: "{run_dir}"
+        StateDirectoryMode: "0750"
+        RuntimeDirectory: "{run_dir}"
+        RuntimeDirectoryMode: "0750"
+        LimitNOFILE: 65536
+        # Hardening as in binwave's deploy/systemd/binwave.service. Booleans
+        # are strings so the unit gets `true`, not Python's `True`.
+        NoNewPrivileges: "true"
+        ProtectSystem: strict
+        ProtectHome: "true"
+        PrivateTmp: "true"
+        PrivateDevices: "true"
+        ProtectKernelTunables: "true"
+        ProtectKernelModules: "true"
+        ProtectKernelLogs: "true"
+        ProtectControlGroups: "true"
+        ProtectClock: "true"
+        ProtectHostname: "true"
+        RestrictNamespaces: "true"
+        RestrictRealtime: "true"
+        RestrictSUIDSGID: "true"
+        LockPersonality: "true"
+        MemoryDenyWriteExecute: "true"
+        RestrictAddressFamilies: AF_INET AF_INET6 AF_UNIX
+        SystemCallArchitectures: native
+        SystemCallFilter:
+          - "@system-service"
+          - "~@privileged"
+        CapabilityBoundingSet: ""
+        AmbientCapabilities: ""
+
+nginx:
+  manage: false
+
+# ── Expected usage ─────────────────────────────────────────────────────────────
+# What the instance sets and why: presets/binwave.md. All keys: pillar.example.
+# Passwords: from the secret store, rendered in with Jinja; not literal values.
+#
+# appsvc:
+#   instances:
+#     binwave:
+#       preset: binwave
+#       svc:
+#         version: v0.2.0        # optional, default: the preset's
+#       config:
+#         config.yaml:
+#           contents: |
+#             source:
+#               mysql:
+#                 host: 10.0.0.10
+#                 user: binwave
+#                 password: "change-me"
+#                 server_id: 4101
+#                 tls:
+#                   mode: required
+#             target:
+#               clickhouse:
+#                 addresses: ["127.0.0.1:9000"]
+#                 database: binwave
+#                 user: binwave
+#                 password: "change-me"
+#             replication:
+#               initial_position: snapshot
+#               autostart: false
+#             tables:
+#               include: ["shop.*"]
+#               database_map:
+#                 shop: repl_shop

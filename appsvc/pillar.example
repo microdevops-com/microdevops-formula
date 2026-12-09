@@ -273,6 +273,18 @@ appsvc:
       #     group: "{user_group}"   # optional, default: the instance group
       #     mode: "644"         # optional, default "644"
       #     makedirs: true      # optional, default true
+      #     show_changes: true  # optional, default true; false keeps the file's diff
+      #                         # (e.g. passwords) out of salt's output. A boolean:
+      #                         # anything else (a quoted "false") fails the render
+      #     check_cmd: "/usr/sbin/visudo -c -f"   # optional, default none: run on the new
+      #                         # contents first (temporary file appended, no shell);
+      #                         # the file is replaced only on exit 0
+      #     tmp_dir: /run       # optional, default salt's: where check_cmd's file is created
+      #     require: [svc]      # optional, default none: wait for this apply's fetch (a
+      #                         # failed one blocks the write), e.g. when check_cmd runs the
+      #                         # binary it installs. Dropped when the svc block isn't in
+      #                         # the apply; without svc in the instance the render fails.
+      #                         # An entry inside install_dir waits for the fetch anyway
 
       # ── php-fpm pools (PHP itself is installed elsewhere) ─────────────────────
       # php_fpm:
