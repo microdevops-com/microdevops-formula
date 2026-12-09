@@ -1,7 +1,7 @@
 # mysql / rabbitmq resources in appsvc, and `only_on_minion`
 
 Status: `only_on_minion` done (ADR 0029), `rabbitmq` done (ADR 0030),
-both 2026-12-09; mysql and the measurement open. Discussed 2026-12-03.
+both 2026-12-09, measured (see below); mysql open. Discussed 2026-12-03.
 
 ## Goal
 
@@ -331,8 +331,25 @@ which are template-owned, so the change goes upstream. Follow-up; not blocking.
 - [ ] Inventory: which client repos declare rabbitmq/pxc users today, and in
       what shape (migration effort).
 
+## Measurement (2026-12-09)
+
+On the 256-vhost dev host (RabbitMQ 4.4, ~258 vhosts), salt-ssh from the
+client repo's docker image:
+
+| Run | Wall time, first / warm | Salt state time |
+|---|---|---|
+| rabbitmq formula, `rabbitmq.vhosts_and_users` (every user and vhost) | 2m12s / 2m04s | 114 s / 117 s |
+| appsvc, `filter: "block: rabbitmq"` (two migrated users, ~100 vhosts) | 46 s / 15 s | 63 ms / 63 ms |
+
+- Not the same set of resources, but the helper reads the whole broker in its
+  one `GET /api/definitions` either way, so its time barely depends on how
+  much is declared; the formula's grows with every listed resource.
+- The appsvc wall time is salt-ssh overhead (thin shim and ssh setup on the
+  first run), the host's pillar render and appsvc's own render, which merges
+  and expands every instance even when the filter selects one block. Not a
+  problem for now.
+
 ## Steps
 
-1. Measure on the 256-vhost dev host against the formula's state.
-2. mysql: the same as rabbitmq (ADR 0030), after the plugin check.
-3. Upstream: the roster check for `only_on_minion` targeting.
+1. mysql: the same as rabbitmq (ADR 0030), after the plugin check.
+2. Upstream: the roster check for `only_on_minion` targeting.

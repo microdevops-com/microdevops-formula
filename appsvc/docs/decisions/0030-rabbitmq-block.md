@@ -62,4 +62,5 @@ a 256-vhost host an apply took 20-30 minutes.
   checked against the broker: if the vhost is missing, the broker refuses it
   and the state fails.
 - Passwords are in Salt's rendered state data, like every appsvc secret.
-- Open: the measurement on the 256-vhost host, and the mysql block.
+- Measured on the 256-vhost host: the formula's state took ~2 minutes, the
+  helper ~60 ms (the plan has the numbers). Open: the mysql block.

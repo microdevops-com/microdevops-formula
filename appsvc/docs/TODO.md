@@ -66,7 +66,7 @@ When multi-broker support is needed, give each checker instance its own
 default alert resource prefix. Cover queue, API, and restart alerts in the
 same-host test case and preserve explicit `alert.resource_prefix` overrides.
 
-### [ ] mysql resources per instance; measure the rabbitmq block
+### [ ] mysql resources per instance
 
 Plan and decisions: [todos/2026-12-03-mysql-rabbitmq-minion_target.md](todos/2026-12-03-mysql-rabbitmq-minion_target.md).
 
