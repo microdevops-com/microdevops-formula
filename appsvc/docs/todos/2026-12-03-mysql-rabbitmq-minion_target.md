@@ -340,6 +340,7 @@ client repo's docker image:
 |---|---|---|
 | rabbitmq formula, `rabbitmq.vhosts_and_users` (every user and vhost) | 2m12s / 2m04s | 114 s / 117 s |
 | appsvc, `filter: "block: rabbitmq"` (two migrated users, ~100 vhosts) | 46 s / 15 s | 63 ms / 63 ms |
+| the same, after `62f58005` (no `latest` lookup without `svc` in the block clause) | 27 s / 15 s | |
 
 - Not the same set of resources, but the helper reads the whole broker in its
   one `GET /api/definitions` either way, so its time barely depends on how
@@ -348,6 +349,10 @@ client repo's docker image:
   first run), the host's pillar render and appsvc's own render, which merges
   and expands every instance even when the filter selects one block. Not a
   problem for now.
+- About 19 s of the first run was the GitHub `latest` lookups of instances
+  the rabbitmq block doesn't use (vmagent, exporter_ping). `62f58005` skips
+  them when the block clause leaves out `svc` (ADR 0006, amendment). The warm
+  run didn't change: the resolve cache already answered those lookups.
 
 ## Steps
 
