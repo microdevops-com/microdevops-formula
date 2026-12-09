@@ -100,6 +100,11 @@ def check_config(key, item):
         raise ValueError("config:{}: `name` is required".format(key))
     if ("contents" in item) == ("source" in item):
         raise ValueError("config:{}: set exactly one of `contents` and `source`".format(key))
+    # file.managed takes any truthy value as "show the diff": the string "false"
+    # (a quoted Jinja result, say) would print the file's secrets.
+    if "show_changes" in item and not isinstance(item["show_changes"], bool):
+        raise ValueError("config:{}: `show_changes` must be true or false (a boolean), got {!r}".format(
+            key, item["show_changes"]))
 
 
 def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):

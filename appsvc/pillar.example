@@ -274,7 +274,8 @@ appsvc:
       #     mode: "644"         # optional, default "644"
       #     makedirs: true      # optional, default true
       #     show_changes: true  # optional, default true; false keeps the file's diff
-      #                         # (e.g. passwords) out of salt's output
+      #                         # (e.g. passwords) out of salt's output. A boolean:
+      #                         # anything else (a quoted "false") fails the render
       #     check_cmd: "/usr/sbin/visudo -c -f"   # optional, default none: run on the new
       #                         # contents first (temporary file appended, no shell);
       #                         # the file is replaced only on exit 0. With the svc block

@@ -134,12 +134,16 @@ key or a usable unique key over `NOT NULL` columns. If both are missing
 the table from replication.
 
 The initial snapshot and `snapshot resync` also need a primary key that can
-resume a chunked read. A prefix key (TBL105) or an unsupported key shape or
-type such as `ENUM` (TBL106) prevents that read. An `order_by` override
-does not supply a chunk key. When planning an initial load with no existing
-copy, exclude tables that Binwave cannot load this way. For an existing
-synchronized copy with a usable replication key, keep the table included to
-continue streaming changes. Adding it to `tables.exclude` stops those updates.
+resume a chunked read. A key on a column prefix, or a key column whose type
+does not compare exactly (`ENUM`, `SET`, `FLOAT`, `DOUBLE`, `BIT`, `JSON`,
+`GEOMETRY`), prevents that read; v0.2.0 quarantines such a table at the
+start of an initial load with TBL106, the prefix key included (its error
+reference also lists TBL105 for a prefix key, which v0.2.0 never reports).
+An `order_by` override does not supply a chunk key. When planning an initial
+load with no existing copy, exclude tables that Binwave cannot load this
+way. For an existing synchronized copy with a usable replication key, keep
+the table included to continue streaming changes. Adding it to
+`tables.exclude` stops those updates.
 
 ## Initial load
 

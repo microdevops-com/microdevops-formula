@@ -106,6 +106,7 @@ def test_errors_name_the_instance():
 @pytest.mark.parametrize("section, entry, error", [
     ("commands", {"cmd": "migrate", "phase": "before"}, "commands:e: `phase` must be pre or post"),
     ("config", {"contents": "x"}, "config:e: `name` is required"),
+    ("config", {"name": "/etc/e", "contents": "x", "show_changes": "false"}, "config:e: `show_changes` must be true or false"),
 ])
 def test_block_errors_name_the_instance_and_entry(section, entry, error):
     with pytest.raises(ValueError, match="appsvc:instances:x: " + error):

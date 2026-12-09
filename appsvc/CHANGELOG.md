@@ -610,7 +610,8 @@ Also in 0.2:
   Usage: `presets/binwave.md`, the first preset with its own page.
 - A `config` entry takes `show_changes`, `check_cmd` and `tmp_dir` (passed to
   `file.managed`): `show_changes: false` keeps a file's diff, e.g. passwords,
-  out of salt's output; `check_cmd` validates the new contents in a temporary
+  out of salt's output (a boolean only: a string such as `"false"` fails the
+  render, as `file.managed` would take it for true); `check_cmd` validates the new contents in a temporary
   file (in `tmp_dir`) and the file is replaced only if it passes. An entry
   with `check_cmd` waits for the fetch when the `svc` block runs in the same
   apply: the check is done by the program that apply installs, and a failed

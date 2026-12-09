@@ -66,6 +66,10 @@ def test_render_config_defaults_to_yaml():
     ({"name": "/etc/app.yml"}, "config:app.yml: set exactly one of `contents` and `source`"),
     ({"name": "/etc/app.yml", "contents": "x", "source": "salt://x"}, "exactly one"),
     ({"name": "/etc/app.yml", "contens": "x"}, "config:app.yml: unknown key\\(s\\) contens"),
+    # a string is truthy for file.managed: "false" would print the diff, secrets included
+    ({"name": "/etc/app.yml", "contents": "x", "show_changes": "false"},
+     "config:app.yml: `show_changes` must be true or false \\(a boolean\\), got 'false'"),
+    ({"name": "/etc/app.yml", "contents": "x", "show_changes": 0}, "`show_changes` must be true or false"),
 ])
 def test_malformed_config_entry_fails_loud(item, error):
     from appsvc_lib.plan import Plan
@@ -78,3 +82,5 @@ def test_config_entry_forms_that_stay_valid():
     check_config("b", {"name": "/b", "source": "salt://b", "template": "jinja", "user": "u", "group": "g",
                        "mode": "640", "makedirs": False})
     check_config("c", {"name": "/c", "contents": {"k": 1}, "format": "json"})
+    check_config("d", {"name": "/d", "contents": "x", "show_changes": False})
+    check_config("e", {"name": "/e", "contents": "x", "show_changes": True})
