@@ -2,22 +2,27 @@
 {% include "gitlab-runner/runners.sls" with context %}
 
 {% elif pillar["gitlab-runner"] is defined %}
-gitlab-runner_repo:
-  pkgrepo.managed:
-    - humanname: Gitlab Runner Repository
-    - name: deb https://packages.gitlab.com/runner/gitlab-runner/{{ grains['os']|lower }}/ {{ grains["oscodename"] }} main
-    - file: /etc/apt/sources.list.d/gitlab-runner.list
-    - key_url: https://packages.gitlab.com/gpg.key
-    - clean_file: True
+# Keyring + signed-by list file (no apt-key: removed in Debian 13). The armored key is re-fetched
+# on every run, so a key rotated by GitLab (the old EXPKEYSIG problem) is picked up automatically.
+gitlab-runner_repo_key:
+  file.managed:
+    - name: /etc/apt/keyrings/gitlab-runner.asc
+    - source: https://packages.gitlab.com/runner/gitlab-runner/gpgkey
+    - skip_verify: True
+    - makedirs: True
+    - mode: 644
 
-# The following signatures were invalid: EXPKEYSIG 3F01618A51312F3F GitLab B.V. (package repository signing key) <packages@gitlab.com>
-# even with previous state -> some bug workaround
-gitlab-runner_repo_key_hack:
-  cmd.run:
-    - name: "curl -s https://packages.gitlab.com/gpg.key | sudo apt-key add -"
+gitlab-runner_repo:
+  file.managed:
+    - name: /etc/apt/sources.list.d/gitlab-runner.list
+    - contents: |
+        deb [signed-by=/etc/apt/keyrings/gitlab-runner.asc] https://packages.gitlab.com/runner/gitlab-runner/{{ grains['os']|lower }}/ {{ grains["oscodename"] }} main
 
 gitlab-runner_pkg:
   pkg.latest:
+    - require:
+      - file: gitlab-runner_repo_key
+      - file: gitlab-runner_repo
     - refresh: True
     - pkgs:
       - gitlab-runner
