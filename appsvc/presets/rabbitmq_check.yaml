@@ -3,10 +3,11 @@
 #
 # The preset reads the RabbitMQ admin name and password from pillar.
 #
-# Salt state inspection and password-rotation diffs can expose credentials.
-# Treat that output as sensitive, including during dry runs.
-# Keep auto discovery on loopback. For a remote broker, use the final HTTPS
-# URL directly because redirects can forward the Authorization header.
+# Salt state inspection (state.show_sls) still shows the password; the config
+# file's diff is suppressed. Treat that output as sensitive.
+# Auto discovery skips certificate checks only for loopback URLs. For a remote
+# broker, set the final HTTPS URL: the checker does not follow redirects (they
+# would carry the Authorization header), and a URL must not hold credentials.
 #
 # The API endpoint is found on start (rabbitmq.url: auto): https://127.0.0.1:15672
 # without TLS verification - the rabbitmq formula's TLS management - then
@@ -21,6 +22,7 @@
 #     "https://{pillar:rabbitmq:management_domain}:{pillar:rabbitmq:management_port}"}}}}
 
 type: rabbitmq_check
+stage: monitoring
 # Program files are root-owned and so is every directory above them (ADR 0023):
 # the service user must not be able to replace what root installs or runs.
 install_dir:
@@ -55,6 +57,7 @@ config:
     name: "{install_dir}/{confname}"
     format: yaml
     mode: "600"     # holds the API password
+    show_changes: false   # ... so no diff in salt's output (a rotation would print it)
     contents:
       rabbitmq:
         user: "{rmq_user}"

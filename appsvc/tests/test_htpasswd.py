@@ -88,7 +88,10 @@ def _plan(vhosts):
 @pytest.mark.parametrize("kw", [{}, {"auth_basic": []}, {"auth_basic": None}])
 def test_no_auth_basic_emits_file_absent_and_no_managed(kw):
     states = _plan(_vhosts(**kw))
-    assert states[("file.absent", "app_nginx_w_htpasswd")] == {"name": "/etc/nginx/htpasswd/app_w"}
+    # removed only after the config without it is live: a failed activation
+    # restores the old config, which still reads the file
+    assert states[("file.absent", "app_nginx_w_htpasswd")] == {
+        "name": "/etc/nginx/htpasswd/app_w", "require": [("cmd", "app_nginx_w_activate")]}
     assert not [k for k in states if k[0] == "file.managed" and k[1].endswith("_htpasswd")]
     assert ("file.directory", "app_nginx_htpasswd_dir") not in states
     # standalone: the activation does not wait for it

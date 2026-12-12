@@ -50,3 +50,18 @@ def test_venv_helper_runs_as_the_instance_user():
 def test_venv_helper_has_no_runas_for_root():
     assert "runas" not in _venv_state({"name": "root"})
     assert "runas" not in _venv_state({})
+
+
+@pytest.mark.parametrize("bad", [
+    {"requirements": "PyYAML"},
+    {"requirements_files": "/opt/app/requirements.txt"},
+    {"requirements": ["x"], "pkgs": "python3-venv"},
+    {"requirements": ["x"], "dir": ""},
+    {"requirements": ["x"], "python": None},
+    {"requirements": ["x"], "pip_args": ["--no-cache-dir"]},
+])
+def test_venv_rejects_wrong_field_types(bad):
+    settings = {"install_dir": "/opt/app", "user": {"name": "root"},
+                "venv": dict({"manage": True, "dir": "/opt/app/venv"}, **bad)}
+    with pytest.raises(ValueError):
+        python_venv(Plan(), ["app"], settings)

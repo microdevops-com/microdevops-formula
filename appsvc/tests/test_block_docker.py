@@ -352,3 +352,16 @@ def test_a_failed_pre_command_never_removes_the_running_container():
     replace = kwargs_of(states, "cmd", "appsvc_shop_docker_app_replace")
     assert ("cmd", "appsvc_shop_cmd_migrate") in container["require"]
     assert set(container["require"]) - {("cmd", "appsvc_shop_docker_app_replace")} <= set(replace["require"])
+
+
+def test_post_commands_wait_for_a_requested_container_deletion():
+    states = emit()
+    warm = kwargs_of(states, "cmd", "appsvc_shop_cmd_warm")
+    assert ("cmd", "appsvc_shop_docker_old_delete") in warm["require"]
+    assert ("file", "appsvc_shop_docker_old_envfile") in warm["require"]
+    # a delete without an environment file adds only the cmd
+    instance = merge(DOCKER, {"docker": {"containers": {"old": {"environment_file": None}}}})
+    states = emit(instance)
+    warm = kwargs_of(states, "cmd", "appsvc_shop_cmd_warm")
+    assert ("cmd", "appsvc_shop_docker_old_delete") in warm["require"]
+    assert not [r for r in warm["require"] if r[1].endswith("old_envfile")]

@@ -1,9 +1,9 @@
 #!{{ grains['pythonexecutable'] }}
-# Rendered by Salt as a Jinja template (blocks/script.sls): no Jinja syntax
+# Rendered by Salt as a Jinja template (blocks/script.py): no Jinja syntax
 # beyond the shebang - see tests/test_scripts.py.
 """appsvc-unit: activate one systemd .service unit (system or user scope).
 
-Run by the appsvc formula straight from salt:// (blocks/systemd_unit.sls,
+Run by the appsvc formula straight from salt:// (blocks/systemd_unit.py,
 Salt `cmd.script` in `stateful` mode); nothing is installed on the host. Salt only orders the calls; all
 logic is here.
 
@@ -202,6 +202,11 @@ class Unit:
         if started and active in ("inactive", "deactivating") and \
                 not (props["Type"] == "oneshot" and result == "success"):
             return "exited after start (result: {})".format(result)
+        if not started and active not in LIVE_STATES:
+            # It was live a moment ago (or we'd have started it): it stopped
+            # since, cleanly or not. A oneshot without RemainAfterExit= ends
+            # here too; systemd.units rejects those at render.
+            return "stopped since the first check ({}, result: {})".format(active, result)
         return None
 
     def unhealthy(self, problem):
@@ -267,7 +272,8 @@ class Unit:
                 except FileNotFoundError:
                     pass
         else:
-            problem = self.problem(self.query(HEALTH_PROPS), started=False)
+            props = dict(props, **self.query(HEALTH_PROPS))
+            problem = self.problem(props, started=False)
             if problem:
                 raise self.unhealthy(problem)
         if not self.changed:
@@ -283,6 +289,11 @@ class Unit:
         return sorted(found)
 
     def delete(self, path):
+        """Each leftover on its own, so a run cut off half-way (file removed,
+        daemon-reload failed) is finished by the next one: the unit file, the
+        restart marker, enablement links, and a manager that still has the
+        unit loaded from this path. A unit of the same name loaded from
+        another file (a package's) is not ours and is left alone."""
         online = True
         if self.user:
             if self.preflight(enable_linger=False) is None:  # dry run, no such user: nothing of theirs to delete
@@ -292,31 +303,52 @@ class Unit:
             # can keep it running with linger off, and it can be down with
             # linger on. Act on whether it actually runs.
             online = self.user_manager_active(self.uid)
-        if not os.path.exists(path):
+        exists = os.path.exists(path)
+        links = self.enablement_links(path)
+        if online:
+            # A running manager removes the links itself on disable; only
+            # dangling ones (the file went without a disable) are left to us.
+            links = [link for link in links if not os.path.exists(link)] if not exists else []
+        marker = [self.marker()] if os.path.exists(self.marker()) else []
+        loaded = False
+        if online:
+            props = self.query(PROPS + ("FragmentPath",))
+            ours = props["FragmentPath"] in ("", path)
+            loaded = props["LoadState"] != "not-found" and ours
+            if props["LoadState"] != "not-found" and not ours:
+                self.did("{} is loaded from {}, not {}: left alone".format(
+                    self.unit, props["FragmentPath"], path), changed=False)
+        if not (exists or loaded or links or marker):
             self.did("{} absent".format(path), changed=False)
             return
-        links = [] if online else self.enablement_links(path)
-        if online and self.query()["LoadState"] != "not-found":
-            self.act("disable", "--now", self.unit)
+        if loaded:
+            if exists:
+                self.act("disable", "--now", self.unit)
+            elif props["ActiveState"] not in ("inactive", "failed"):
+                self.act("stop", self.unit)     # its file is gone: disable has nothing to read
+        files = ([path] if exists else []) + marker + links
         if self.dry_run:
             if online:
-                self.did("would remove {} and {}".format(path, self.marker()))
-                self.did("would daemon-reload")
+                if files:
+                    self.did("would remove " + ", ".join(files))
+                if exists or loaded:
+                    self.did("would daemon-reload")
             else:
-                self.did("user manager not running: would remove offline {}".format(
-                    ", ".join([path, self.marker()] + links)))
+                self.did("user manager not running: would remove offline {}".format(", ".join(files)))
             return
-        for target in [path, self.marker()] + links:
+        for target in files:
             try:
                 os.remove(target)
             except FileNotFoundError:
                 pass
         if online:
-            self.did("removed " + path)
-            self.systemctl("daemon-reload")
-            self.did("daemon-reload")
+            if files:
+                self.did("removed " + ", ".join(files))
+            if exists or loaded:
+                self.systemctl("daemon-reload")
+                self.did("daemon-reload")
         else:
-            self.did("user manager not running: removed offline {}".format(", ".join([path] + links)))
+            self.did("user manager not running: removed offline {}".format(", ".join(files)))
 
     def status(self):
         lines = []
@@ -340,7 +372,7 @@ def stateful(changed, comment):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="appsvc-unit", description=__doc__.split("\n")[1])
+    parser = argparse.ArgumentParser(prog="appsvc-unit", description=" ".join(__doc__.split("\n\n")[0].split()))
     parser.add_argument("--user")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("command", choices=("mark", "reconcile", "delete", "status"))

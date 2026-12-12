@@ -1,16 +1,16 @@
 """Run appsvc formula mutations against its pytest suite in temporary trees.
 
-    just -f appsvc/justfile mutants                 # everything
-    just -f appsvc/justfile mutants lib/web.py      # one file
-    just -f appsvc/justfile mutants lib/web.py:web_plan --list
+    just mutants                 # everything
+    just mutants lib/web.py      # one file
+    just mutants lib/web.py:web_plan --list
 
 Mutations: flip one comparison operator, flip one True/False, empty one
 requisite list (require=, watch=, onchanges=, onchanges_any=). Each mutant
 runs the tests that cover its file, with -x:
 
-- formula code (compat.py, init.sls, lib/, blocks/): every test file except
-  the helper-script ones; tests/test_emit.py only for init.sls and only with
-  APPSVC_SALT_IMAGE set (it renders through Salt in docker).
+- formula code (compat.py, edge.py, lib/, blocks/): every test file except
+  the helper-script ones; tests/test_emit.py only for edge.py / *.sls and only
+  with APPSVC_SALT_IMAGE set (it renders through Salt in docker).
 - a helper script files/scripts/<name>/<name>.py: tests/test_<name>.py, plus
   tests/test_scripts.py for the appsvc_* helpers.
 
@@ -36,10 +36,10 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FORMULA_PATTERNS = ("compat.py", "init.sls", "lib/*.py", "blocks/*.py")
+FORMULA_PATTERNS = ("compat.py", "edge.py", "lib/*.py", "blocks/*.py")
 SCRIPT_PATTERN = "files/scripts/*/*.py"
 EMIT_TEST = "tests/test_emit.py"
-COPY_IGNORE = shutil.ignore_patterns("__pycache__", ".pytest_cache", ".venv", "tools", "docs", "todos")
+COPY_IGNORE = shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache", ".venv", "tools", "docs")
 REQUISITES = {"require", "watch", "onchanges", "onchanges_any"}
 COMPARISONS = {
     ast.Eq: "!=", ast.NotEq: "==", ast.Lt: "<=", ast.LtE: "<",
@@ -122,7 +122,7 @@ def suite_for(path):
         return tuple(t for t in suite if t in tests)
     script_tests = {f"tests/test_{p.stem}.py" for p in ROOT.glob(SCRIPT_PATTERN)} | {"tests/test_scripts.py"}
     suite = [t for t in tests if t not in script_tests and t != EMIT_TEST]
-    if path == Path("init.sls") and os.environ.get("APPSVC_SALT_IMAGE"):
+    if (path == Path("edge.py") or path.suffix == ".sls") and os.environ.get("APPSVC_SALT_IMAGE"):
         suite.append(EMIT_TEST)
     return tuple(suite)
 
@@ -199,8 +199,9 @@ def main():
             shutil.copytree(ROOT, work, ignore=COPY_IGNORE)
             trees.put(work)
 
-        # Baselines: an unmutated tree must pass, and must really run tests
-        # (redis_check's are skipped without the redis package).
+        # Baselines: an unmutated tree must pass and skip nothing: a skipped
+        # test (redis_check's without the redis package) lets mutants survive
+        # unseen.
         work = trees.queue[0]
         for suite in dict.fromkeys(suite_for(case.path) for case in cases):
             try:
@@ -208,9 +209,10 @@ def main():
             except subprocess.TimeoutExpired:
                 print(f"Baseline timed out: {' '.join(suite)}", file=sys.stderr)
                 return 2
-            if baseline.returncode or " passed" not in summary(baseline.stdout):
+            if (baseline.returncode or " passed" not in summary(baseline.stdout)
+                    or " skipped" in summary(baseline.stdout)):
                 print(baseline.stdout, file=sys.stderr)
-                print(f"Baseline did not pass: {' '.join(suite)}", file=sys.stderr)
+                print(f"Baseline did not pass, or skipped tests: {' '.join(suite)}", file=sys.stderr)
                 return 2
             print(f"Baseline: {summary(baseline.stdout)}  [{' '.join(suite)}]", flush=True)
         print(f"Testing {len(cases)} mutations, {trees.qsize()} at a time.", flush=True)

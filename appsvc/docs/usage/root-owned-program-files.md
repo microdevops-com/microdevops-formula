@@ -29,4 +29,11 @@ host the first apply makes `install_dir` and the home root-owned (non-
 recursive; nothing is re-downloaded or restarted for that). Programs the
 service user could replace are never run by root: `svc.version_check` and the
 venv helper run as that user. Instances without `svc` (sources, config) keep a
-user-owned `install_dir`. Rationale: [ADR 0023](../decisions/0023-root-never-runs-user-controlled-files.md).
+user-owned `install_dir`.
+
+At apply time a guard state checks the whole chain of every directory root
+writes into for `svc`: `install_dir` (or a `kind: file` target's directory), the
+download cache (`cache_dir`) and `svc.move.dst`'s directory; it fails before the
+download if any is not root-owned. A `svc.data_dirs` entry may not contain the
+program files (`install_dir`, or the `kind: file` target): the render fails, since
+its recursive ownership would hand them to the service user. Rationale: [ADR 0023](../decisions/0023-root-never-runs-user-controlled-files.md).

@@ -32,7 +32,8 @@ change only when the image ID behind the tag moved. Under --dry-run `missing`
 is exact and `always` says it is checked on a real run only.
 
 `mark` records that a container must be recreated (a marker file under
-APPSVC_DOCKER_STATE_DIR, default /run/appsvc/docker). While the marker
+APPSVC_DOCKER_STATE_DIR, default /var/lib/appsvc/docker: it must survive a
+reboot, or a replacement cut off by one is forgotten). While the marker
 exists, `replace` stops the container and renames it NAME.appsvc-old (the
 old container is kept, not removed), and leaves the marker. Salt then
 creates NAME afresh. `clear`, after that succeeded, removes NAME.appsvc-old
@@ -48,8 +49,10 @@ import base64
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 PULL_MODES = ("missing", "always")
@@ -65,7 +68,7 @@ class Failure(Exception):
 
 
 def state_dir():
-    return os.environ.get("APPSVC_DOCKER_STATE_DIR", "/run/appsvc/docker")
+    return os.environ.get("APPSVC_DOCKER_STATE_DIR", "/var/lib/appsvc/docker")
 
 
 def log(message):
@@ -109,7 +112,10 @@ class Docker:
         except FileNotFoundError:
             raise Failure("docker is not installed (appsvc does not install it)")
         if result.returncode != 0:
-            return None
+            if "No such image" in result.stderr or "No such object" in result.stderr:
+                return None
+            raise Failure("docker image inspect {} failed (exit {}): {}".format(
+                image, result.returncode, result.stderr.strip() or "no output"))
         try:
             return json.loads(result.stdout)[0]["Id"]
         except (ValueError, LookupError, TypeError):
@@ -142,21 +148,39 @@ class Docker:
                               .format(path, ", ".join(found)))
         what = "for " + login["registry"] if login else "(none: anonymous pulls)"
         if existing == wanted:
-            self.did("credentials {} unchanged".format(what), changed=False)
+            # Equal contents do not prove the modes: the file holds secrets.
+            loose = [item for item, want in ((config_dir, 0o700), (path, 0o600))
+                     if stat.S_IMODE(os.stat(item).st_mode) != want]
+            if not loose:
+                self.did("credentials {} unchanged".format(what), changed=False)
+            elif self.dry_run:
+                self.did("would fix mode of {}".format(", ".join(loose)))
+            else:
+                for item in loose:
+                    os.chmod(item, 0o700 if item == config_dir else 0o600)
+                self.did("fixed mode of {}".format(", ".join(loose)))
             return
         if self.dry_run:
             self.did("would update credentials {}".format(what))
             return
         os.makedirs(config_dir, mode=0o700, exist_ok=True)
         os.chmod(config_dir, 0o700)
-        tmp = path + ".tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as handle:
-            handle.write(json.dumps(wanted, indent=2, sort_keys=True) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp, 0o600)
-        os.rename(tmp, path)
+        # A unique temp file in the same directory: concurrent runs sharing it
+        # can't truncate or rename each other's, and os.replace stays atomic.
+        fd, tmp = tempfile.mkstemp(dir=config_dir, prefix=".config.json.")
+        try:
+            with os.fdopen(fd, "w") as handle:
+                os.fchmod(handle.fileno(), 0o600)
+                handle.write(json.dumps(wanted, indent=2, sort_keys=True) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
+            raise
         self.did("credentials updated {}".format(what))
 
     def pull(self, config_dir, login, images):
@@ -187,15 +211,26 @@ class Docker:
         return os.path.join(state_dir(), name + ".replace")
 
     def exists(self, name):
+        """True/False only when docker answered; any other failure (daemon
+        down, permission) raises, so no caller mistakes it for absence and
+        drops a marker or a kept container."""
         try:
             result = subprocess.run(["docker", "container", "inspect", name], capture_output=True, text=True)
         except FileNotFoundError:
             raise Failure("docker is not installed (appsvc does not install it)")
-        return result.returncode == 0
+        if result.returncode == 0:
+            return True
+        if "No such container" in result.stderr:
+            return False
+        raise Failure("docker container inspect {} failed (exit {}): {}".format(
+            name, result.returncode, result.stderr.strip() or "no output"))
 
-    def remove(self, name, timeout):
+    def stop(self, name, timeout):
         # No --timeout: `docker stop` waits for the container's own StopTimeout.
         self.docker("stop", *(["-t", str(timeout)] if timeout is not None else []), name)
+
+    def remove(self, name, timeout):
+        self.stop(name, timeout)
         self.docker("rm", name)
 
     def mark(self, name):
@@ -227,8 +262,7 @@ class Docker:
         elif self.dry_run:
             self.did("would replace {}".format(name))
         else:
-            # No --timeout: `docker stop` waits for the container's own StopTimeout.
-            self.docker("stop", *(["-t", str(timeout)] if timeout is not None else []), name)
+            self.stop(name, timeout)
             try:
                 self.docker("rename", name, old)
             except Failure as err:
@@ -283,8 +317,12 @@ class Docker:
                 self.did("stopped and removed {}".format(name))
         else:
             self.did("no container {}".format(name), changed=False)
-        if os.path.exists(marker) and not self.dry_run:
-            os.remove(marker)
+        if os.path.exists(marker):
+            if self.dry_run:
+                self.did("would clear the pending replacement")
+            else:
+                os.remove(marker)
+                self.did("replacement cleared")
 
 
 def stateful(changed, comment):
@@ -317,7 +355,7 @@ def read_request():
 def main(argv=None):
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--dry-run", action="store_true")
-    parser = argparse.ArgumentParser(prog="appsvc-docker", description=__doc__.split("\n")[1])
+    parser = argparse.ArgumentParser(prog="appsvc-docker", description=" ".join(__doc__.split("\n\n")[0].split()))
     commands = parser.add_subparsers(dest="command", required=True)
     pull = commands.add_parser("pull", parents=[common])
     pull.add_argument("--config", required=True)

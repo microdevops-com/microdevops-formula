@@ -2,7 +2,8 @@
 
 - Status: accepted, 2026-12-05
 - Where: `blocks/nginx_vhost.py` (`sha512_crypt`, `htpasswd_salt`, `htpasswd_contents`), `lib/web.py` (validation)
-- Fixes: items 2 and 35 of `codex-codecheck.md`
+- Fixes: two findings of an earlier external review, not kept in the repo; the
+  defects are described under Context
 
 ## Context
 
@@ -33,9 +34,11 @@ Hash at render time in pure Python and manage each vhost's file with one
   not change on every render. Never from the password: the salt is stored in
   clear text and would publish a fast unsalted hash of it.
 - **Removal:** a vhost with an empty or missing `auth_basic` gets `file.absent`
-  for `/etc/nginx/htpasswd/<vhost name>`. It does not require the htpasswd
-  directory (possibly unmanaged), is not required by the vhost (a failed removal
-  must not block the site) and is not a reload trigger.
+  for `/etc/nginx/htpasswd/<vhost name>`. It requires the vhost's `_activate`
+  state (so a failed activation that rolls back the old config does not lose
+  the htpasswd file that config still reads), does not require the htpasswd
+  directory (possibly unmanaged), is not required by the vhost (a failed
+  removal must not block the site) and is not a reload trigger.
 - **Validation (render time, `lib/web.py`):** duplicate username within a
   vhost; `:`, newline or carriage return in a username; a password that is not
   a non-empty string. Messages name the vhost key and username, never the

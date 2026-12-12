@@ -3,10 +3,10 @@
 # Every setting appsvc understands, with its default and whether it is
 # required. Uncommented keys are required (in the shape shown); commented keys
 # are optional and show their default. presets/<preset>.yaml each end with an
-# "Expected usage" section (ready-made services: vlserver, vlagent, vmserver,
-# vmagent, vmauth, grafana, exporter_node, exporter_mysqld, exporter_redis,
-# exporter_ping, redis_check, rabbitmq_check). The second half of this file is
-# complete instances without a preset.
+# "Expected usage" section (ready-made services: binwave, vlserver, vlagent,
+# vmserver, vmagent, vmauth, grafana, exporter_node, exporter_mysqld,
+# exporter_redis, exporter_ping, redis_check, rabbitmq_check). The second half
+# of this file is complete instances without a preset.
 #
 # How layers merge, gating, filters: docs/usage/readme.md.
 # Placeholders ({name}, {install_dir}, {user_name}, vars, ...):
@@ -21,13 +21,17 @@ appsvc:
 
   # filter: ""                  # optional, default: every instance. Usually given on
   #                             # the CLI to scope one apply:
-  #                             #   pillar='{appsvc: {filter: "name: vm* *gra*; block: cron"}}'
-  #                             # `name: <globs>` / `preset: <globs>` select instances
-  #                             # (union); `block: <names>` applies only those blocks:
-  #                             # user install_dir dirs pyenv nvm tools shell_env
-  #                             # sources config svc venv php_fpm commands systemd docker
-  #                             # cron nginx logrotate. Unselected instances are still
-  #                             # merged (scrape collection, unit-name checks) but not applied.
+  #                             #   pillar='{appsvc: {filter: "stage: monitoring; name: vm*; block: cron"}}'
+  #                             # Boolean rule: stage AND (name OR preset) AND block.
+  #                             # `stage: <names>` takes exact names (bootstrap, infra,
+  #                             # monitoring, app); `name: <globs>` / `preset: <globs>`
+  #                             # select instances (union); `block: <names>` applies only
+  #                             # those blocks: user install_dir dirs pyenv nvm tools
+  #                             # shell_env sources config svc venv php_fpm commands
+  #                             # systemd docker cron nginx logrotate rabbitmq. Unselected
+  #                             # instances are still merged (scrape collection, unit-name
+  #                             # checks) but not applied. For a single stage on the CLI,
+  #                             # prefer `state.apply appsvc.<stage>`.
 
   # ci_deploy_docker_full: false  # optional, default false. true: a normal apply that also
   #                             # deploys every `ci_deploy_only: true` container in scope
@@ -74,6 +78,12 @@ appsvc:
       # ── identity ──────────────────────────────────────────────────────────────
       # preset: vmagent         # optional, default none (everything from here). A
       #                         # bundled presets/<preset>.yaml
+      # stage: app              # optional, default app (monitoring presets set monitoring).
+      #                         # One of: bootstrap, infra, monitoring, app. Literal only
+      #                         # (no {pillar:...}, no {placeholders}); null resets a
+      #                         # preset's stage back to app. Plain `state.apply appsvc`
+      #                         # applies all stages; `state.apply appsvc.<stage>` or
+      #                         # `filter: "stage: ..."` scopes to specific stages
       # type: my_service        # optional, default: the preset name, else {name}
       install_dir: "/opt/services/{type}/{name}"   # required unless the preset sets
       #                         # it. A path, or {name, user, group, mode} (owner
@@ -147,6 +157,8 @@ appsvc:
       # ── runtimes ──────────────────────────────────────────────────────────────
       # Per user under {home} for a non-root user, else global. Inert without
       # `versions` (a list of QUOTED strings; the first is the default).
+      # Instances sharing one directory (root instances share /usr/local/...)
+      # must agree on repo, rev and the first version, or the render fails.
       # nvm:
       #   versions: ["20"]      # required to install anything
       #   rev: v0.40.1          # optional, default shown (nvm git tag)
@@ -176,6 +188,8 @@ appsvc:
       #                         # the default. The result is {env_sh}
       #   profile: "{home}/.bashrc"   # optional, default for a non-root user: sourced
       #                         # at the top of it; false: don't touch it. Root: none
+      #                         # Non-root user: path and profile must lie in {home}
+      #                         # (other users' shells would source its runtimes)
 
       # ── code ──────────────────────────────────────────────────────────────────
       # sources:                # optional, default none. Git checkouts, cloned as the
@@ -223,7 +237,7 @@ appsvc:
       #                         # render fails otherwise); what the service writes goes
       #                         # here, or into `dirs` for big storage (not recursive)
       #   # kind: archive only -
-      #   tar:                  # optional, default: extract everything
+      #   tar:                  # optional; omit to skip extraction, {} to extract everything
       #     args: "--strip-components=1"   # optional: extra tar flags
       #     unpack: "app-{tag}"   # optional: member(s) to extract
       #   move:                 # optional: rename after extraction ({file} = archive)
@@ -239,7 +253,8 @@ appsvc:
       #   version_stamp: false  # optional, default false; true: {install_dir}/
       #                         # .appsvc_version records the extracted tag
       #   executable: "{install_dir}/app"   # optional, default: exec's first token;
-      #                         # false for none
+      #                         # false for none. Must lie in install_dir (root sets
+      #                         # its owner and mode): set false when exec runs a venv
       #   # kind: file only -
       #   target: "{install_dir}/<basename of source>"   # optional, default shown
       #   mode: "755"           # optional, default "755"
@@ -392,6 +407,8 @@ appsvc:
       #           cmd: ["/app/preload.sh"]   # required: argv, no shell (["sh", "-c", "..."])
       #           user: www-data   # optional, default the container's user: docker exec -u
       #           when: on_change   # required: on_change (container created/changed) | always
+      #                         # on_change gets one attempt: a failed one is not retried
+      #                         # (docs/usage/how-docker.md); idempotent + always to retry
       #       environment_file: # optional: a file on the host, bind-mounted read-only
       #         source: "/etc/appsvc/docker/{container_name}.env"   # optional, default shown
       #         target: /app/.env   # required: absolute path inside the container

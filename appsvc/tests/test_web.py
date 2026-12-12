@@ -373,7 +373,8 @@ def test_web_ownership_checks_across_instances(blocks, settings, match):
 
 def _acme_vhosts(**vhosts):
     return {"nginx": {"manage": True, "vhosts": {
-        key: dict({"name": key, "upstream": "localhost:80"}, **conf) for key, conf in vhosts.items()}}}
+        key: dict({"name": key} if "template" in conf else {"name": key, "upstream": "localhost:80"}, **conf)
+        for key, conf in vhosts.items()}}}
 
 
 def test_two_vhosts_on_one_acme_certificate_record_fail():
@@ -386,8 +387,54 @@ def test_two_vhosts_on_one_acme_certificate_record_fail():
 
 
 def test_acme_certificate_records_are_per_account_and_main_domain():
+    # (custom templates: the built-in one would claim a.example.com twice)
+    own = "salt://site/vhost.conf"
     settings = _acme_vhosts(a={"names": ["a.example.com"], "acme_account": "one"},
-                            b={"names": ["a.example.com"], "acme_account": "two"},
-                            c={"names": ["c.example.com", "a.example.com"], "acme_account": "one"},
-                            d={"names": ["a.example.com"]})
+                            b={"names": ["a.example.com"], "acme_account": "two", "template": own},
+                            c={"names": ["c.example.com", "a.example.com"], "acme_account": "one",
+                               "template": own},
+                            d={"names": ["a.example.com"], "template": own})
     check_web_ownership({"app": web_plan(settings, "app")})
+
+
+def test_two_built_in_vhosts_serving_one_name_fail():
+    # nginx would serve only one of them and just warn.
+    plans = {"first": web_plan(_acme_vhosts(a={"names": ["A.example.com"]}), "first"),
+             "second": web_plan(_acme_vhosts(b={"names": ["b.example.com", "a.example.com"]}), "second")}
+    with pytest.raises(ValueError, match=r"nginx server_name 'a.example.com' is declared by both "
+                                         r"first:nginx.vhosts.a and second:nginx.vhosts.b"):
+        check_web_ownership(plans)
+
+
+def test_a_custom_template_vhost_claims_no_server_name():
+    plans = {"first": web_plan(_acme_vhosts(a={"names": ["a.example.com"]}), "first"),
+             "second": web_plan(_acme_vhosts(b={"names": ["a.example.com"],
+                                                "template": "salt://site/vhost.conf"}), "second")}
+    check_web_ownership(plans)
+
+
+@pytest.mark.parametrize("suffix, middle", [("\n", ""), ("", "\n")])
+def test_web_validators_reject_line_breaks(suffix, middle):
+    def spoil(value):
+        return value + suffix if suffix else value[:1] + middle + value[1:]
+
+    with pytest.raises(ValueError, match="must look like"):
+        _pools({"a": {"version": spoil("8.3")}})
+    with pytest.raises(ValueError, match="slow_timeout"):
+        _pools({"a": {"version": "8.3", "log": {"slow": "/l/s.log", "slow_timeout": spoil("5s")}}})
+    with pytest.raises(ValueError, match="logrotate.mode"):
+        logrotate_plan({"mode": spoil("640")}, [], [], "u", "g")
+
+
+def test_nginx_rejects_duplicate_names_and_unknown_auth_basic_keys():
+    with pytest.raises(ValueError, match="duplicate server name"):
+        normalize_nginx_vhosts({"vhosts": {"a": {"names": ["a.example.com", "A.example.com"],
+                                                 "upstream": "127.0.0.1:8000"}}}, "inst")
+    with pytest.raises(ValueError, match="unknown key.*extra"):
+        normalize_nginx_vhosts({"vhosts": {"a": {"names": ["a.example.com"], "upstream": "127.0.0.1:8000",
+                                                 "auth_basic": [{"username": "u", "password": "p", "extra": 1}]}}}, "inst")
+
+
+def test_logrotate_rejects_non_string_skip_entry():
+    with pytest.raises(ValueError, match="logrotate.skip"):
+        logrotate_plan({"skip": [123]}, [], [], "u", "g")

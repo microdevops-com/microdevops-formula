@@ -268,6 +268,7 @@ def test_dry_run_up_to_date(env):
 def test_dry_run_compares_domains_as_a_set_like_acme_sh(env):
     env.stored(alt="b.example.com")
     assert dry(env, "a.example.com", "b.example.com")[0] is False
+    assert dry(env, "a.example.com", "b.example.com", "a.example.com")[0] is False
 
 
 def test_dry_run_changed_domains_would_reissue(env):

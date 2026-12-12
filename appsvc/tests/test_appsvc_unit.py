@@ -34,10 +34,14 @@ if verb in state.get("fail", []):
     print("Job for x.service failed.\nSee 'systemctl status x.service' for details.", file=sys.stderr)
     sys.exit(1)
 if verb == "show":
-    u = dict({"SubState": "running", "Result": "success", "NRestarts": "0", "Type": "simple"},
+    u = dict({"SubState": "running", "Result": "success", "NRestarts": "0", "Type": "simple",
+              "FragmentPath": ""},
              **state["unit"])
     for k in args[args.index("-p") + 1].split(","):
         print("%s=%s" % (k, u[k]))
+    if state.get("after_show"):             # the unit changes between two queries
+        state["unit"].update(state.pop("after_show"))
+        json.dump(state, open(os.path.join(base, "state.json"), "w"))
 elif verb in ("restart", "start"):
     # what the unit looks like once started: healthy unless the test says otherwise
     state["unit"].update(state.get("after_start") or {"ActiveState": "active", "SubState": "running"})
@@ -55,7 +59,7 @@ elif verb == "is-active":
 sys.exit(0)
 '''
 
-MUTATING = ("daemon-reload", "enable", "reenable", "restart", "start", "disable")
+MUTATING = ("daemon-reload", "enable", "reenable", "restart", "start", "stop", "disable")
 
 
 class Env:
@@ -72,10 +76,10 @@ class Env:
         self.state()
 
     def state(self, load="loaded", active="active", ufs="enabled", reload="no", version=252,
-              fail=(), reload_fixes=False, after_start=None, manager=True, **unit):
+              fail=(), reload_fixes=False, after_start=None, after_show=None, manager=True, **unit):
         (self.base / "state.json").write_text(json.dumps({
             "version": version, "manager": manager, "fail": list(fail), "reload_fixes": reload_fixes,
-            "after_start": after_start,
+            "after_start": after_start, "after_show": after_show,
             "unit": dict({"LoadState": load, "ActiveState": active, "UnitFileState": ufs,
                           "NeedDaemonReload": reload}, **unit)}))
 
@@ -300,9 +304,46 @@ def test_bad_arguments_exit_1(env, args):
 
 
 def test_delete_missing_path_is_no_change(env, tmp_path):
+    env.state(load="not-found", ufs="", active="inactive")
     proc = env.call("delete", UNIT, "--path", str(tmp_path / "nope.service"))
     assert proc.returncode == 0 and result(proc)[0] is False
     assert env.mutating() == []
+
+
+def test_delete_after_a_failed_daemon_reload_finishes_it(env, tmp_path):
+    # The file went, the daemon-reload didn't happen; the manager
+    # still has the unit loaded from this path (and running).
+    path = tmp_path / UNIT
+    env.state(reload="yes", FragmentPath=str(path))
+    env.set_marker()
+    proc = env.call("delete", UNIT, "--path", str(path))
+    assert proc.returncode == 0 and result(proc)[0] is True, proc.stdout
+    assert [v for v in env.verbs() if v in MUTATING] == ["stop", "daemon-reload"]
+    assert not env.marker().exists()
+
+
+def test_delete_absent_file_removes_a_left_marker(env, tmp_path):
+    env.state(load="not-found", ufs="", active="inactive")
+    env.set_marker()
+    proc = env.call("delete", UNIT, "--path", str(tmp_path / UNIT))
+    assert proc.returncode == 0 and result(proc)[0] is True
+    assert not env.marker().exists() and env.mutating() == []
+
+
+def test_delete_absent_file_removes_dangling_links(env, tmp_path):
+    path, link = user_unit_tree(tmp_path)
+    path.unlink()                               # removed without a disable
+    env.state(load="not-found", ufs="", active="inactive")
+    proc = env.call("--user", USER, "delete", UNIT, "--path", str(path))
+    assert proc.returncode == 0 and result(proc)[0] is True, proc.stdout
+    assert not os.path.lexists(link) and os.path.lexists(link.parent / "other.service")
+
+
+def test_delete_leaves_a_same_named_unit_from_another_file_alone(env, tmp_path):
+    env.state(FragmentPath="/lib/systemd/system/" + UNIT)
+    proc = env.call("delete", UNIT, "--path", str(tmp_path / UNIT))
+    assert proc.returncode == 0 and result(proc)[0] is False
+    assert "left alone" in result(proc)[1] and env.mutating() == []
 
 
 def test_delete_existing_path(env, tmp_path):
@@ -487,6 +528,21 @@ def test_running_unit_with_past_restarts_is_healthy(env):
     env.state(NRestarts="7")                    # restarted long ago, running now: not ours to judge
     proc = env.call("reconcile", UNIT)
     assert result(proc) == (False, "enabled, active")
+
+
+@pytest.mark.parametrize("after, problem", [
+    ({"ActiveState": "inactive", "SubState": "dead", "Result": "success"},
+     "stopped since the first check (inactive, result: success)"),
+    ({"ActiveState": "failed", "SubState": "failed", "Result": "exit-code"}, "failed (result: exit-code)"),
+])
+def test_unit_that_stops_between_the_checks_is_unhealthy(env, after, problem):
+    # Active at the first query, so not started; the health query
+    # sees it gone. A clean exit must not read as healthy.
+    env.state(after_show=after)
+    proc = env.call("reconcile", UNIT)
+    assert proc.returncode == 1
+    assert problem in result(proc)[1]
+    assert env.mutating() == []
 
 
 def test_dry_run_skips_health(env):

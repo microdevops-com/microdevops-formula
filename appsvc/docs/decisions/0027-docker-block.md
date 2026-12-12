@@ -38,8 +38,8 @@ deploys by calling that state with an image override. Problems found:
     `credsStore` / `credHelpers`. `pull: missing` pulls when absent; `always`
     pulls and reports a change only when the image ID moved.
   - `mark` / `replace` / `clear`: a pending-replacement marker in
-    `/run/appsvc/docker`, as `appsvc_unit` does for restarts (both in
-    `/run`: a replacement left pending across a reboot is not handled). The env file
+    `/var/lib/appsvc/docker` (`/run/appsvc/docker` until the amendment
+    below). The env file
     and `watch: [config:<key>]` sources mark; `replace` stops the container
     while the marker exists and keeps it, renamed `<name>.appsvc-old`; Salt
     then creates `<name>`; `clear` removes the kept container and the marker
@@ -141,3 +141,15 @@ deploys by calling that state with an image override. Problems found:
   verified: `docker_container.running` on Salt 3008. Health checks, the
   gitlab-ci-functions wrapper and migrating legacy `app.docker` users are
   open.
+
+## Amendment (2026-12-10): the replacement marker survives a reboot
+
+The marker lived in `/run`, like `appsvc_unit`'s restart marker. For a
+restart that is right: a reboot starts every unit with its current config.
+For a replacement it is not: after a reboot docker restarts the *old*
+container, and the next apply sees the env file and image already current,
+so nothing marks again and the container keeps its old config silently (a
+kept `<name>.appsvc-old` also stays behind and blocks the next replacement).
+The marker now lives in `/var/lib/appsvc/docker`. A marker pending in `/run`
+at the moment of the upgrade is lost once, as it was before; no fallback to
+the old location.

@@ -11,13 +11,135 @@ recognises the old shape itself, which says more than a version number could.
 
 ## 0.2
 
+### Changed: path canonicalization, stricter validation, requisites and helper fixes
+
+- **Normalized path checks:** `check_svc_root_owned`, `check_path_claims`,
+  `dir_perms`, `runtime_paths` and docker bind targets all canonicalize POSIX
+  paths (collapsing leading `//`, `/./`, `..` and trailing `/`) before
+  comparing or checking containment.
+- **Whole-value `{pillar:...}` booleans:** a whole-value `{pillar:...}`
+  reference outside `vars` may now resolve to a boolean, matching
+  `docs/usage/compatibility.md`.
+- **Stricter block validation:**
+  - `logrotate` is validated against its allowed keys even when `manage: false`
+    or wrong-typed; `config`, `user`, `ssh`, `svc`, `venv`, `sources`,
+    `commands` and `logrotate.skip` raise clear `ValueError`s on `null` or
+    wrong types.
+  - `mode` values in `config`, `svc`, `dirs`, `tools` and `php_fpm` are
+    validated as 3- or 4-digit octal modes at render time.
+  - `svc.target` and `svc.mode` are rejected on `kind: archive` instances
+    (file-only keys).
+  - Duplicate domain names (case-insensitive) within `nginx.vhosts.<k>.names`
+    and unknown keys in `nginx.vhosts.<k>.auth_basic` entries are rejected.
+  - `systemd.units.<k>` with `scope: user` and `delete: true` no longer fails
+    on inherited `Service.User`/`Group` or `Install.WantedBy: multi-user.target`.
+- **Owner & requisite fixes:** `user.group: null` consistently falls back to
+  `user.name` across every block. `config`, `tools`, `shell_env`, `log_dirs`,
+  `cron` (for the instance user) and user-scope systemd unit files now require
+  `account` (and `install_dir` / parent `dirs` where paths lie inside them),
+  and `venv`'s inline requirements file requires `install_dir`.
+- **Preset secret defaults:** `presets/vmauth.yaml` sets `mode: "600"` and
+  `show_changes: false` on `auth.config.yml`; `presets/redis_check.yaml` sets
+  `show_changes: false` on `redis_check.yaml`.
+- **Target helpers:** `appsvc-docker` raises on daemon/permission errors during
+  `image inspect` and reports marker removal in `delete`; `appsvc-activate`
+  restores the prior state record on rollback and avoids saying `"old config
+  restored"` when a pending retest fails; `appsvc-acme --dry-run` compares
+  domains as a set; `appsvc-rabbitmq --dry-run` prefixes planned actions with
+  `"would: "`; all six `appsvc_*` helpers print their full summary in `--help`.
+- **Runtime checkout fetch:** the `nvm`/`pyenv` `git.latest` checkout sets
+  `force_fetch: true`, so an upstream branch rewritten by force-push (nvm's
+  `head`) no longer fails the fetch and every state after it. `force_reset`
+  stays `false`: local changes in the checkout are still never discarded.
+
+### New: `stage` and `appsvc.<stage>` entrypoints
+
+Additive: `stage: bootstrap | infra | monitoring | app` (default `app`) on an
+instance or preset, a `stage:` clause in `appsvc:filter`, and the SLS files
+`appsvc.bootstrap`, `appsvc.infra`, `appsvc.monitoring` and `appsvc.app`, each
+applying one stage. Plain `state.apply appsvc` still applies every stage. The
+bundled monitoring presets (`vm*`, `vl*`, `vmauth`, `grafana`, `exporter_*`,
+`redis_check`, `rabbitmq_check`) now set `stage: monitoring`, which matters
+only to a stage entrypoint or a `stage:` filter. Under a stage entrypoint the
+rabbitmq endpoint state ID carries the stage
+(`appsvc_rabbitmq_<stage>_<host>_<port>`), and a stage with no instances on
+the minion applies one `test.nop` (`appsvc_stage_<stage>_empty`) so the run
+exits 0; see
+[`stage`](docs/usage/readme.md#stage-and-appsvcstage) and
+[0031](docs/decisions/0031-stages-and-stage-entrypoints.md).
+
+### Changed: stricter render checks from review #1
+
+Nothing to change in a pillar that renders today unless it does one of the
+following; each now fails the render (or the apply, for the guard) naming the
+key and the fix. No known pillar does.
+
+- A docker container `name` ending in `.appsvc-old` (reserved for the copy a
+  replacement keeps).
+- For an archive `svc`: `executable` (default: `exec`'s first word) outside
+  `install_dir`; set `svc.executable: false` when `exec` runs a venv's
+  interpreter. A `svc.data_dirs` entry containing `install_dir` (or a
+  `kind: file` target).
+- The root-chain guard also checks the download cache (`cache_dir`) and
+  `svc.move.dst`'s directory, and the download waits for it.
+- For a non-root instance: `shell_env.path` or `shell_env.profile` outside its
+  home.
+- An unknown key in `svc` (and `svc.tar`, `svc.move`), `venv`, `nginx`,
+  `php_fpm` or `ssh` (and `ssh.known_hosts`): a typo such as `source_hahs`
+  used to be dropped silently, here turning off download verification.
+- rabbitmq: `api_url` with `user:password@` was already rejected; the error
+  no longer shows the password. The `rabbitmq_check` checker rejects
+  credentials in `rabbitmq.url` / `auto_urls`, checks certificates of
+  non-loopback auto-discovery URLs, and doesn't follow redirects.
+- Boolean keys (`manage`, `absent`, `recurse`, `once`, `delete`, `reload`,
+  `show_changes`, ...) accept only `true` / `false`. A quoted `"false"` used
+  to count as true; a `{var}` placeholder expands to a string, so use a
+  `{pillar:...}` whole-value reference to pass a bool. `svc.executable` is a
+  non-empty path or `false`, not `true`.
+- A pillar section of the wrong type (the `appsvc` root, `instances`,
+  `presets`, an instance, `docker`, `systemd` or their `containers`/`units`/
+  `defaults`) is an error; only null still means empty. Before, `docker: []`
+  or a scalar root rendered as nothing.
+- One host path claimed twice: two `config` entries, `dirs` entries or docker
+  environment files (in one instance or two, `/opt/b` and `/opt/b/` alike).
+- Two vhosts on the built-in template serving one name. nginx's "conflicting
+  server name" warning (now kept) is shown in a passing activation's comment.
+- Instances sharing an nvm or pyenv directory (all root instances do) with a
+  different repo, rev, owner or first version.
+- `systemd.units`: `Type: oneshot` without `RemainAfterExit: "yes"` (it was
+  started, i.e. run, on every apply).
+- A trailing newline in keys, modes, runtime paths and versions, unit names
+  and PHP versions/durations.
+
+Also changed, no action needed: post commands wait for a requested docker or
+systemd deletion; a venv waits for the account, directories, pyenv and
+checkouts it builds on, and its digest covers files included with `-r`/`-c`
+(a venv using such includes rebuilds once); deleting a unit finishes what a
+cut-off run left (stop, daemon-reload, marker, dangling links); a unit that
+stops between reconcile's two checks fails; docker `config.json` and its
+directory get their modes back even when the content matches; a malformed
+release cache entry is refetched; `rabbitmq_check` retries an alert whose
+delivery failed. Golden snapshots changed for the new requisites.
+
+Also changed, no action needed: vhost and pool activation keeps a record in
+`/var/lib/appsvc/activate/`, so a run killed mid-activation, or a pool's
+`reload: false` -> `true`, tests and reloads on the next apply (the first
+apply after this update records the live files without reloading); a docker
+container's pending replacement is recorded in `/var/lib/appsvc/docker`
+instead of `/run`, so a reboot no longer forgets it; SSH private keys and the `rabbitmq_check`
+config no longer print diffs; a dropped `auth_basic` file is removed only
+after the vhost without it is live; the docker helper fails (keeping its
+marker) when it can't reach the daemon instead of treating that as "no
+container". Golden snapshots changed for these; no restart follows.
+
 ### Changed: a `block:` filter without `svc` skips the `latest` lookup
 
 Nothing to change in pillar. `filter: "block: rabbitmq"` (or any block clause
 that doesn't name `svc`) no longer asks GitHub for the release of instances
-with `version: latest`. If a block that runs uses `{version}`, `{tag}` & co.
-of such an instance, the render fails and names the paths: add `svc` to the
-block clause. See the amendment in
+with `version: latest`. If any block of such an instance (run in this apply
+or not) uses `{version}`, `{tag}` & co., or `{svc_target}` of a source its
+resolver fills, the render fails and names the paths: add `svc` to the block
+clause. See the amendment in
 [0006](docs/decisions/0006-filter-gates-resolution-and-dispatch.md).
 
 ### New: `rabbitmq` block (vhosts, users, permissions)
@@ -463,7 +585,7 @@ appsvc:
 A var can't take a reserved placeholder name (`name`, `type`, `version`,
 `tag`, `install_dir`, `exec`, `args`, `user_name`, `user_group`, `home`,
 `unit`, `vhost`, `pool`, `file`, ... - see `RESERVED_PLACEHOLDERS` in
-`init.sls`): set the setting itself, e.g. top-level `install_dir:`. A cycle
+`lib/build.py`): set the setting itself, e.g. top-level `install_dir:`. A cycle
 between vars fails the render.
 
 Detected by: `appsvc:globals`, or a top-level key of an instance or a pillar

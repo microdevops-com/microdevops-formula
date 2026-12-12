@@ -23,21 +23,18 @@ SKIPPED = ("{name}: ci_deploy_only, left as is by a normal apply - deploy it fro
 
 
 def _unique(refs):
-    result = []
-    for ref in refs:
-        if ref not in result:
-            result.append(ref)
-    return result
+    return list(dict.fromkeys(refs))
 
 
 def _arg(name):
     return shlex.quote(name)
 
 
-def docker(plan, prefix, settings, containers, require=None, config_refs=None, deploy=None, full=False):
+def docker(plan, prefix, containers, require=None, config_refs=None, deploy=None, full=False):
     """Add the states of the instance's `containers` (lib/docker.py:docker_plan)
     and return the refs commands(post) should require: every container state
-    and exec state emitted.
+    and exec state emitted, and the _delete state (with its env-file removal)
+    of every `delete: true` container.
 
     `deploy` (a CI deploy: {container, image, environment,
     environment_file_vars}) handles only that container, with the request's
@@ -50,8 +47,7 @@ def docker(plan, prefix, settings, containers, require=None, config_refs=None, d
     if deploy is not None and deploy["container"] not in [c["key"] for c in containers]:
         raise ValueError("docker: deploy of container {!r}, which is not declared".format(deploy["container"]))
 
-    # Decide what each container does in this run.
-    todo = []           # (container, ignored CI keys) deployed in this run
+    todo = []           # (kind, container, ignored CI keys): deploy | delete | skip | apply
     for container in containers:
         key = container["key"]
         if deploy is not None:
@@ -100,8 +96,10 @@ def docker(plan, prefix, settings, containers, require=None, config_refs=None, d
 
         if kind == "delete":
             run_script(plan, sid + "_delete", SCRIPT, "delete --container {}{}".format(name, timeout))
+            emitted.append(("cmd", sid + "_delete"))
             if env_file:
-                plan.add("file.absent", sid + "_envfile", name=env_file["source"], require=[("cmd", sid + "_delete")])
+                emitted.append(plan.add("file.absent", sid + "_envfile", name=env_file["source"],
+                                        require=[("cmd", sid + "_delete")]))
             continue
 
         if kind == "skip":
@@ -137,10 +135,10 @@ def docker(plan, prefix, settings, containers, require=None, config_refs=None, d
                        # pre command, dir, config) would only make _restore undo it.
                        require=_unique(([mark] if mark else []) + [pull] + ([envfile] if envfile else []) + watch
                                        + require))
-        gate = replace or envfile
+        # An env file makes the container pending, so _replace already waits for it.
         ref = plan.add("docker_container.running", sid,
                        name=container["name"], image=container["image"], **container["salt"],
-                       require=_unique([pull] + ([gate] if gate else []) + require))
+                       require=_unique([pull] + ([replace] if replace else []) + require))
         emitted.append(ref)
         if pending:
             # _replace kept the old container stopped as <name>.appsvc-old: removed once

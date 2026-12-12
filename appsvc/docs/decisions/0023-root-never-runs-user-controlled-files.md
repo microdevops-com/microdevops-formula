@@ -2,7 +2,8 @@
 
 - Status: accepted, 2026-12-05
 - Where: `blocks/fetch.py`, `blocks/venv.py`, `lib/core.py` (`check_svc_root_owned`, `HOME_KEYS`), `presets/*.yaml`
-- Fixes: item 1 of `codex-codecheck.md`
+- Fixes: a finding of an earlier external review, not kept in the repo; the
+  defect is described under Context
 
 ## Context
 
@@ -55,7 +56,9 @@ can modify.**
     nothing. It gates the extract, move, executable and `kind: file` states, and
     waits for the home and install_dir states so a first apply that fixes
     ownership passes. It catches what render cannot see: directories made by
-    hand or by another formula.
+    hand or by another formula. (Amended later: `chain_guard` also checks
+    `cache_dir` and `svc.move.dst`'s directory, and `svc.executable` must lie
+    inside `install_dir` or be set to `false`.)
 - **What a service writes** goes to explicitly declared service-owned
   directories: `svc.data_dirs` (recursive ownership) or `dirs` (a single
   directory, non-recursive; for storage with millions of files).
@@ -68,7 +71,7 @@ can modify.**
   `data_dirs`.
 - App-style instances (sources, config, no `svc`) keep a user-owned
   `install_dir`: after this change root executes nothing there. Root *writes*
-  into such directories remain open (TODO.md).
+  into such directories remain open ([issue #9](https://github.com/vvrein/appsvc/issues/9)).
 
 ## Rejected alternatives
 

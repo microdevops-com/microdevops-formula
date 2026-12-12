@@ -18,7 +18,7 @@ Errors name the pillar path and the instances, never a password.
 import re
 import urllib.parse
 
-from salt://appsvc/lib/core.py import _check_unknown_keys
+from salt://appsvc/lib/core.py import _check_unknown_keys, block_settings, flag
 
 ENDPOINT_KEYS = ("api_url", "api_user", "api_password")
 RABBITMQ_KEYS = ("manage", "defaults", "users", "vhosts")
@@ -26,14 +26,6 @@ USER_KEYS = ("password", "tags", "vhosts", "perms", "absent") + ENDPOINT_KEYS
 VHOST_KEYS = ("absent",) + ENDPOINT_KEYS
 PERMISSION_FIELDS = ("configure", "write", "read")
 _ID_UNSAFE = re.compile(r"[^A-Za-z0-9.-]")
-
-
-def _unknown(path, item, allowed):
-    """The block's own keys; entries go through core's _check_unknown_keys."""
-    unknown = sorted(str(key) for key in item if key not in allowed)
-    if unknown:
-        raise ValueError("{}: unknown key(s) {} - allowed: {}".format(
-            path, ", ".join(unknown), ", ".join(sorted(allowed))))
 
 
 def _name(path, key):
@@ -55,35 +47,50 @@ def _mapping(path, value):
     return value
 
 
-def endpoint_id(url):
-    """The state ID of the endpoint `url` (already checked by _check_url)."""
+def endpoint_id(url, stage=None):
+    """The state ID of the endpoint `url` (already checked by _check_url).
+    Qualified with `stage` when invoked from a stage SLS entrypoint
+    (`appsvc.<stage>`) so applying several stage SLS files in one Salt run
+    cannot emit duplicate state IDs for a shared broker."""
     parts = urllib.parse.urlsplit(url)
-    return "appsvc_rabbitmq_{}_{}".format(_ID_UNSAFE.sub("_", parts.hostname.lower()), parts.port)
+    prefix = "appsvc_rabbitmq_{}_".format(stage) if stage else "appsvc_rabbitmq_"
+    return "{}{}_{}".format(prefix, _ID_UNSAFE.sub("_", parts.hostname.lower()), parts.port)
+
+
+def _redacted(url):
+    """`url` with any user name and password replaced: error text lands in
+    Salt's output and logs."""
+    scheme, sep, rest = url.partition("://")
+    netloc, slash, tail = rest.partition("/")
+    if "@" in netloc:
+        netloc = "***@" + netloc.rpartition("@")[2]
+    return scheme + sep + netloc + slash + tail
 
 
 def _check_url(path, url):
     if not isinstance(url, str) or not url:
         raise ValueError("{}: api_url is required (a non-empty string), got {!r}".format(path, url))
+    label = _redacted(url)
     try:
         parts = urllib.parse.urlsplit(url)
         port = parts.port
         host = parts.hostname
     except ValueError as exc:
-        raise ValueError("{}: api_url {!r} is not a valid URL: {}".format(path, url, exc)) from None
-    if any(char.isspace() for char in url):
-        raise ValueError("{}: api_url {!r} holds whitespace".format(path, url))
-    if parts.scheme not in ("http", "https"):
-        raise ValueError("{}: api_url {!r} must start with http:// or https://".format(path, url))
-    if not host:
-        raise ValueError("{}: api_url {!r} has no host name".format(path, url))
-    if not port:
-        raise ValueError("{}: api_url {!r} needs an explicit port (http://mq:15672, not http://mq): "
-                         "the state ID is built from it".format(path, url))
+        raise ValueError("{}: api_url {!r} is not a valid URL: {}".format(path, label, exc)) from None
     if "@" in parts.netloc:
         raise ValueError("{}: api_url {!r} must not hold a user name or password: use "
-                         "api_user and api_password".format(path, url))
+                         "api_user and api_password".format(path, label))
+    if any(char.isspace() for char in url):
+        raise ValueError("{}: api_url {!r} holds whitespace".format(path, label))
+    if parts.scheme not in ("http", "https"):
+        raise ValueError("{}: api_url {!r} must start with http:// or https://".format(path, label))
+    if not host:
+        raise ValueError("{}: api_url {!r} has no host name".format(path, label))
+    if not port:
+        raise ValueError("{}: api_url {!r} needs an explicit port (http://mq:15672, not http://mq): "
+                         "the state ID is built from it".format(path, label))
     if "?" in url or "#" in url:
-        raise ValueError("{}: api_url {!r} must not hold a query or a fragment".format(path, url))
+        raise ValueError("{}: api_url {!r} must not hold a query or a fragment".format(path, label))
     return url
 
 
@@ -116,12 +123,6 @@ def _grants(path, value):
     return result
 
 
-def _bool(path, key, value):
-    if not isinstance(value, bool):
-        raise ValueError("{}: {} must be true or false, got {!r}".format(path, key, value))
-    return value
-
-
 def rabbitmq_plan(section, instance):
     """Validate one instance's `rabbitmq` settings. Returns a list of
     endpoint dicts, one per distinct (api_url, api_user, api_password) used:
@@ -135,12 +136,10 @@ def rabbitmq_plan(section, instance):
     [] when `rabbitmq.manage` is false or there are no entries. `instance`
     is recorded for the cross-instance checks. Raises ValueError naming the
     pillar path (rabbitmq:users:<user>:...)."""
-    section = _mapping("rabbitmq", section)
-    _unknown("rabbitmq", section, RABBITMQ_KEYS)
-    if not _bool("rabbitmq", "manage", section.get("manage", True)):
+    section = block_settings(section, "rabbitmq", RABBITMQ_KEYS)
+    if not flag(section, "manage", True, "rabbitmq"):
         return []
-    defaults = _mapping("rabbitmq:defaults", section.get("defaults"))
-    _check_unknown_keys("rabbitmq", "defaults", defaults, ENDPOINT_KEYS)
+    defaults = block_settings(section.get("defaults"), "rabbitmq:defaults", ENDPOINT_KEYS)
     users = _mapping("rabbitmq:users", section.get("users"))
     vhosts = _mapping("rabbitmq:vhosts", section.get("vhosts"))
 
@@ -160,7 +159,7 @@ def rabbitmq_plan(section, instance):
         entry = _mapping(path, entry)
         _check_unknown_keys("rabbitmq:users", name, entry, USER_KEYS)
         target, api_user = endpoint(path, entry)
-        absent = _bool(path, "absent", entry.get("absent", False))
+        absent = flag(entry, "absent", False, path)
         if name == api_user:
             raise ValueError("{}: the user is the api_user of its endpoint: appsvc does not manage the "
                              "login it uses (rotating or deleting it would lock the helper out)".format(path))
@@ -196,7 +195,7 @@ def rabbitmq_plan(section, instance):
         entry = _mapping(path, entry)
         _check_unknown_keys("rabbitmq:vhosts", name, entry, VHOST_KEYS)
         target, _ = endpoint(path, entry)
-        absent = _bool(path, "absent", entry.get("absent", False))
+        absent = flag(entry, "absent", False, path)
         if absent and name == "/":
             raise ValueError("{}: the default vhost \"/\" cannot be absent".format(path))
         target["vhosts"].append((name, "absent" if absent else "present"))
@@ -208,7 +207,7 @@ def _who(instances):
     return ("instance " if len(names) == 1 else "instances ") + ", ".join(names)
 
 
-def rabbitmq_endpoints(plans, selected, blocks):
+def rabbitmq_endpoints(plans, selected, blocks, stage=None):
     """Merge the endpoint dicts of every applicable instance (`plans`:
     {instance: rabbitmq_plan(...)}), fail on conflicts, and return the
     payload per endpoint, from the `selected` instances only:
@@ -222,7 +221,7 @@ def rabbitmq_endpoints(plans, selected, blocks):
     names the instances (never a password) and is raised for every applicable
     instance, selected or not."""
     by_url = {}
-    for instance, endpoints in plans.items():
+    for endpoints in plans.values():
         for item in endpoints:
             by_url.setdefault(item["url"], []).append(item)
 
@@ -309,5 +308,5 @@ def rabbitmq_endpoints(plans, selected, blocks):
         payload["vhosts"] = dict(sorted(payload["vhosts"].items()))
         payload["users"] = dict(sorted(payload["users"].items()))
         payload["permissions"].sort(key=lambda p: (p["user"], p["vhost"]))
-        result.append({"id": items[0]["id"], "payload": payload})
+        result.append({"id": endpoint_id(url, stage=stage), "payload": payload})
     return result

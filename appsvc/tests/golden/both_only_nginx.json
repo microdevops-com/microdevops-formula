@@ -13,14 +13,6 @@
   }
  ],
  [
-  "file",
-  "absent",
-  "appsvc_app_nginx_back_htpasswd",
-  {
-   "name": "/etc/nginx/htpasswd/app_back"
-  }
- ],
- [
   "cmd",
   "script",
   "appsvc_app_nginx_back_acme",
@@ -88,6 +80,19 @@
     },
     {
      "cmd": "appsvc_app_nginx_back_acme"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_app_nginx_back_htpasswd",
+  {
+   "name": "/etc/nginx/htpasswd/app_back",
+   "require": [
+    {
+     "cmd": "appsvc_app_nginx_back_activate"
     }
    ]
   }

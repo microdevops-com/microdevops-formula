@@ -336,23 +336,126 @@ def test_tracker_live_values_first_seen_heartbeat_hold_and_ok(rc, sent, monkeypa
     assert sent[-1]["attributes"]["datetime"] not in ("T0", "WALL")
 
 
-def test_tracker_assumes_delivery(rc, sent):
-    # Delivering is notify_devilry's job: a failed send is not retried and an
-    # ok still closes the queue.
+def _tracker(rc, **reporting):
     config = _config(rc, check={"rules": [{"ready_warning": 10}]},
-                     reporting={"heartbeat_interval": 1000, "recovery_hold": 300})
-    rules, tracker = rc.compile_rules(config), rc.Tracker(config, print_only=False)
+                     reporting={"heartbeat_interval": 1000, "recovery_hold": 30, **reporting})
+    tracker = rc.Tracker(config, print_only=False)
     tracker.stats["sent"] = False   # no start-up stats baseline here
+    return tracker, rc.compile_rules(config)
+
+
+def _poll(tracker, rules, queues, now):
+    asyncio.run(tracker.queues_result(queues, rules, now))
+
+
+def test_failed_gone_alert_is_kept_and_resent(rc, sent):
+    tracker, rules = _tracker(rc)
+    _poll(tracker, rules, [_q("v", "a", ready=50)], 0)
     sent.result["ok"] = False
-    asyncio.run(tracker.queues_result([_q("v", "a", ready=50)], rules, 0))
-    asyncio.run(tracker.queues_result([_q("v", "a", ready=50)], rules, 1))
-    assert len(sent) == 1
-    asyncio.run(tracker.queues_result([], rules, 3))                         # queue deleted
-    assert _events(sent)[-1] == ("rabbitmq_check_queue_ok", "v(v)/q(a)", "ok")
-    assert sent[0]["attributes"].keys() == sent[-1]["attributes"].keys()
+    _poll(tracker, rules, [], 1)                                  # queue deleted, send fails
+    assert ("v", "a") in tracker.queues
+    _poll(tracker, rules, [], 2)                                  # still gone: resent
+    assert [a["event"] for a in sent] == ["rabbitmq_check_queue"] + ["rabbitmq_check_queue_ok"] * 2
     assert sent[-1]["attributes"]["messages-ready"] is None
-    assert sent[-1]["attributes"]["consumers"] is None
-    assert tracker.queues == {}
+    sent.result["ok"] = True
+    _poll(tracker, rules, [], 3)
+    assert len(sent) == 4 and tracker.queues == {}
+    _poll(tracker, rules, [], 4)
+    assert len(sent) == 4
+
+
+def test_failed_recovery_is_kept_and_resent_when_still_healthy(rc, sent):
+    tracker, rules = _tracker(rc)
+    _poll(tracker, rules, [_q("v", "a", ready=50)], 0)
+    sent.result["ok"] = False
+    _poll(tracker, rules, [_q("v", "a")], 31)                     # held 30s: ok, send fails
+    assert ("v", "a") in tracker.queues
+    sent.result["ok"] = True
+    _poll(tracker, rules, [_q("v", "a")], 32)
+    assert _events(sent)[-1] == ("rabbitmq_check_queue_ok", "v(v)/q(a)", "ok")
+    assert len(sent) == 3 and tracker.queues == {}
+
+
+def test_failed_recovery_then_bad_again_sends_the_problem(rc, sent):
+    tracker, rules = _tracker(rc)
+    _poll(tracker, rules, [_q("v", "a", ready=50)], 0)
+    sent.result["ok"] = False
+    _poll(tracker, rules, [_q("v", "a")], 31)
+    sent.result["ok"] = True
+    _poll(tracker, rules, [_q("v", "a", ready=50)], 32)           # heartbeat not due, same severity
+    assert tracker.queues[("v", "a")]["last_bad"] == 32
+    assert len(sent) == 2                                         # the open alert stands
+
+
+def test_failed_problem_alert_retries_next_poll(rc, sent):
+    tracker, rules = _tracker(rc)
+    sent.result["ok"] = False
+    _poll(tracker, rules, [_q("v", "a", ready=50)], 0)
+    _poll(tracker, rules, [_q("v", "a", ready=50)], 1)
+    assert len(sent) == 2
+    assert tracker.queues[("v", "a")]["severity"] is None
+    sent.result["ok"] = True
+    _poll(tracker, rules, [_q("v", "a", ready=50)], 2)
+    assert len(sent) == 3 and tracker.queues[("v", "a")]["severity"] == "warning"
+    _poll(tracker, rules, [_q("v", "a", ready=50)], 3)
+    assert len(sent) == 3                                         # delivered: quiet again
+
+
+def test_failed_partial_counts_heartbeat_retries(rc, sent):
+    tracker, rules = _tracker(rc, heartbeat_interval=5)
+    _poll(tracker, rules, [_q("v", "a", ready=50)], 0)
+    partial = _partial(_q("v", "a"), "messages_ready")
+    sent.result["ok"] = False
+    _poll(tracker, rules, [partial], 6)
+    _poll(tracker, rules, [partial], 7)
+    assert len(_queue_alerts(sent)) == 3                          # retried each poll
+    sent.result["ok"] = True
+    _poll(tracker, rules, [partial], 8)
+    _poll(tracker, rules, [partial], 9)
+    assert len(_queue_alerts(sent)) == 4
+
+
+def test_failed_api_alert_retries_next_poll(rc, sent):
+    tracker, _ = _tracker(rc)
+    error = rc.ApiError("conn_error", "refused")
+    sent.result["ok"] = False
+    asyncio.run(tracker.api_result(error, 0))
+    asyncio.run(tracker.api_result(error, 1))
+    assert len(sent) == 2 and tracker.api["sent"] is None
+    sent.result["ok"] = True
+    asyncio.run(tracker.api_result(error, 2))
+    asyncio.run(tracker.api_result(error, 3))
+    assert len(sent) == 3 and tracker.api["sent"] == "conn_error"
+
+
+def test_failed_stats_alert_retries_next_poll(rc, sent):
+    tracker, rules = _tracker(rc)
+    fresh = _q("v", "f")
+    del fresh["messages_ready"], fresh["messages_unacknowledged"]
+    _poll(tracker, rules, [fresh], 0)
+    sent.result["ok"] = False
+    _poll(tracker, rules, [fresh], 1)
+    _poll(tracker, rules, [fresh], 2)
+    assert [a["event"] for a in sent] == ["rabbitmq_check_stats_missing"] * 2
+    assert tracker.stats["sent"] is False
+    sent.result["ok"] = True
+    _poll(tracker, rules, [fresh], 3)
+    _poll(tracker, rules, [fresh], 4)
+    assert len(sent) == 3 and tracker.stats["sent"] is True
+
+
+def test_undelivered_queue_entry_is_saved(rc, sent, tmp_path):
+    path = tmp_path / "queues.json"
+    config = _config(rc, check={"rules": [{"ready_warning": 10}]},
+                     reporting={"heartbeat_interval": 1000, "recovery_hold": 30})
+    rules = rc.compile_rules(config)
+    tracker = rc.Tracker(config, False, str(path))
+    tracker.stats["sent"] = False
+    _poll(tracker, rules, [_q("v", "a", ready=50)], 0)
+    sent.result["ok"] = False
+    _poll(tracker, rules, [], 1)                                  # gone, undelivered
+    assert [q["queue"] for q in json.loads(path.read_text())["queues"]] == ["a"]
+    assert ("v", "a") in rc.Tracker(config, False, str(path)).queues
 
 
 def test_tracker_saves_only_open_alert_identities(rc, sent, tmp_path, monkeypatch):
@@ -499,7 +602,10 @@ def test_stats_ok_baseline_once_after_start(rc, sent):
                                                      "invalid port in 'https://localhost:abc'"),
     ({"rabbitmq": {"url": "http://h:99999"}}, "invalid port in 'http://h:99999'"),
     ({"rabbitmq": {"url": "http://:15672"}}, "no hostname in 'http://:15672'"),
-    ({"rabbitmq": {"url": "http://u:s3cret@h:x"}}, "invalid port in 'http://h:x'"),
+    # H9 of #1: credentials belong in user/password; the message hides them
+    ({"rabbitmq": {"url": "http://u:s3cret@h:x"}}, "must not hold a user name or password (use rabbitmq.user and rabbitmq.password): 'http://h:x'"),
+    ({"rabbitmq": {"url": "https://u:s3cret@h:15672"}}, "must not hold a user name or password (use rabbitmq.user and rabbitmq.password): 'https://h:15672'"),
+    ({"rabbitmq": {"auto_urls": ["http://u:p@127.0.0.1:15672"]}}, "rabbitmq.auto_urls[0]: must not hold a user name"),
     ({"rabbitmq": {"auto_urls": ["http://a:15672", "http://b:15672", "https://c:abc"]}},
      "rabbitmq.auto_urls[2]: invalid port in 'https://c:abc'"),
     ({"rabbitmq": {"auto_urls": ["http://a:15672", 5]}}, "rabbitmq.auto_urls[1]: must be an http(s):// URL"),
@@ -583,3 +689,42 @@ def test_restart_loop_alert_after_max_unclean_starts(rc, sent, tmp_path):
     rc.mark_clean_stop(path, state)
     asyncio.run(rc.track_start(config, path, False, now=8.0))
     assert len(sent) == 1               # a clean stop doesn't count
+
+
+def test_a_redirect_is_not_followed_with_the_credentials(rc):
+    # H9 of #1: urllib would resend Authorization to the redirect target.
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("Authorization")))
+            self.send_response(302)
+            self.send_header("Location", "/elsewhere")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = "http://127.0.0.1:{}".format(server.server_port)
+        with pytest.raises(rc.ApiError) as exc:
+            rc.fetch_queues(_config(rc, rabbitmq={"url": url}), rc.Endpoint(url))
+    finally:
+        server.shutdown()
+    assert exc.value.reason == "http_error" and "302" in str(exc.value)
+    assert [path for path, _ in seen] == ["/api/queues?columns=" + rc.QUEUE_COLUMNS]
+
+
+@pytest.mark.parametrize("url, loopback", [
+    ("https://127.0.0.1:15672", True), ("https://127.8.0.1:1", True), ("https://[::1]:15672", True),
+    ("https://localhost:15672", True), ("https://rmq.example:15672", False),
+    ("https://10.0.0.5:15672", False), ("https://localhost.example:1", False)])
+def test_only_loopback_auto_urls_skip_certificate_checks(rc, monkeypatch, url, loopback):
+    assert rc.is_loopback(url) is loopback
+    used = []
+    real = rc.unverified_context
+    monkeypatch.setattr(rc, "unverified_context", lambda: used.append(url) or real())
+    rc.find_endpoint(_config(rc, rabbitmq={"auto_urls": [url.rsplit(":", 1)[0] + ":9"], "timeout": 1}))
+    assert bool(used) is loopback

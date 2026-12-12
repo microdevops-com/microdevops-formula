@@ -1,12 +1,9 @@
 # VictoriaMetrics single-node vmserver - same release-archive shape as
 # VictoriaLogs, packaged under a different upstream binary name.
 # https://github.com/VictoriaMetrics/VictoriaMetrics
-#
-# Note: an established victoriametrics/ formula already exists in this repo;
-# this preset is a appsvc design driver (proving multi-instance support for
-# the same archive-fetch shape vlserver uses), not a replacement for it.
 
 type: vmserver
+stage: monitoring
 # Program files are root-owned and so is every directory above them (ADR 0023):
 # the service user must not be able to replace what root installs or runs.
 install_dir:

@@ -3,15 +3,16 @@
 Docker containers (`docker` planning, container-name checks, environment
 files, CI variable merging).
 
-Pure Python, no Salt imports: init.sls and the blocks import it with
+Pure Python, no Salt imports: formula modules import it with
 `from salt://appsvc/lib/docker.py import ...` (one line per import - that is all
 the pyobjects renderer parses), and tests load it through tests/conftest.py.
 """
 
 import copy
+import posixpath
 import re
 
-from salt://appsvc/lib/core.py import _MODE_RE, _check_unknown_keys, absolute_path, check_map_key, deep_format, merge
+from salt://appsvc/lib/core.py import _check_unknown_keys, absolute_path, block_settings, check_map_key, check_mode, deep_format, flag, merge
 
 
 # ── docker containers ────────────────────────────────────────────────────────
@@ -50,6 +51,10 @@ PULL_MODES = ("missing", "always")
 ENV_FILE_SOURCE = "/etc/appsvc/docker/{container_name}.env"
 DOCKER_CONFIG_ROOT = "/root/.docker/appsvc"
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+# The appsvc-docker helper keeps a container under replacement as NAME + this
+# suffix and later removes or restores it as NAME's; a declared name with the
+# suffix would be another container's backup (keep in step with the helper's OLD).
+OLD_SUFFIX = ".appsvc-old"
 ENV_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -86,10 +91,11 @@ def render_env_file(variables):
 
 
 def _bind_target(bind):
-    """The container-side path of a bind `src:dst[:opts]` (a single-field
-    entry is an anonymous volume at that path)."""
+    """The normalized container-side path of a bind `src:dst[:opts]` (a
+    single-field entry is an anonymous volume at that path)."""
     parts = bind.split(":")
-    return parts[1] if len(parts) > 1 else parts[0]
+    target = parts[1] if len(parts) > 1 else parts[0]
+    return posixpath.normpath("/" + target.lstrip("/")) if target.startswith("/") else target
 
 
 def _container_name(raw, where):
@@ -98,6 +104,9 @@ def _container_name(raw, where):
     if not _NAME_RE.fullmatch(raw):
         raise ValueError("{}: invalid container `name` {!r} - Docker allows [A-Za-z0-9][A-Za-z0-9_.-]* "
                          "(an unresolved placeholder left braces in it?)".format(where, raw))
+    if raw.endswith(OLD_SUFFIX):
+        raise ValueError("{}: container `name` {!r} ends in {}, which appsvc reserves for the "
+                         "container a replacement keeps".format(where, raw, OLD_SUFFIX))
     return raw
 
 
@@ -127,10 +136,7 @@ def _environment_file(value, where):
     if isinstance(uid, bool) or not isinstance(uid, int) or uid < 0:
         raise ValueError("{}.target_uid is required and must be a numeric uid, got {!r} (appsvc cannot "
                          "resolve a user name inside an image)".format(where, uid))
-    mode = value.get("target_mode", "0400")
-    if not isinstance(mode, str) or not _MODE_RE.match(mode):
-        raise ValueError("{}.target_mode must be a quoted octal string like \"0400\", got {!r} "
-                         "(unquoted 0400 is the int 256 in YAML)".format(where, mode))
+    mode = check_mode(where + ".target_mode", value.get("target_mode", "0400"), example="0400")
     source = absolute_path(value.get("source"), where + ".source")
     variables = check_env(where + ".vars", value.get("vars") or {}, file=True)
     return {"source": source, "target": target, "target_uid": uid, "target_mode": mode, "vars": variables}
@@ -195,17 +201,12 @@ def docker_plan(docker, instance_name, config_keys=()):
 
     Each container is merge(docker.defaults, entry). `{container}` (the key) is
     filled in `name`, then `{container}` and `{container_name}` everywhere."""
-    docker = docker or {}
-    if not isinstance(docker, dict):
-        raise ValueError("docker must be a mapping, got a {}".format(type(docker).__name__))
-    _check_unknown_keys("instance {}".format(instance_name), "docker", docker, DOCKER_KEYS)
-    if not docker.get("manage", True):
+    docker = block_settings(docker, "instance {}: docker".format(instance_name), DOCKER_KEYS)
+    if not flag(docker, "manage", True, "instance {}: docker".format(instance_name)):
         return []
-    defaults = docker.get("defaults") or {}
-    if not isinstance(defaults, dict):
-        raise ValueError("docker.defaults must be a mapping, got a {}".format(type(defaults).__name__))
-    _check_unknown_keys("docker", "defaults", defaults, CONTAINER_KEYS)
-    containers = docker.get("containers") or {}
+    defaults = block_settings(docker.get("defaults"), "docker:defaults", CONTAINER_KEYS)
+    containers = docker.get("containers")
+    containers = {} if containers is None else containers
     if not isinstance(containers, dict):
         raise ValueError("docker.containers must be a keyed map, got a {}".format(type(containers).__name__))
 
@@ -213,17 +214,13 @@ def docker_plan(docker, instance_name, config_keys=()):
     for key, entry in containers.items():
         check_map_key("docker.containers", key)
         where = "instance {}: docker.containers.{}".format(instance_name, key)
-        entry = entry or {}
+        entry = {} if entry is None else entry
         if not isinstance(entry, dict):
             raise ValueError("{}: must be a mapping, got a {}".format(where, type(entry).__name__))
         _check_unknown_keys("docker.containers", key, entry, CONTAINER_KEYS)
         merged = merge(defaults, entry)
-        delete = merged.get("delete", False)
-        if not isinstance(delete, bool):
-            raise ValueError("{}: `delete` must be true or false, got {!r}".format(where, delete))
-        ci_deploy_only = merged.get("ci_deploy_only", False)
-        if not isinstance(ci_deploy_only, bool):
-            raise ValueError("{}: `ci_deploy_only` must be true or false, got {!r}".format(where, ci_deploy_only))
+        delete = flag(merged, "delete", False, where)
+        ci_deploy_only = flag(merged, "ci_deploy_only", False, where)
         pull = merged.get("pull")
         if pull not in PULL_MODES:
             raise ValueError("{}: `pull` must be {}, got {!r}".format(where, " or ".join(PULL_MODES), pull))

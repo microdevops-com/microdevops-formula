@@ -1,5 +1,5 @@
 #!{{ grains['pythonexecutable'] }}
-# Rendered by Salt as a Jinja template (blocks/script.sls): no Jinja syntax
+# Rendered by Salt as a Jinja template (blocks/script.py): no Jinja syntax
 # beyond the shebang - see tests/test_scripts.py.
 """appsvc-venv: keep one Python venv matching a declared requirement set.
 
@@ -11,7 +11,8 @@
 The venv is current when DIR/bin/python reports the same version as PY, runs
 on the same base interpreter (resolved path: two builds of one release are
 told apart; asked live, not stamped) and the stamp FILE holds the digest of the inputs: `PY -V`, the pip args, the
-upgrade-pip flag and the sha256 of every requirements file in order. Anything
+upgrade-pip flag and the sha256 of every requirements file in order, then of
+the local files they include with -r/-c (recursively). Anything
 else rebuilds it: the stamp is removed first, written last, so a failed build
 is retried on the next run. recreate_on_change (default) rebuilds with
 `venv --clear`, so packages dropped from the requirements don't linger;
@@ -88,8 +89,7 @@ def base_interpreter(python):
 def _sha256sum_line(path):
     """One line of GNU `sha256sum -- path`, escaping included. Only backslash
     and newline are escaped; GNU also escapes a carriage return, so a
-    requirements path containing CR would differ and rebuild the venv once -
-    not worth handling (wontdo)."""
+    requirements path containing CR would differ and rebuild the venv once."""
     with open(path, "rb") as handle:
         digest = hashlib.sha256(handle.read()).hexdigest()
     if "\\" in path or "\n" in path:
@@ -97,12 +97,86 @@ def _sha256sum_line(path):
     return "{}  {}\n".format(digest, path)
 
 
+INCLUDE_OPTIONS = ("-r", "--requirement", "-c", "--constraint")
+
+
+def _logical_lines(text):
+    """pip's view of a requirements file: `\\`-continued lines joined,
+    comments (`#` at the start or after whitespace) dropped."""
+    lines, pending = [], ""
+    for line in text.splitlines():
+        if line.endswith("\\"):
+            pending += line[:-1]
+            continue
+        lines.append(pending + line)
+        pending = ""
+    if pending:
+        lines.append(pending)
+    result = []
+    for line in lines:
+        cut = len(line)
+        for index, char in enumerate(line):
+            if char == "#" and (index == 0 or line[index - 1].isspace()):
+                cut = index
+                break
+        result.append(line[:cut].strip())
+    return result
+
+
+def _included(path):
+    """Paths of the local files `path` pulls in with -r/-c (and the long
+    forms), relative to its directory as pip resolves them. URLs are skipped:
+    their content is no more tracked than an unpinned package's. An include
+    with an environment variable can't be followed, so it fails rather than
+    leave the digest silently blind to it."""
+    with open(path) as handle:
+        text = handle.read()
+    found = []
+    for line in _logical_lines(text):
+        target = None
+        for option in INCLUDE_OPTIONS:
+            if line == option or line.startswith(option + " ") or line.startswith(option + "\t"):
+                target = line[len(option):].strip()
+            elif option.startswith("--") and line.startswith(option + "="):
+                target = line[len(option) + 1:].strip()
+            elif not option.startswith("--") and line.startswith(option) and len(line) > 2:
+                target = line[2:].strip()
+            if target is not None:
+                break
+        if not target:
+            continue
+        if "://" in target:
+            continue
+        if "$" in target:
+            raise Failure("{}: include {!r} uses an environment variable; list the file "
+                          "in requirements_files instead".format(path, target))
+        found.append(os.path.normpath(os.path.join(os.path.dirname(path), target)))
+    return found
+
+
+def requirement_files(requirements):
+    """The listed files in order, then every local file they include
+    (-r/-c, recursively, each once). Raises FileNotFoundError naming a
+    missing one."""
+    ordered, seen = [], set()
+    queue = list(requirements)
+    while queue:
+        path = queue.pop(0)
+        if path in seen:
+            continue
+        seen.add(path)
+        ordered.append(path)
+        queue += _included(path)
+    return ordered
+
+
 def digest(python_version, pip_args, upgrade_pip, requirements):
-    """Hex digest of the install inputs. Raises FileNotFoundError naming a
-    missing requirements file."""
+    """Hex digest of the install inputs, included requirements and
+    constraints files too. Raises FileNotFoundError naming a missing
+    requirements file."""
     data = bytearray(python_version)
     data += "{}\n{}\n".format(pip_args, int(bool(upgrade_pip))).encode()
-    for path in requirements:
+    for path in requirement_files(requirements):
         data += _sha256sum_line(path).encode()
     return hashlib.sha256(bytes(data)).hexdigest()
 
@@ -187,7 +261,7 @@ def stateful(changed, comment):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="appsvc_venv.py", description=__doc__.split("\n")[1])
+    parser = argparse.ArgumentParser(prog="appsvc_venv.py", description=" ".join(__doc__.split("\n\n")[0].split()))
     parser.add_argument("command", choices=("ensure",))
     parser.add_argument("--dir", required=True)
     parser.add_argument("--python", required=True)

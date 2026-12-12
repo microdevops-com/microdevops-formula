@@ -49,6 +49,7 @@ import argparse
 import asyncio
 import base64
 import http.client
+import ipaddress
 import json
 import logging
 import math
@@ -163,6 +164,9 @@ def _url_problem(value):
     parsed = urllib.parse.urlsplit(value)
     # userinfo (if any) hidden: the message lands in logs
     label = value.replace(parsed.netloc, parsed.netloc.rpartition("@")[2]) if "@" in parsed.netloc else value
+    if "@" in parsed.netloc:
+        return "must not hold a user name or password (use rabbitmq.user and rabbitmq.password): " \
+               "{!r}".format(label)
     if parsed.scheme not in ("http", "https"):
         return "must be an http(s):// URL, got {!r}".format(label)
     if not parsed.hostname:
@@ -291,6 +295,24 @@ class Endpoint:
         self.url, self.context = url.rstrip("/"), context
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would resend the Authorization header to wherever it points
+    (urllib keeps it, even to another host): a 3xx is an http_error instead."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def is_loopback(url: str) -> bool:
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def unverified_context():
     context = ssl.create_default_context()
     context.check_hostname = False
@@ -305,8 +327,8 @@ def _fetch_json(config: dict, endpoint: Endpoint, path: str):
         "Accept": "application/json", "Authorization": "Basic " + token,
     })
     try:
-        with urllib.request.urlopen(request, timeout=float(api["timeout"]),
-                                    context=endpoint.context) as response:
+        opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=endpoint.context), NoRedirect())
+        with opener.open(request, timeout=float(api["timeout"])) as response:
             body = response.read()
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):
@@ -344,7 +366,9 @@ def find_endpoint(config: dict):
         return Endpoint(api["url"]), None
     failures, refused = [], None
     for url in api["auto_urls"]:
-        endpoint = Endpoint(url, unverified_context() if url.startswith("https:") else None)
+        # A loopback listener's certificate names no host it could match;
+        # anywhere else the certificate is verified as for a configured URL.
+        endpoint = Endpoint(url, unverified_context() if url.startswith("https:") and is_loopback(url) else None)
         try:
             overview = _fetch_json(config, endpoint, "/api/overview")
             if not isinstance(overview, dict) or "management_version" not in overview:
@@ -549,8 +573,9 @@ async def send_alert(config: dict, alert: dict, print_only: bool) -> bool:
 # --------------------------------------------------------------------------- #
 class Tracker:
     """Alert state for the API, the queue statistics and every queue that
-    breaks a rule. Delivery is notify_devilry's job: a send is assumed to
-    succeed (a failure is logged), so state never waits on a retry.
+    breaks a rule. A transition (alert, recovery, gone, stats, API) counts as
+    done only once send_alert reports delivery; a failed send is logged and
+    the next poll retries it.
 
     A queue enters when it first breaks a rule (`first_seen`, kept through
     severity changes) and leaves with its ok, sent once it has been clean for
@@ -577,7 +602,7 @@ class Tracker:
         self.stats = {"sent": None, "sent_at": None}
 
     async def _send(self, alert):
-        await send_alert(self.config, alert, self.print_only)
+        return await send_alert(self.config, alert, self.print_only)
 
     def _heartbeat_due(self, entry, now):
         sent_at = entry["sent_at"]
@@ -596,8 +621,8 @@ class Tracker:
         entry["error"] = error
         sent_key = None if error is None else error.reason
         if self._due(entry, sent_key, now):
-            await self._send(build_api_alert(self.config, error, entry["wall"] or wall_now()))
-            entry.update(sent=sent_key, sent_at=now)
+            if await self._send(build_api_alert(self.config, error, entry["wall"] or wall_now())):
+                entry.update(sent=sent_key, sent_at=now)
 
     async def queues_result(self, queues: list, rules: list, now: float):
         """One poll. `now` is wall-clock seconds (it is saved across restarts)."""
@@ -607,8 +632,9 @@ class Tracker:
         for key in sorted(set(self.queues) | set(samples)):
             queue, entry = samples.get(key), self.queues.get(key)
             if queue is None:                           # gone: nothing left to alert on
-                await self._send(build_queue_alert(self.config, key, None, {}, wall_now()))
-                del self.queues[key]
+                # Kept until delivered: the next poll finds it gone again and resends.
+                if await self._send(build_queue_alert(self.config, key, None, {}, wall_now())):
+                    del self.queues[key]
                 continue
             finding = evaluate(queue, rules, order)
             unknown = {field for field in COUNT_FIELDS if _count(queue, field) is None}
@@ -627,8 +653,8 @@ class Tracker:
                         and order.index(finding[0]) > order.index(entry["severity"]))):
                     entry["last_bad"] = now
                     if entry.get("alert") is not None and self._heartbeat_due(entry, now):
-                        await self._send(entry["alert"])
-                        entry["sent_at"] = now
+                        if await self._send(entry["alert"]):
+                            entry["sent_at"] = now
                     continue
                 if finding is None:
                     continue
@@ -639,11 +665,12 @@ class Tracker:
                 entry["last_bad"] = now
                 if entry["severity"] != finding[0] or self._heartbeat_due(entry, now):
                     alert = build_queue_alert(self.config, key, finding, queue, entry["first_seen"])
-                    await self._send(alert)
-                    entry.update(severity=finding[0], sent_at=now, alert=alert)
+                    if await self._send(alert):
+                        entry.update(severity=finding[0], sent_at=now, alert=alert)
             elif entry is not None and now - entry["last_bad"] >= self.hold:
-                await self._send(build_queue_alert(self.config, key, None, queue, wall_now()))
-                del self.queues[key]
+                # Kept until delivered: the next poll re-evaluates and resends.
+                if await self._send(build_queue_alert(self.config, key, None, queue, wall_now())):
+                    del self.queues[key]
         affected = len(uncounted & self.uncounted)
         self.uncounted = uncounted
         stats_key = bool(affected)
@@ -651,8 +678,8 @@ class Tracker:
         # a baseline: it clears a warning left open by an earlier run.
         baseline = self.stats["sent"] is None and not uncounted
         if (stats_key or self.stats["sent"] or baseline) and self._due(self.stats, stats_key, now):
-            await self._send(build_stats_alert(self.config, missing, affected))
-            self.stats.update(sent=stats_key, sent_at=now)
+            if await self._send(build_stats_alert(self.config, missing, affected)):
+                self.stats.update(sent=stats_key, sent_at=now)
         self._save()
 
     def _save(self):

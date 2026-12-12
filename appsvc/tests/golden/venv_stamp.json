@@ -4,10 +4,10 @@
   "run",
   "appsvc_vm_root_chain",
   {
-   "name": "echo 'appsvc: /opt/vm is not in a root-owned chain: a component is not owned by root or is group/world-writable, so its owner could replace what root installs or runs (docs/decisions/0023-root-never-runs-user-controlled-files.md)' >&2; exit 1",
+   "name": "echo 'appsvc: /opt/vm, /var/cache/salt/appsvc/vmagent/vm is not in a root-owned chain: a component is not owned by root or is group/world-writable, so its owner could replace what root installs or runs (docs/decisions/0023-root-never-runs-user-controlled-files.md)' >&2; exit 1",
    "shell": "/bin/bash",
    "onlyif": [
-    "/bin/bash -c 'bad() { local p=$1 s u m; case $p in /*) ;; *) return 0;; esac; while :; do if [ -L \"$p\" ]; then u=$(stat -c %u -- \"$p\") || return 0; [ \"$u\" = 0 ] || return 0; elif [ -e \"$p\" ]; then s=$(stat -c \"%u %a\" -- \"$p\") || return 0; u=${s% *}; m=${s#* }; [ \"$u\" = 0 ] || return 0; [ $((8#$m & 8#22)) -eq 0 ] || return 0; fi; [ \"$p\" = / ] && return 1; p=$(dirname -- \"$p\"); done; }; for d in \"$@\"; do bad \"$d\" && exit 0; bad \"$(realpath -m -- \"$d\")\" && exit 0; done; exit 1' bash /opt/vm"
+    "/bin/bash -c 'bad() { local p=$1 s u m; case $p in /*) ;; *) return 0;; esac; while :; do if [ -L \"$p\" ]; then u=$(stat -c %u -- \"$p\") || return 0; [ \"$u\" = 0 ] || return 0; elif [ -e \"$p\" ]; then s=$(stat -c \"%u %a\" -- \"$p\") || return 0; u=${s% *}; m=${s#* }; [ \"$u\" = 0 ] || return 0; [ $((8#$m & 8#22)) -eq 0 ] || return 0; fi; [ \"$p\" = / ] && return 1; p=$(dirname -- \"$p\"); done; }; for d in \"$@\"; do bad \"$d\" && exit 0; bad \"$(realpath -m -- \"$d\")\" && exit 0; done; exit 1' bash /opt/vm /var/cache/salt/appsvc/vmagent/vm"
    ]
   }
  ],
@@ -19,6 +19,11 @@
    "name": "/var/cache/salt/appsvc/vmagent/vm/vmutils-linux-amd64-v1.0.0.tar.gz",
    "source": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.0.0/vmutils-linux-amd64-v1.0.0.tar.gz",
    "makedirs": true,
+   "require": [
+    {
+     "cmd": "appsvc_vm_root_chain"
+    }
+   ],
    "source_hash": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.0.0/vmutils-linux-amd64-v1.0.0_checksums.txt"
   }
  ],
@@ -167,6 +172,9 @@
     },
     {
      "file": "appsvc_vm_version_stamp"
+    },
+    {
+     "file": "appsvc_vm_data_dir_0"
     },
     {
      "pkg": "appsvc_vm_pkgs"

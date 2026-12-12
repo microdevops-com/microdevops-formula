@@ -2,7 +2,7 @@
 
 - Status: accepted, 2026-12-09
 - Where: `lib/rabbitmq.py`, `blocks/rabbitmq.py`, `files/scripts/appsvc_rabbitmq/appsvc_rabbitmq.py`, `lib/build.py`
-- Plan and the full discussion: [todos/2026-12-03-mysql-rabbitmq-minion_target.md](../todos/2026-12-03-mysql-rabbitmq-minion_target.md)
+- Plan and the full discussion: [issue #10](https://github.com/vvrein/appsvc/issues/10)
 
 ## Context
 

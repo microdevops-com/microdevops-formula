@@ -3,7 +3,7 @@
 Language runtimes: the per-user/global layout, nvm, pyenv, single-file tools
 (composer & co.) and the generated env_sh.
 
-Pure Python, no Salt imports: init.sls and the blocks import it with
+Pure Python, no Salt imports: formula modules import it with
 `from salt://appsvc/lib/runtimes.py import ...` (one line per import - that is all
 the pyobjects renderer parses), and tests load it through tests/conftest.py.
 """
@@ -12,7 +12,7 @@ import os
 import re
 import shlex
 
-from salt://appsvc/lib/core.py import _check_unknown_keys, check_map_key, deep_format, user_home
+from salt://appsvc/lib/core.py import _check_unknown_keys, absolute_path, block_settings, check_map_key, check_mode, deep_format, path_inside, user_home, user_owner
 
 
 # ── runtimes: nvm, pyenv, tools, env_sh ───────────────────────────────────────
@@ -24,9 +24,9 @@ NVM_KEYS = ("versions", "rev", "dir", "repo", "build_pkgs")
 PYENV_KEYS = ("versions", "rev", "root", "repo", "build_pkgs")
 ENV_SH_KEYS = ("path", "profile")
 TOOL_KEYS = ("source", "source_hash", "target", "mode")
-_RUNTIME_PATH_RE = re.compile(r"^/[A-Za-z0-9_./-]+$")
-_NVM_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
-_PYENV_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_RUNTIME_PATH_RE = re.compile(r"/[A-Za-z0-9_./-]+")
+_NVM_VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
+_PYENV_VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def runtime_layout(settings_user, home, instance_name):
@@ -53,16 +53,6 @@ def runtime_layout(settings_user, home, instance_name):
     }
 
 
-def _conf_dict(what, conf, allowed):
-    """None/{} -> {}; anything but a mapping raises; unknown keys raise."""
-    if conf is None:
-        return {}
-    if not isinstance(conf, dict):
-        raise ValueError("{} must be a mapping, got {!r}".format(what, conf))
-    _check_unknown_keys(what, "", conf, allowed)
-    return conf
-
-
 def runtime_paths(user_name, home, instance_name, nvm=None, pyenv=None, env_sh=None, scope=None):
     """Public wrapper of _runtime_paths: errors name the instance."""
     try:
@@ -77,14 +67,14 @@ def _runtime_paths(user_name, home, instance_name, nvm=None, pyenv=None, env_sh=
     `shell_env`, not `env_sh`, so the setting and the `{env_sh}` placeholder
     (the resolved path) are not confused. Returns the layout dict
     (nvm_dir, pyenv_root, tools_dir, env_sh, profile). `scope` ({home, ...}) is
-    used to expand placeholders in the explicit values - init.sls calls this
+    used to expand placeholders in the explicit values - lib/build.py calls this
     before phase 2 has expanded them. `profile: false` disables the profile line
     (-> None). Raises ValueError on a bad `env_sh` shape."""
     layout = runtime_layout(user_name, home, instance_name)
     fmt = lambda value: deep_format(value, scope or {})
-    nvm = _conf_dict("nvm", nvm, NVM_KEYS)
-    pyenv = _conf_dict("pyenv", pyenv, PYENV_KEYS)
-    env_sh = _conf_dict("shell_env", env_sh, ENV_SH_KEYS)
+    nvm = block_settings(nvm, "nvm", NVM_KEYS)
+    pyenv = block_settings(pyenv, "pyenv", PYENV_KEYS)
+    env_sh = block_settings(env_sh, "shell_env", ENV_SH_KEYS)
     if nvm.get("dir"):
         layout["nvm_dir"] = fmt(nvm["dir"])
     if pyenv.get("root"):
@@ -98,16 +88,16 @@ def _runtime_paths(user_name, home, instance_name, nvm=None, pyenv=None, env_sh=
         elif isinstance(profile, str) and profile:
             layout["profile"] = fmt(profile)
         else:
-            raise ValueError("env_sh:profile must be a path string or false, got {!r}".format(profile))
+            raise ValueError("shell_env:profile must be a path string or false, got {!r}".format(profile))
     return layout
 
 
 def _runtime_path(what, key, path):
     """Absolute, shell-safe path (it is interpolated into double quotes)."""
-    if not isinstance(path, str) or not _RUNTIME_PATH_RE.match(path):
+    if not isinstance(path, str) or not _RUNTIME_PATH_RE.fullmatch(path):
         raise ValueError("{}: `{}` must be an absolute path of [A-Za-z0-9_./-] "
                          "characters, got {!r}".format(what, key, path))
-    return path.rstrip("/") or "/"
+    return absolute_path(path, "{}: `{}`".format(what, key))
 
 
 def _runtime_versions(what, versions, version_re):
@@ -118,7 +108,7 @@ def _runtime_versions(what, versions, version_re):
         if not isinstance(v, str):
             raise ValueError("{}:versions entry {!r} is not a string - quote it "
                              "(YAML 3.10 is the float 3.1, 20 is an int)".format(what, v))
-        if not version_re.match(v):
+        if not version_re.fullmatch(v):
             raise ValueError("{}:versions entry {!r} has characters outside {}".format(
                 what, v, version_re.pattern))
     if len({runtime_state_suffix(v) for v in versions}) != len(versions):
@@ -133,7 +123,7 @@ def runtime_state_suffix(version):
 
 
 def _runtime_common(what, conf, allowed, layout_key, conf_key, layout):
-    conf = _conf_dict(what, conf, allowed)
+    conf = block_settings(conf, what, allowed)
     if not conf.get("versions"):
         return None
     base = _runtime_path(what, conf_key, conf.get(conf_key) or layout[layout_key])
@@ -234,8 +224,6 @@ def normalize_tools(tools, layout, user_name, user_group):
     result = []
     for key, item in tools.items():
         check_map_key("tools", key)
-        if key in (".", ".."):
-            raise ValueError("tools: invalid key {!r}".format(key))
         if not isinstance(item, dict):
             raise ValueError("tools:{}: must be a mapping, got {!r}".format(key, item))
         _check_unknown_keys("tools", key, item, TOOL_KEYS)
@@ -245,10 +233,7 @@ def normalize_tools(tools, layout, user_name, user_group):
         target = item.get("target") or "{}/{}".format(layout["tools_dir"].rstrip("/"), key)
         if not isinstance(target, str) or not target.startswith("/"):
             raise ValueError("tools:{}: `target` must be an absolute path, got {!r}".format(key, target))
-        mode = item.get("mode", "755")
-        if not isinstance(mode, str):
-            raise ValueError("tools:{}: `mode` must be a quoted string like \"755\", "
-                             "got {!r}".format(key, mode))
+        mode = check_mode("tools:{}: `mode`".format(key), item.get("mode", "755"), example="755")
         kwargs = {"name": target, "source": source, "user": user_name, "group": user_group,
                   "mode": mode, "makedirs": True}
         if item.get("source_hash"):
@@ -271,13 +256,51 @@ def render_env_sh(plan):
     if plan.get("pyenv_root"):
         lines += ['export PYENV_ROOT="{}"'.format(plan["pyenv_root"]),
                   'export PATH="$PYENV_ROOT/bin:$PYENV_ROOT/shims:$PATH"']
-    dirs = []
-    for d in plan.get("tool_dirs") or []:
-        if d not in dirs:
-            dirs.append(d)
+    dirs = list(dict.fromkeys(plan.get("tool_dirs") or []))
     if dirs:
         lines.append('export PATH="{}:$PATH"'.format(":".join(dirs)))
     return "\n".join(lines) + "\n"
+
+
+def check_runtime_sharing(expanded):
+    """Instances whose nvm (or pyenv) resolves to one directory - root
+    instances share /usr/local/{nvm,pyenv}, instances of one user share its
+    home's - share its checkout and its default (versions[0]). Each instance
+    emits its own git.latest and default-setting states, so different repo,
+    rev, owner or default would flip on every apply: raise naming the
+    instances. Versions beyond the first may differ (installs only add).
+    An instance whose runtime settings don't validate is left to its block."""
+    claims = {}
+    problems = []
+    for instance_name, settings in sorted(expanded.items()):
+        user = settings.get("user")
+        try:
+            user_name, _ = user_owner(user)
+            paths = _runtime_paths(user_name, user_home(user), instance_name, settings.get("nvm"),
+                                   settings.get("pyenv"), settings.get("shell_env"))
+        except ValueError:
+            continue
+        plans = []
+        for kind, dir_key, build in (("nvm", "dir", nvm_plan), ("pyenv", "root", pyenv_plan)):
+            try:
+                plans.append((kind, dir_key, build(settings.get(kind), paths, user_name)))
+            except ValueError:
+                continue
+        for kind, dir_key, runtime in plans:
+            if runtime is None:
+                continue
+            wanted = {"repo": runtime["repo"], "rev": runtime["rev"], "owner": runtime["user"] or "root",
+                      "default": settings[kind]["versions"][0]}
+            first = claims.setdefault((kind, runtime[dir_key]), (instance_name, wanted))
+            if first[1] != wanted:
+                differ = ", ".join("{} {!r} vs {!r}".format(key, first[1][key], wanted[key])
+                                   for key in wanted if first[1][key] != wanted[key])
+                problems.append("{} {} is shared by {} and {}, which differ: {}".format(
+                    kind, runtime[dir_key], first[0], instance_name, differ))
+    if problems:
+        raise ValueError("appsvc: a shared runtime would change back and forth on every apply "
+                         "(make them agree, or give one its own {nvm,pyenv}.dir/root):\n  "
+                         + "\n  ".join(problems))
 
 
 def runtime_plans(settings, blocks=None):
@@ -296,9 +319,8 @@ def _runtime_plans(settings, blocks):
     profile_line}. Pure; raises ValueError (naming the key) on bad input."""
     enabled = {"nvm", "pyenv", "tools", "shell_env"} if blocks is None else blocks
     with_env = "shell_env" in enabled
-    user = settings.get("user") or {}
-    user_name = user.get("name", "root")
-    user_group = user.get("group", user_name)
+    user = settings.get("user")
+    user_name, user_group = user_owner(user)
     name = settings["name"]
     paths = _runtime_paths(user_name, user_home(user), name, settings.get("nvm"),
                            settings.get("pyenv"), settings.get("shell_env"))
@@ -310,8 +332,19 @@ def _runtime_plans(settings, blocks):
     if with_env and (nvm or pyenv or tools):
         tool_dirs = [os.path.dirname(kw["name"]) for _, kw in tools]
         path = _runtime_path("shell_env", "path", paths["env_sh"])
-        per_user = user_name != "root" and not path.startswith("/etc/")
+        per_user = user_name != "root"
         profile = paths["profile"]
+        if per_user:
+            # Root's and every user's shells source what these name; the
+            # files they source (nvm, pyenv, tools) belong to the service
+            # user, so outside its home they would run its code as anyone
+            # (ADR 0023).
+            home = user_home(user)
+            for key, value in (("path", path), ("profile", profile)):
+                if value and not path_inside(value, home):
+                    raise ValueError("shell_env:{} {} is outside the home {} of the non-root user {}: "
+                                     "other users' shells would source the user's runtimes".format(
+                                         key, value, home, user_name))
         env_sh = {
             "path": path,
             "body": render_env_sh({"name": name,

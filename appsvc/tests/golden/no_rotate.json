@@ -25,14 +25,6 @@
  ],
  [
   "file",
-  "absent",
-  "appsvc_n_nginx_x_htpasswd",
-  {
-   "name": "/etc/nginx/htpasswd/n_x"
-  }
- ],
- [
-  "file",
   "managed",
   "appsvc_n_nginx_x_vhost",
   {
@@ -78,6 +70,19 @@
     },
     {
      "file": "appsvc_n_log_dir_/var/log/nginx"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_n_nginx_x_htpasswd",
+  {
+   "name": "/etc/nginx/htpasswd/n_x",
+   "require": [
+    {
+     "cmd": "appsvc_n_nginx_x_activate"
     }
    ]
   }

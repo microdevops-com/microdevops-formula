@@ -109,21 +109,8 @@ def nginx_template_context(vhost, php_sockets=None):
     return context
 
 
-# nginx vhosts, one server group per `nginx.vhosts.<key>`: a built-in
-# reverse-proxy template (`upstream`) or a custom jinja `template`, optional TLS
-# via ACME DNS issuance or operator-supplied certs, optional HTTP basic auth.
-# Driven by `settings["nginx"]`:
-#
-#   nginx:
-#     manage: true
-#     vhosts:
-#       app:
-#         # name: "<instance>_<key>"   default; file, upstream, ACME, log name
-#         names: [app.example.com]
-#         acme_account: example_com    # OR ssl_cert + ssl_key, OR neither
-#         upstream: "127.0.0.1:9000"   # OR template: salt://... (+ vars: {...})
-#         auth_basic:
-#           - {username: admin, password: "..."}
+# nginx vhosts (see pillar.example): built-in reverse-proxy template or custom
+# jinja template, optional TLS (ACME or operator certs) and HTTP basic auth.
 
 
 def nginx_vhost(plan, prefix, vhosts, php_sockets, log_refs=None):
@@ -154,11 +141,6 @@ def nginx_vhost(plan, prefix, vhosts, php_sockets, log_refs=None):
                      show_changes=False,
                      require=[("file", auth_dir)])
             vhost_requires.append(("file", vid + "_htpasswd"))
-        else:
-            # auth_basic dropped: remove the file this block would have made.
-            # Standalone: a failed removal must not block the site.
-            plan.add("file.absent", vid + "_htpasswd",
-                     name="/etc/nginx/htpasswd/{}".format(vhost["name"]))
 
         if vhost["acme_account"]:
             # appsvc-acme issues through the account's acme_local.sh, installs
@@ -194,3 +176,11 @@ def nginx_vhost(plan, prefix, vhosts, php_sockets, log_refs=None):
         activate_staged(plan, vid + "_activate", vhost_path, "nginx -t", NGINX_RELOAD,
                         link=enabled_path,
                         require=[("file", vid + "_vhost")] + vhost_requires)
+        if not vhost["auth_basic"]:
+            # auth_basic dropped: remove the file this block would have made,
+            # only once the config without it is live. A failed activation
+            # restores the old config, which still reads the file. Nothing
+            # waits for the removal: a failure there must not block the site.
+            plan.add("file.absent", vid + "_htpasswd",
+                     name="/etc/nginx/htpasswd/{}".format(vhost["name"]),
+                     require=[("cmd", vid + "_activate")])

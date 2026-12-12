@@ -32,7 +32,7 @@ the job cache).
 Salt recreates a container when its image or settings differ. A change Salt
 can't see, an `environment_file` or a watched `config` entry
 (`watch: [config:<key>]`), records a pending replacement on the host
-(`/run/appsvc/docker`), which survives a failed apply but not a reboot. Then:
+(`/var/lib/appsvc/docker`), which survives a failed apply and a reboot. Then:
 
 1. The running container is stopped and kept, renamed `<name>.appsvc-old`.
 2. Salt creates and starts the new one.
@@ -44,6 +44,14 @@ can't see, an `environment_file` or a watched `config` entry
 `exec` commands run `docker exec` after the container state, in order:
 `when: on_change` (whenever Salt reports a change for the container) or
 `always`.
+
+An `on_change` command gets one attempt: nothing records that it failed. If
+it fails, the commands after it in the list don't run in that apply; the next
+apply sees an unchanged container, skips the failed command, and runs only
+the `always` ones after it. To rerun it, recreate the container (remove it
+by hand, or change anything Salt compares), or run the `docker exec`
+yourself. A command that must eventually succeed
+should be idempotent and use `when: always`.
 
 ## Who deploys: normal apply, CI, full
 

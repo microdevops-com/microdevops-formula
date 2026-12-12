@@ -13,5 +13,6 @@ unconditionally). `dispatch` lives in `lib/dispatch.py` so
 `tests/test_dispatch.py` can run it into a `Plan` and assert no dangling
 requisite for every selection.
 
-Known limitation (from TODO.md item 23): `latest` resolution is not skipped
-when `svc` is filtered out, because other blocks may use `{version}`/`{tag}`.
+The `latest` lookup under a block clause without `svc` was a known
+limitation here (TODO item 23); ADR 0006 now skips it and fails the render
+if any block of the instance needs the release.

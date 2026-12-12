@@ -8,7 +8,6 @@ import os
 import pytest
 
 from appsvc_lib.build import build_plan
-from appsvc_lib.core import PILLAR_MISSING
 from appsvc_lib.plan import normalize
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
@@ -40,19 +39,22 @@ class Log:
         self.messages.append(("warning", message % args))
 
 
-def _build(appsvc, pillar=None, log=None):
+def _build(appsvc, pillar=None, log=None, stage=None):
     pillar = dict(pillar or {}, appsvc=appsvc)
 
-    def pillar_lookup(path):
+    def pillar_lookup(path, missing):
         pointer = pillar
         for part in path.split(":"):
             if not isinstance(pointer, dict) or part not in pointer:
-                return PILLAR_MISSING
+                return missing
             pointer = pointer[part]
         return pointer
 
-    return build_plan({"appsvc": appsvc, "pillar_lookup": pillar_lookup, "grains": GRAINS,
-                       "load_file": load_file, "log": log or Log()})
+    ctx = {"appsvc": appsvc, "pillar_lookup": pillar_lookup, "grains": GRAINS,
+           "load_file": load_file, "log": log or Log()}
+    if stage is not None:
+        ctx["stage"] = stage
+    return build_plan(ctx)
 
 
 def test_builds_the_ordered_state_list_of_every_instance():
@@ -115,11 +117,11 @@ def test_block_errors_name_the_instance_and_entry(section, entry, error):
 
 def test_missing_subtree_is_an_empty_plan():
     assert _build({}) == []
-    assert build_plan({"appsvc": None, "pillar_lookup": lambda path: PILLAR_MISSING, "grains": GRAINS,
+    assert build_plan({"appsvc": None, "pillar_lookup": lambda path, missing: missing, "grains": GRAINS,
                        "load_file": load_file, "log": Log()}) == []
 
 
-# ── keys that become path components (codex item 6) ───────────────────────────
+# ── keys that become path components ──────────────────────────────────────────
 
 BAD_KEYS = ["a/b", "..", ".", "", "a b"]
 PLAIN = {"install_dir": "/srv/x"}
@@ -279,7 +281,7 @@ def test_docker_errors_name_the_instance_and_container():
 @pytest.mark.parametrize("appsvc, match", [
     ({"instances": {}, "typo": 1}, r"appsvc: unknown key\(s\) typo - allowed: instances, presets"),
     ({"instances": {}, "_ci_deploy_docker_v2": {}}, r"unknown key\(s\) _ci_deploy_docker_v2"),
-    ({"instances": {}, "ci_deploy_docker_full": "yes"}, "ci_deploy_docker_full must be true or false"),
+    ({"instances": {}, "ci_deploy_docker_full": "yes"}, "`ci_deploy_docker_full` must be true or false"),
 ])
 def test_top_level_appsvc_keys_are_checked(appsvc, match):
     with pytest.raises(ValueError, match=match):
@@ -627,11 +629,24 @@ def test_a_deferred_latest_used_by_a_running_block_fails_the_render(lookups, ext
     instance = dict(LATEST, **extra)
     with pytest.raises(ValueError) as exc:
         _build({"instances": {"vm": instance}, "filter": "block: systemd config"})
-    assert str(exc.value).startswith("appsvc:instances:vm: svc.version is latest")
+    assert str(exc.value).startswith("appsvc:instances:vm: the block filter leaves out svc")
     assert path in str(exc.value) and "add svc to the filter's block clause" in str(exc.value)
     assert lookups == []
     _build({"instances": {"vm": instance}, "filter": "block: systemd config svc"})   # resolved: renders
     assert lookups != []
+
+
+@pytest.mark.parametrize("version", ["latest", "12.0.0"])
+def test_a_resolver_filled_source_leaves_svc_target_to_the_check(lookups, version):
+    # Grafana's source is filled by its resolver (pinned too); with
+    # svc filtered out, {svc_target} must not silently become "".
+    instance = {"preset": "grafana", "svc": {"version": version},
+                "config": {"x": {"name": "/etc/x.conf", "contents": "bin={svc_target}\n"}}}
+    with pytest.raises(ValueError, match=r"config\.x\.contents.*add svc to the filter"):
+        _build({"instances": {"g": instance}, "filter": "block: config"})
+    assert lookups == []
+    del instance["config"]
+    _build({"instances": {"g": instance}, "filter": "block: config"})   # unused: renders
 
 
 def test_a_deferred_check_spares_pinned_and_unselected_instances(lookups):
@@ -640,3 +655,248 @@ def test_a_deferred_check_spares_pinned_and_unselected_instances(lookups):
     _build({"instances": {"vm": pinned}, "filter": "block: systemd"})
     _build({"instances": {"vm": dict(LATEST, **uses_tag), "shop": SHOP}, "filter": "name: shop; block: cron"})
     assert lookups == []
+
+
+def test_secret_bearing_files_emit_no_diff():
+    # The rabbitmq_check preset's config holds the admin password.
+    pillar = {"rabbitmq": {"admin": {"name": "admin", "password": "s3cret"}}}
+    states = _build({"instances": {"rmq": {"preset": "rabbitmq_check"}}}, pillar=pillar)
+    config = [e for e in states if e["state"] == "file.managed" and "s3cret" in json.dumps(e["kwargs"])]
+    assert config and all(e["kwargs"].get("show_changes") is False for e in config)
+
+
+@pytest.mark.parametrize("root", ["invalid", [], 5, False, ["instances"]])
+def test_a_non_mapping_root_fails(root):
+    with pytest.raises(ValueError, match="appsvc: must be a mapping"):
+        _build(root)
+
+
+@pytest.mark.parametrize("appsvc, path", [
+    ({"instances": 5}, "appsvc:instances"),
+    ({"instances": []}, "appsvc:instances"),
+    ({"instances": {"x": 5}}, "appsvc:instances:x"),
+    ({"instances": {"x": []}}, "appsvc:instances:x"),
+    ({"instances": {}, "presets": "p"}, "appsvc:presets"),
+    ({"instances": {}, "presets": {"p": 5}}, "appsvc:presets:p"),
+])
+def test_non_mapping_intermediates_fail_instead_of_defaulting(appsvc, path):
+    with pytest.raises(ValueError, match=path + ": must be a mapping"):
+        _build(appsvc)
+
+
+def test_cfg_fails_on_a_non_mapping_step_and_defaults_on_absent_or_null():
+    from appsvc_lib.build import _cfg
+
+    with pytest.raises(ValueError, match="appsvc:presets: must be a mapping, got 5"):
+        _cfg({"presets": 5}, "presets:x", {})
+    assert _cfg({}, "presets:x", "d") == "d"
+    assert _cfg({"presets": None}, "presets:x", "d") == "d"
+    assert _build({"instances": None, "presets": None}) == []
+
+
+@pytest.mark.parametrize("a, b, clash", [
+    ({"config": {"x": {"name": "/etc/app/x.conf", "contents": "a"}}},
+     {"config": {"y": {"name": "/etc/app//x.conf", "contents": "b"}}},
+     "/etc/app/x.conf (one:config.x and two:config.y)"),
+    ({"config": {"x.conf": {"name": "/etc/app/{confname}", "contents": "a"}}},
+     {"dirs": {"d": "/etc/app/x.conf/"}},
+     "/etc/app/x.conf (one:config.x.conf and two:dirs.d)"),
+    ({"dirs": {"b": "/opt/b"}}, {"dirs": {"b": {"name": "/opt/b/"}}}, "/opt/b (one:dirs.b and two:dirs.b)"),
+    ({"config": {"env": {"name": "/etc/appsvc/docker/web.env", "contents": "A=1\n"}}},
+     {"docker": {"containers": {"web": {"image": "nginx:1", "environment_file": {
+         "source": "/etc/appsvc/docker/web.env", "target": "/app/.env", "target_uid": 0,
+         "vars": {"A": "2"}}}}}},
+     "/etc/appsvc/docker/web.env (one:config.env and two:docker.containers.web.environment_file)"),
+])
+def test_a_host_path_declared_twice_fails(a, b, clash):
+    # Two desired contents/ownerships for one path flip every apply.
+    with pytest.raises(ValueError, match="host paths declared more than once") as exc:
+        _build({"instances": {"one": dict(a, install_dir=None), "two": dict(b, install_dir=None)}})
+    assert clash in str(exc.value)
+
+
+def test_two_dirs_of_one_instance_with_one_path_fail():
+    # the dirs refs are keyed by normalized path: one of them was dropped.
+    with pytest.raises(ValueError, match=r"/opt/b \(one:dirs.a and one:dirs.b\)"):
+        _build({"instances": {"one": {"install_dir": None, "dirs": {"a": "/opt/b", "b": "/opt/b/"}}}})
+
+
+def _rt(kind, *versions, **extra):
+    return dict({"install_dir": None, kind: dict({"versions": list(versions)}, **extra)})
+
+
+@pytest.mark.parametrize("kind", ["nvm", "pyenv"])
+def test_root_instances_with_different_runtime_defaults_fail(kind):
+    # Both set the default of /usr/local/<kind>, each its own.
+    with pytest.raises(ValueError, match=r"{} /usr/local/{} is shared by one and two, which differ: "
+                                         r"default '1' vs '2'".format(kind, kind)):
+        _build({"instances": {"one": _rt(kind, "1", "3"), "two": _rt(kind, "2", "1")}})
+
+
+def test_a_shared_runtime_that_agrees_renders_and_an_own_dir_separates():
+    _build({"instances": {"one": _rt("nvm", "20"), "two": _rt("nvm", "20", "18")}})
+    _build({"instances": {"one": _rt("nvm", "20"), "two": _rt("nvm", "18", dir="/opt/nvm-two")}})
+
+
+def test_a_shared_runtime_with_another_rev_fails():
+    with pytest.raises(ValueError, match=r"rev 'v2.4.0' vs 'v2.3.0'"):
+        _build({"instances": {"one": _rt("pyenv", "3.12.4"), "two": _rt("pyenv", "3.12.4", rev="v2.3.0")}})
+
+
+def test_path_claims_and_runtime_sharing_normalize_double_slashes():
+    with pytest.raises(ValueError, match=r"/opt/shared \(one:dirs.d and two:dirs.d\)"):
+        _build({"instances": {"one": {"install_dir": None, "dirs": {"d": "/opt/shared"}},
+                              "two": {"install_dir": None, "dirs": {"d": "//opt/shared"}}}})
+    with pytest.raises(ValueError, match=r"nvm /usr/local/nvm is shared by one and two"):
+        _build({"instances": {"one": _rt("nvm", "20", dir="/usr/local/nvm"),
+                              "two": _rt("nvm", "22", dir="/usr/local//nvm")}})
+
+
+def test_runtime_sharing_still_checks_nvm_when_pyenv_is_invalid():
+    one = dict(_rt("nvm", "20"), pyenv={"versions": "not-a-list"})
+    with pytest.raises(ValueError, match=r"nvm /usr/local/nvm is shared by one and two"):
+        _build({"instances": {"one": one, "two": _rt("nvm", "22")}, "filter": "name: two"})
+
+
+def test_user_group_null_falls_back_to_user_name_everywhere():
+    states = _build({"instances": {"a": {
+        "install_dir": "/opt/a",
+        "user": {"manage": True, "name": "app", "group": None},
+        "config": {"c": {"name": "/opt/a/c", "contents": "grp={user_group}"}},
+        "dirs": {"d": "/opt/a/d"},
+    }}})
+    by_id = {s["id"]: s for s in states}
+    assert by_id["appsvc_a_user_group"]["kwargs"]["name"] == "app"
+    assert by_id["appsvc_a_user"]["kwargs"]["groups"] == ["app"]
+    assert by_id["appsvc_a_install_dir"]["kwargs"]["group"] == "app"
+    assert by_id["appsvc_a_dir_d"]["kwargs"]["group"] == "app"
+    assert by_id["appsvc_a_config_c"]["kwargs"]["group"] == "app"
+    assert by_id["appsvc_a_config_c"]["kwargs"]["contents"] == "grp=app"
+
+
+# ── stages ────────────────────────────────────────────────────────────────────
+
+def _nop(stage):
+    return {"state": "test.nop", "id": "appsvc_stage_{}_empty".format(stage), "kwargs": {}}
+
+
+def _instance_ids(states, name):
+    prefix = "appsvc_{}_".format(name)
+    return [s["id"] for s in states if s["id"].startswith(prefix)]
+
+
+def test_stages_plain_apply_runs_all_and_stage_entrypoint_scopes():
+    instances = {
+        "boot": dict(PLAIN, stage="bootstrap", cron={"gc": JOB}),
+        "db": dict(PLAIN, stage="infra", cron={"gc": JOB}),
+        "vm": VMAGENT,          # inherits stage: monitoring from preset
+        "shop": SHOP,           # omitted -> app
+    }
+    all_states = _build({"instances": instances})
+    for name in ("boot", "db", "vm", "shop"):
+        assert _instance_ids(all_states, name), name
+
+    for stage, expected in (("bootstrap", "boot"), ("infra", "db"), ("monitoring", "vm"), ("app", "shop")):
+        states = _build({"instances": instances}, stage=stage)
+        present = {name for name in instances if _instance_ids(states, name)}
+        assert present == {expected}
+        # equivalent via appsvc:filter
+        filtered = _build({"instances": instances, "filter": "stage: " + stage})
+        present_f = {name for name in instances if _instance_ids(filtered, name)}
+        assert present_f == {expected}
+
+
+def test_stage_layering_preset_override_and_null_reset():
+    # vmagent preset sets stage: monitoring; instance null resets to app;
+    # pillar preset override changes the default for every vmagent instance.
+    instances = {
+        "vm_default": VMAGENT,
+        "vm_app": dict(VMAGENT, stage=None),
+        "vm_infra": dict(VMAGENT, stage="infra"),
+    }
+    assert {n for n in instances if _instance_ids(_build({"instances": instances}, stage="monitoring"), n)} == {"vm_default"}
+    assert {n for n in instances if _instance_ids(_build({"instances": instances}, stage="app"), n)} == {"vm_app"}
+    assert {n for n in instances if _instance_ids(_build({"instances": instances}, stage="infra"), n)} == {"vm_infra"}
+
+    # appsvc:presets:vmagent overrides the bundled preset's stage
+    states = _build({"instances": {"vm": VMAGENT}, "presets": {"vmagent": {"stage": "infra"}}}, stage="infra")
+    assert _instance_ids(states, "vm")
+    assert _build({"instances": {"vm": VMAGENT}, "presets": {"vmagent": {"stage": "infra"}}}, stage="monitoring") == [_nop("monitoring")]
+
+
+def test_stage_preserves_cross_stage_scrape_collection_and_collision_checks():
+    app_with_scrape = dict(SHOP, scrape={"vmagent": "vm", "config": [{"job_name": "shop_metrics"}]})
+    states = _build({"instances": {"vm": VMAGENT, "shop": app_with_scrape}}, stage="monitoring")
+    assert _instance_ids(states, "vm") and not _instance_ids(states, "shop")
+    prom = [s for s in states if s["id"] == "appsvc_vm_config_promscrape.yml"][0]["kwargs"]["contents"]
+    assert "shop_metrics" in prom
+
+    # Host-wide path clash across stages still fails when applying only one stage.
+    with pytest.raises(ValueError, match="host paths declared more than once"):
+        _build({"instances": {
+            "a": {"install_dir": None, "stage": "app", "dirs": {"d": "/opt/shared"}},
+            "b": {"install_dir": None, "stage": "bootstrap", "dirs": {"d": "/opt/shared"}},
+        }}, stage="app")
+
+
+def test_stage_entrypoint_filter_combinations_and_logging():
+    instances = {
+        "vm1": VMAGENT,
+        "vm2": dict(VMAGENT, install_dir="/opt/services/vmagent/vm2"),
+        "shop": SHOP,
+    }
+    # stage entrypoint AND name AND block
+    states = _build({"instances": instances, "filter": "name: vm1; block: config"}, stage="monitoring")
+    assert [s["id"] for s in states] == ["appsvc_vm1_config_promscrape.yml"]
+
+    # stage entrypoint + stage: clause in filter -> fail loud
+    with pytest.raises(ValueError, match="appsvc.app cannot be combined with a 'stage:' clause"):
+        _build({"instances": instances, "filter": "stage: monitoring"}, stage="app")
+
+    # stage entrypoint + CI deploy -> fail loud
+    with pytest.raises(ValueError, match="appsvc:_ci_deploy_docker_v1 cannot be combined with appsvc.app"):
+        _build({"instances": {"shop": DOCK},
+                "_ci_deploy_docker_v1": {"instance": "shop", "container": "app", "image": "img:1"}},
+               stage="app")
+
+    # empty stage logs debug (no warning) when no filter, warning when filter was given
+    log_quiet = Log()
+    assert _build({"instances": {"shop": SHOP}}, log=log_quiet, stage="bootstrap") == [_nop("bootstrap")]
+    assert [lvl for lvl, _ in log_quiet.messages] == ["debug"]
+    log_warn = Log()
+    assert _build({"instances": {"shop": SHOP}, "filter": "name: nope"}, log=log_warn, stage="app") == []
+    assert [lvl for lvl, _ in log_warn.messages] == ["warning"]
+
+
+def test_stage_entrypoint_qualifies_rabbitmq_endpoint_state_id():
+    ep = {"api_url": "http://mq.internal:15672", "api_user": "admin", "api_password": "secret"}
+    instances = {
+        "boot": {"install_dir": None, "stage": "bootstrap",
+                 "rabbitmq": {"defaults": ep, "vhosts": {"/boot": {}}}},
+        "shop": {"install_dir": None, "stage": "app",
+                 "rabbitmq": {"defaults": ep, "vhosts": {"/shop": {}}}},
+    }
+    all_ids = [s["id"] for s in _build({"instances": instances}) if s["id"].startswith("appsvc_rabbitmq_")]
+    assert all_ids == ["appsvc_rabbitmq_mq.internal_15672"]
+
+    boot_ids = [s["id"] for s in _build({"instances": instances}, stage="bootstrap")
+                if s["id"].startswith("appsvc_rabbitmq_")]
+    app_ids = [s["id"] for s in _build({"instances": instances}, stage="app")
+               if s["id"].startswith("appsvc_rabbitmq_")]
+    assert boot_ids == ["appsvc_rabbitmq_bootstrap_mq.internal_15672"]
+    assert app_ids == ["appsvc_rabbitmq_app_mq.internal_15672"]
+
+
+def test_empty_stage_emits_one_nop_so_salt_exits_zero():
+    # Salt exits non-zero for an SLS with no states; an empty stage is not a failure.
+    assert _build({}, stage="infra") == [_nop("infra")]
+    assert _build({"instances": {"shop": SHOP}}, stage="infra") == [_nop("infra")]
+    # Whitespace-only filter is "no filter", and a zero-state instance in the stage
+    # also yields one no-op so Salt still exits zero.
+    assert _build({"instances": {"shop": SHOP}, "filter": "   ; "}, stage="infra") == [_nop("infra")]
+    inert = {"install_dir": None, "stage": "infra", "logrotate": {"manage": False}}
+    assert _build({"instances": {"noop": inert}}, stage="infra") == [_nop("infra")]
+    # A stage with instances, plain appsvc, and a filter matching nothing stay as they were.
+    assert not any(s["state"] == "test.nop" for s in _build({"instances": {"shop": SHOP}}, stage="app"))
+    assert _build({}) == []
+    assert _build({"instances": {"shop": SHOP}, "filter": "name: nope"}, stage="app") == []

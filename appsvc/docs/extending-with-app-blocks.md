@@ -7,7 +7,7 @@ Usually that's the wrong first move. This note records *how* to extend appsvc
 for app-specific management without breaking what the design bought you.
 
 Read [WHITEPAPER.md](../WHITEPAPER.md) first (esp. §3 logic/directives split, §6 the
-`changed`/`watch` contract). For live gaps referenced here, see [TODO.md](TODO.md).
+`changed`/`watch` contract). For live gaps, see the [issues](https://github.com/vvrein/appsvc/issues).
 
 ## The governing principle
 
@@ -67,8 +67,9 @@ Alertmanager will want the same `config_dir` / `commands` / INI capabilities).
    - reuse `config_dir`/`config_file` for file work — don't re-emit raw
      `file.managed` it could delegate;
    - put real logic (defaults, validation, API payload building, idempotent
-     upsert decisions) in **pure `lib/` functions** so it's unit-tested
-     without a minion;
+     upsert decisions) in pure functions so it's unit-tested without a minion —
+     in the block itself when only that block uses it, or in `lib/` when
+     shared across blocks or `build`/`dispatch` (ADR 0022);
    - **return the `changed` list** so restart/reload threads correctly (§6).
 
 ## Two core changes this requires
@@ -102,9 +103,9 @@ Current fixed order, for reference (§6):
 
 ```
 user_and_ssh → install_dir → dirs → pyenv → nvm → tools → env_sh → sources
-  → config_files → fetch_source → venv → php_fpm → commands(pre) → systemd_unit → commands(post) → cron → nginx_vhost → logrotate
-                           │                    │
-             pre-systemd app phase here        post-systemd app phase here
+  → fetch_source → config_files → venv → php_fpm → commands(pre) → systemd_unit → docker → commands(post) → cron → nginx_vhost → logrotate
+                            │                    │
+              pre-systemd app phase here        post-systemd app phase here
 ```
 
 ## Cross-instance aggregation (one instance reads others)
@@ -138,14 +139,13 @@ consumer's `scrape_collect` colon path; no app-block registry was needed for v1.
   `vmagent` is required when `scrape` is present, and a consumer gathers only
   what matches its instance name. Matching nothing is a no-op.
 
-- **Contributions are literal (v1).** A value gathered from instance X's *raw*
-  merged settings is **not** expanded in X's scope. `lib/build.py` does a two-pass
-  loop: pass 1 merges every instance, pass 2 resolves/expands the consumer and
-  injects gathered jobs after expansion. So author scrape targets concretely
-  (`targets: ["127.0.0.1:9100"]`); don't reference X's `{install_dir}`/`{args}`.
-  Do **not** derive the target by parsing X's listen flag — exporters disagree
-  (`-httpListenAddr` vs `--web.listen-address`); that's the silently-tool-specific
-  trap. (v2, if wanted: expand each source in its own scope before gathering.)
+- **Expanded in the producer's own scope (pass 1).** `lib/build.py` does a
+  two-pass loop: pass 1 merges and expands every instance in its own scope
+  (including `scrape` stanzas, with no separate scrape-formatting step), and
+  pass 2 gathers the already-expanded jobs into each selected consumer after
+  its own expansion (ADR 0015). Do **not** derive the target by parsing X's
+  listen flag — exporters disagree (`-httpListenAddr` vs `--web.listen-address`);
+  that's the silently-tool-specific trap.
 
 - **Host-local by design.** Pillar-scan sees only this minion's `appsvc:instances`
   (same boundary the file-glob had). Remote scrape targets go directly in the
@@ -173,10 +173,7 @@ Running a separate Grafana state alongside appsvc throws away the merge/expand
 pipeline, the `changed`/`watch` restart contract, and `prefix`-based
 multi-instance — you'd hand-reimplement orchestration and slide back into the
 one-instance-per-host pattern appsvc was built to kill. Grafana is fetch +
-systemd + config + provisioning: almost entirely appsvc's wheelhouse. Reserve
-"separate formula" for something that shares *nothing* with appsvc (the repo's
-existing Docker-based `grafana/` formula is a different deployment model, not
-"extended management" — not a counterexample).
+systemd + config + provisioning: almost entirely appsvc's wheelhouse. Reserve "separate formula" for something that shares *nothing* with appsvc.
 
 ## Summary
 

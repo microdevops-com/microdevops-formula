@@ -106,6 +106,7 @@
    "target": "/var/www/helium/.nvm",
    "rev": "v0.40.1",
    "force_reset": false,
+   "force_fetch": true,
    "require": [
     {
      "user": "appsvc_app_user"
@@ -172,7 +173,15 @@
    "group": "helium",
    "mode": "755",
    "makedirs": true,
-   "skip_verify": true
+   "skip_verify": true,
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    }
+   ]
   }
  ],
  [
@@ -185,7 +194,15 @@
    "mode": "644",
    "user": "helium",
    "group": "helium",
-   "makedirs": true
+   "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    }
+   ]
   }
  ],
  [
@@ -196,7 +213,15 @@
    "name": "/var/www/helium/.bashrc",
    "replace": false,
    "user": "helium",
-   "group": "helium"
+   "group": "helium",
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    }
+   ]
   }
  ],
  [
@@ -265,6 +290,15 @@
    "contents": "A=1\n",
    "require": [
     {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    },
+    {
+     "file": "appsvc_app_install_dir"
+    },
+    {
      "git": "appsvc_app_source_back"
     }
    ]
@@ -283,6 +317,15 @@
    "unless": "test -d /var/www/helium/crm/back/var/log",
    "require": [
     {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    },
+    {
+     "file": "appsvc_app_install_dir"
+    },
+    {
      "git": "appsvc_app_source_back"
     }
    ]
@@ -298,7 +341,15 @@
    "group": "helium",
    "mode": "755",
    "makedirs": true,
-   "unless": "test -d /var/log/nginx"
+   "unless": "test -d /var/log/nginx",
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    }
+   ]
   }
  ],
  [
@@ -535,15 +586,15 @@
    "hour": "*",
    "daymonth": "*",
    "month": "*",
-   "dayweek": "*"
-  }
- ],
- [
-  "file",
-  "absent",
-  "appsvc_app_nginx_back_htpasswd",
-  {
-   "name": "/etc/nginx/htpasswd/app_back"
+   "dayweek": "*",
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    }
+   ]
   }
  ],
  [
@@ -593,6 +644,19 @@
     },
     {
      "file": "appsvc_app_log_dir_/var/log/nginx"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_app_nginx_back_htpasswd",
+  {
+   "name": "/etc/nginx/htpasswd/app_back",
+   "require": [
+    {
+     "cmd": "appsvc_app_nginx_back_activate"
     }
    ]
   }

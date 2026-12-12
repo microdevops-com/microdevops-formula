@@ -120,7 +120,7 @@ def install_drift(conf, cert_base, reload_cmd):
 
 def stored_domains(conf):
     alt = conf.get("Le_Alt", "")
-    return sorted([conf["Le_Domain"]] + ([d for d in alt.split(",") if d] if alt not in ("", "no") else []))
+    return sorted(set([conf["Le_Domain"]] + ([d for d in alt.split(",") if d] if alt not in ("", "no") else [])))
 
 
 def dry_run(acme_local, cert_base, reload_cmd, domains):
@@ -129,9 +129,10 @@ def dry_run(acme_local, cert_base, reload_cmd, domains):
     conf = info(acme_local, domains[0])
     if not conf:
         return True, "would issue a certificate for {}".format(", ".join(domains))
-    if stored_domains(conf) != sorted(domains):
+    wanted = sorted(set(domains))
+    if stored_domains(conf) != wanted:
         return True, "would reissue: domains are {}, not {}".format(
-            ", ".join(stored_domains(conf)), ", ".join(sorted(domains)))
+            ", ".join(stored_domains(conf)), ", ".join(wanted))
     renew = conf.get("Le_NextRenewTime", "")
     if not renew.isdigit() or time.time() >= int(renew):
         return True, "would renew (next renewal time {})".format(conf.get("Le_NextRenewTimeStr", "unknown"))
@@ -171,7 +172,7 @@ def stateful(changed, comment):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="appsvc-acme", description=__doc__.split("\n")[1])
+    parser = argparse.ArgumentParser(prog="appsvc-acme", description=" ".join(__doc__.split("\n\n")[0].split()))
     parser.add_argument("--acme-local", required=True)
     parser.add_argument("--cert-base", required=True)
     parser.add_argument("--reload", required=True, dest="reload_cmd")

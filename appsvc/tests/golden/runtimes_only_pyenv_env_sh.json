@@ -33,6 +33,7 @@
    "target": "/home/rt/.pyenv",
    "rev": "v2.4.0",
    "force_reset": false,
+   "force_fetch": true,
    "require": [
     {
      "pkg": "appsvc_rt_pyenv_build_pkgs"
@@ -179,6 +180,24 @@
     }
    ],
    "require": [
+    {
+     "file": "appsvc_rt_env_sh"
+    },
+    {
+     "file": "appsvc_rt_env_sh_profile_line"
+    },
+    {
+     "git": "appsvc_rt_pyenv_repo"
+    },
+    {
+     "cmd": "appsvc_rt_pyenv_install_3_12_4"
+    },
+    {
+     "cmd": "appsvc_rt_pyenv_install_3_11_9"
+    },
+    {
+     "cmd": "appsvc_rt_pyenv_global"
+    },
     {
      "pkg": "appsvc_rt_pkgs"
     },

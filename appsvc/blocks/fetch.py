@@ -3,7 +3,7 @@
 import posixpath
 import shlex
 
-from salt://appsvc/lib/core.py import deep_format
+from salt://appsvc/lib/core.py import absolute_path, block_settings, check_mode, deep_format, flag, path_inside, user_owner
 from salt://appsvc/lib/release.py import fetch_target, source_basename
 
 
@@ -78,12 +78,10 @@ def tar_extract_command(archive, install_dir, args="", unpack=""):
     return " ".join(parts)
 
 
-# `blocks/fetch.py` (formerly `fetch_archive.sls`) covers two fetch strategies:
-# "archive" (download, cache, optionally tar-extract - the original shape, and
-# still the right one for release tarballs) and "file" (a single script or
-# binary compared as-is via File.managed - the shape a plaintext daemon like
-# redis_check.py, or a bare binary, actually has). fetch_kind picks between
-# them; fetch_target computes the "file" destination.
+# `blocks/fetch.py` covers two fetch strategies: "archive" (download, cache,
+# optionally tar-extract) and "file" (a single script or binary compared as-is
+# via file.managed). fetch_kind picks between them; fetch_target computes the
+# "file" destination.
 
 ARCHIVE_SUFFIXES = (".tar.gz", ".tgz", ".tar.bz2", ".tbz2",
                     ".tar.xz", ".txz", ".tar.zst", ".tar")
@@ -127,6 +125,11 @@ def fetch_kind(svc):
 
 
 ARCHIVE_ONLY_KEYS = ("tar", "move", "version_check", "version_stamp", "executable")
+FILE_ONLY_KEYS = ("target", "mode")
+SVC_KEYS = ("source", "source_hash", "version", "tag", "version_resolver", "kind",
+            "exec", "args_prefix", "args", "data_dirs") + FILE_ONLY_KEYS + ARCHIVE_ONLY_KEYS
+TAR_KEYS = ("args", "unpack")
+MOVE_KEYS = ("src", "dst")
 
 
 def fetch_source(plan, prefix, settings, require=()):
@@ -142,7 +145,11 @@ def fetch_source(plan, prefix, settings, require=()):
     the root-chain guard waits for, so a first apply that fixes ownership
     passes it."""
 
-    svc = settings["svc"]
+    where = "instance {}: svc".format(prefix[-1])
+    svc = block_settings(settings["svc"], where, SVC_KEYS)
+    for sub, allowed in (("tar", TAR_KEYS), ("move", MOVE_KEYS)):
+        if svc.get(sub) is not None:
+            block_settings(svc[sub], "{}.{}".format(where, sub), allowed)
     install_dir = settings.get("install_dir")
     owner = settings.get("user") or {}
     sid = "_".join(prefix)
@@ -177,24 +184,44 @@ def fetch_source(plan, prefix, settings, require=()):
                  name=target,
                  source=svc["source"],
                  user="root", group="root",
-                 mode=svc.get("mode", "755"),
+                 mode=check_mode("svc.mode", svc.get("mode", "755"), example="755"),
                  makedirs=True, require=[guard],
                  **({"source_hash": source_hash} if source_hash else {"skip_verify": True}))
         changed = [("file", sid + "_file")]
-        return changed, _data_dirs(plan, sid, svc, owner, changed)
+        return changed, _data_dirs(plan, sid, svc, owner, changed, target)
+
+    bad = [key for key in FILE_ONLY_KEYS if key in svc]
+    if bad:
+        raise ValueError(
+            "svc.{} only applies to kind: file, but this instance's "
+            "svc.kind is (or resolves to) 'archive' - see fetch_kind in "
+            "blocks/fetch.py".format(bad[0]))
 
     if not install_dir:
         raise ValueError("svc: a kind: archive source extracts into install_dir, "
                          "but install_dir is null")
 
-    source = svc["source"]
+    source = svc.get("source")
+    if not isinstance(source, str) or not source:
+        raise ValueError("svc.source is empty - a kind: archive instance must set it")
     archive = archive_path(settings.get("cache_dir", "/var/cache/salt/appsvc"), settings["type"],
                            prefix[-1], source)
     source_hash = svc.get("source_hash")
 
-    guard = chain_guard(plan, sid, [install_dir], require)
+    # Root writes the download, the extract and the move target: each must sit
+    # in a root-owned chain, not only install_dir (ADR 0023).
+    file_scope = {"file": archive, "install_dir": install_dir}
+    move = svc.get("move")
+    if move is not None:
+        move = deep_format(move, file_scope)
+        absolute_path(move.get("src"), "svc.move.src")
+        absolute_path(move.get("dst"), "svc.move.dst")
+    guarded = [install_dir, posixpath.dirname(archive)]
+    if move is not None:
+        guarded.append(posixpath.dirname(move["dst"].rstrip("/")) or "/")
+    guard = chain_guard(plan, sid, list(dict.fromkeys(guarded)), require)
 
-    archive_kwargs = dict(name=archive, source=source, makedirs=True)
+    archive_kwargs = dict(name=archive, source=source, makedirs=True, require=[guard])
     if source_hash:
         archive_kwargs["source_hash"] = source_hash
     else:
@@ -206,15 +233,24 @@ def fetch_source(plan, prefix, settings, require=()):
 
     # {file} only becomes known once the archive's local cache path is
     # computed above, so tar.unpack/move.{src,dst} get a narrow expansion
-    # pass here rather than in init.sls's generic settings expansion.
-    file_scope = {"file": archive, "install_dir": install_dir}
-
+    # pass here rather than in lib/build.py's generic settings expansion.
     tag = svc.get("tag", svc.get("version", ""))
 
     # Set executable: false when exec points into a venv built after fetch.
     exec_parts = (svc.get("exec") or "").split(maxsplit=1)
     binary = exec_parts[0] if exec_parts else ""
     executable = svc.get("executable", binary)
+    if "executable" in svc and executable is not False and not (isinstance(executable, str) and executable):
+        raise ValueError("svc: `executable` must be a non-empty path or false, got {!r}".format(executable))
+    version_stamp = flag(svc, "version_stamp", False, "svc")
+    # Root chowns and chmods it: only inside install_dir, which the guard
+    # keeps in a root-owned chain (ADR 0023). Anywhere else, e.g. a venv
+    # interpreter the service user owns, say executable: false.
+    if executable and not (executable.startswith("/") and path_inside(executable, install_dir)):
+        raise ValueError("svc.executable {!r}{} is outside install_dir {}: root would set its owner "
+                         "and mode there. Point it inside install_dir, or set svc.executable: false "
+                         "(e.g. when exec runs a venv's interpreter)".format(
+                             executable, "" if "executable" in svc else " (exec's first word)", install_dir))
 
     tar = svc.get("tar")
     if tar is not None:
@@ -228,11 +264,13 @@ def fetch_source(plan, prefix, settings, require=()):
         # An explicit check takes priority over the archive's version stamp.
         check = svc.get("version_check")
         if check:
-            # version_check executes the extracted binary, and the instance
-            # user can replace it (it owns install_dir): run it as that user,
-            # never as root (ADR 0023). The stamp check below only reads a file.
+            # version_check executes the extracted binary: run it as the
+            # instance user, never as root (ADR 0023). install_dir must be
+            # root-owned (check_svc_root_owned), so this is defence in depth
+            # against a binary that misbehaves. The stamp check below only
+            # reads a file.
             check = run_as_user(deep_format(check, dict(file_scope, binary=binary)), owner.get("name"))
-        elif svc.get("version_stamp"):
+        elif version_stamp:
             stamp = shlex.quote(install_dir + "/.appsvc_version")
             check = 'test -f {stamp} && [ "$(cat -- {stamp})" = {tag} ]'.format(
                 stamp=stamp, tag=shlex.quote(tag))
@@ -249,13 +287,11 @@ def fetch_source(plan, prefix, settings, require=()):
         plan.add("cmd.run", sid + "_extract", **extract_kwargs)
         dependencies = [("cmd", sid + "_extract")]
         changed += dependencies
-    elif svc.get("version_stamp"):
+    elif version_stamp:
         raise ValueError(
             "svc.version_stamp requires svc.tar - there is no extract to stamp")
 
-    move = svc.get("move")
     if move is not None:
-        move = deep_format(move, file_scope)
         plan.add("file.rename", sid + "_move", name=move["dst"], source=move["src"],
                  force=True, makedirs=True, require=dependencies)
         dependencies = [("file", sid + "_move")]
@@ -270,7 +306,7 @@ def fetch_source(plan, prefix, settings, require=()):
         dependencies = [("file", sid + "_executable")]
         changed += dependencies
 
-    if svc.get("version_stamp"):
+    if version_stamp:
         plan.add("file.managed", sid + "_version_stamp",
                  name=install_dir + "/.appsvc_version",
                  contents=tag, user="root", group="root", mode="644",
@@ -278,12 +314,12 @@ def fetch_source(plan, prefix, settings, require=()):
         dependencies = [("file", sid + "_version_stamp")]
         changed += dependencies
 
-    prepared = _data_dirs(plan, sid, svc, owner, dependencies)
+    prepared = _data_dirs(plan, sid, svc, owner, dependencies, install_dir)
     # The guard only gates; it is never a restart trigger.
     return changed or [ref for ref in dependencies if ref != guard], prepared
 
 
-def _data_dirs(plan, sid, svc, owner, after):
+def _data_dirs(plan, sid, svc, owner, after, program):
     """svc.data_dirs: the service-owned writable dirs (e.g. Grafana's data/db,
     plugins), recursively owned by the instance user, after the fetch states
     in `after`. Both fetch kinds. Fetching runs as root, so what an archive
@@ -294,11 +330,22 @@ def _data_dirs(plan, sid, svc, owner, after):
     but are not restart triggers - an ownership fix needs no restart."""
 
     refs = []
-    for index, data_dir in enumerate(svc.get("data_dirs", [])):
+    owner_name, owner_group = user_owner(owner)
+    data_dirs = svc.get("data_dirs")
+    if data_dirs is None:
+        data_dirs = []
+    elif not isinstance(data_dirs, list) or not all(isinstance(d, str) and d for d in data_dirs):
+        raise ValueError("svc.data_dirs must be a list of paths, got {!r}".format(data_dirs))
+    for index, data_dir in enumerate(data_dirs):
+        # Recursive ownership over the program files (install_dir, or a
+        # kind: file target) would hand them to the service user (ADR 0023).
+        if path_inside(program, data_dir):
+            raise ValueError("svc.data_dirs: {} contains the root-owned program files at {}; "
+                             "list the writable directories below them instead".format(data_dir, program))
         plan.add("file.directory", sid + "_data_dir_" + str(index),
                  name=data_dir,
-                 user=owner.get("name", "root"),
-                 group=owner.get("group", owner.get("name", "root")),
+                 user=owner_name,
+                 group=owner_group,
                  makedirs=True,
                  recurse=["user", "group"],
                  require=after)

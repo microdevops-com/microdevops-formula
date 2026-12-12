@@ -201,6 +201,43 @@ def test_missing_requirements_file(env):
     assert result(proc) == (True, "would rebuild: requirements file {} not present".format(env.req))
 
 
+@pytest.mark.parametrize("include", ["-r {}", "-r{}", "--requirement={}", "--constraint {}", "-c {}  # pinned"])
+def test_a_change_in_an_included_file_rebuilds(env, include):
+    # pip follows -r/-c, so the digest must too (relative to the
+    # including file, recursively).
+    (env.base / "sub").mkdir()
+    nested = env.base / "sub" / "nested.txt"
+    inner = env.base / "sub" / "inner.txt"
+    nested.write_text("-c inner.txt\nflask\n")
+    inner.write_text("flask==3.0\n")
+    env.req.write_text("redis>=4.2\n" + include.format("sub/nested.txt") + "\n")
+    env.call()
+    assert result(env.call()) == (False, "up to date")
+    inner.write_text("flask==3.1\n")
+    assert result(env.call()) == (True, "rebuilt: requirements or pip options changed")
+
+
+def test_included_files_are_followed_once_and_urls_skipped(tmp_path):
+    module = load_module()
+    top, other = tmp_path / "a.txt", tmp_path / "b.txt"
+    top.write_text("-r b.txt\n-r https://example.com/r.txt\n-e .\n# -r ignored.txt\n")
+    other.write_text("-r a.txt\nx==1 \\\n  --hash=sha256:00\n")
+    assert module.requirement_files([str(top)]) == [str(top), str(other)]
+
+
+def test_a_missing_included_file_fails_like_a_listed_one(env):
+    env.req.write_text("-r gone.txt\n")
+    proc = env.call()
+    assert proc.returncode == 1
+    assert result(proc) == (False, "failed: requirements file {} does not exist".format(env.base / "gone.txt"))
+
+
+def test_an_include_with_a_variable_fails(env):
+    env.req.write_text("-r ${HOME}/r.txt\n")
+    proc = env.call()
+    assert proc.returncode == 1 and "environment variable" in result(proc)[1]
+
+
 def test_dry_run_touches_nothing(env):
     proc = env.call("--dry-run")
     assert result(proc) == (True, "would rebuild: new venv")

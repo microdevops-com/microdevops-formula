@@ -61,9 +61,9 @@
 - **Testing:** `build_plan` and every block run in pytest without Salt or
   fakes.
 - **Snapshot test:** `tests/test_golden.py` pins the plan (ids, kwargs,
-  kwarg order, requisites, order) for 43 cases (WHITEPAPER §9). It stops
+  kwarg order, requisites, order) for 46 cases (WHITEPAPER §9). It stops
   before `init.sls:emit`; `tests/test_emit.py` checks the emitter against a
-  real Salt render (added later, codex item 34).
+  real Salt render.
 - **Proof of no behaviour change:**
   - the snapshots were committed on their own, from the old code, before the
     refactor;
@@ -74,11 +74,7 @@
 - **Limits:**
   - `ctx["appsvc"]` is walked by `_cfg`: dict steps only, no list indexes.
     `{pillar:...}` refs still use Salt's own `traverse_dict_and_list`.
-  - Only `require`, `watch`, `onchanges` and `onchanges_any` are used. The
-    emitter knows more requisite keys, but they are untested.
-  - git, cron, webutil, pkg and ssh_known_hosts are covered by the snapshot
-    test, not yet by a real render.
-- **Cleanup still due:** comments in the shipped scripts
-  (`files/scripts/appsvc_unit`, `appsvc_venv`) still say
-  `blocks/script.sls`. They were left alone so the scripts' content on hosts
-  doesn't change; fix them the next time those scripts change.
+  - `require`, `watch`, `onchanges`, `onchanges_any` and `onfail` are used. The
+    emitter knows the other requisite keys too, though they are untested.
+  - git, cron, pkg and ssh_known_hosts are covered by the snapshot test, not yet
+    by a real render.

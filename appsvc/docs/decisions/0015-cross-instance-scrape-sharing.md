@@ -24,5 +24,5 @@ pillar.
 
 Settled when it was built (from TODO.md item 15): **pull, not push**
 (stateless, order-independent, orphan-free); selector-scoped with `vmagent`
-globs; contributions literal in v1 (no cross-scope expansion or flag parsing);
-host-local; no magic placeholder in `expand`.
+globs; expanded in the producer's scope in pass 1 (no cross-scope expansion or
+flag parsing); host-local; no magic placeholder in `expand`.

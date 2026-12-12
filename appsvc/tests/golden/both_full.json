@@ -146,6 +146,7 @@
    "target": "/var/www/helium/.nvm",
    "rev": "v0.40.1",
    "force_reset": false,
+   "force_fetch": true,
    "require": [
     {
      "user": "appsvc_app_user"
@@ -218,7 +219,15 @@
    "group": "helium",
    "mode": "755",
    "makedirs": true,
-   "skip_verify": true
+   "skip_verify": true,
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    }
+   ]
   }
  ],
  [
@@ -231,7 +240,15 @@
    "mode": "644",
    "user": "helium",
    "group": "helium",
-   "makedirs": true
+   "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    }
+   ]
   }
  ],
  [
@@ -242,7 +259,15 @@
    "name": "/var/www/helium/.bashrc",
    "replace": false,
    "user": "helium",
-   "group": "helium"
+   "group": "helium",
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    }
+   ]
   }
  ],
  [
@@ -310,6 +335,15 @@
    "makedirs": true,
    "contents": "A=1\n",
    "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    },
+    {
+     "file": "appsvc_app_install_dir"
+    },
     {
      "git": "appsvc_app_source_back"
     }
@@ -562,15 +596,15 @@
    "hour": "*",
    "daymonth": "*",
    "month": "*",
-   "dayweek": "*"
-  }
- ],
- [
-  "file",
-  "absent",
-  "appsvc_app_nginx_back_htpasswd",
-  {
-   "name": "/etc/nginx/htpasswd/app_back"
+   "dayweek": "*",
+   "require": [
+    {
+     "user": "appsvc_app_user"
+    },
+    {
+     "file": "appsvc_app_user_home"
+    }
+   ]
   }
  ],
  [
@@ -641,6 +675,19 @@
     },
     {
      "cmd": "appsvc_app_nginx_back_acme"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_app_nginx_back_htpasswd",
+  {
+   "name": "/etc/nginx/htpasswd/app_back",
+   "require": [
+    {
+     "cmd": "appsvc_app_nginx_back_activate"
     }
    ]
   }
@@ -748,10 +795,10 @@
   "run",
   "appsvc_vm_root_chain",
   {
-   "name": "echo 'appsvc: /opt/vm is not in a root-owned chain: a component is not owned by root or is group/world-writable, so its owner could replace what root installs or runs (docs/decisions/0023-root-never-runs-user-controlled-files.md)' >&2; exit 1",
+   "name": "echo 'appsvc: /opt/vm, /var/cache/salt/appsvc/vmagent/vm is not in a root-owned chain: a component is not owned by root or is group/world-writable, so its owner could replace what root installs or runs (docs/decisions/0023-root-never-runs-user-controlled-files.md)' >&2; exit 1",
    "shell": "/bin/bash",
    "onlyif": [
-    "/bin/bash -c 'bad() { local p=$1 s u m; case $p in /*) ;; *) return 0;; esac; while :; do if [ -L \"$p\" ]; then u=$(stat -c %u -- \"$p\") || return 0; [ \"$u\" = 0 ] || return 0; elif [ -e \"$p\" ]; then s=$(stat -c \"%u %a\" -- \"$p\") || return 0; u=${s% *}; m=${s#* }; [ \"$u\" = 0 ] || return 0; [ $((8#$m & 8#22)) -eq 0 ] || return 0; fi; [ \"$p\" = / ] && return 1; p=$(dirname -- \"$p\"); done; }; for d in \"$@\"; do bad \"$d\" && exit 0; bad \"$(realpath -m -- \"$d\")\" && exit 0; done; exit 1' bash /opt/vm"
+    "/bin/bash -c 'bad() { local p=$1 s u m; case $p in /*) ;; *) return 0;; esac; while :; do if [ -L \"$p\" ]; then u=$(stat -c %u -- \"$p\") || return 0; [ \"$u\" = 0 ] || return 0; elif [ -e \"$p\" ]; then s=$(stat -c \"%u %a\" -- \"$p\") || return 0; u=${s% *}; m=${s#* }; [ \"$u\" = 0 ] || return 0; [ $((8#$m & 8#22)) -eq 0 ] || return 0; fi; [ \"$p\" = / ] && return 1; p=$(dirname -- \"$p\"); done; }; for d in \"$@\"; do bad \"$d\" && exit 0; bad \"$(realpath -m -- \"$d\")\" && exit 0; done; exit 1' bash /opt/vm /var/cache/salt/appsvc/vmagent/vm"
    ],
    "require": [
     {
@@ -774,6 +821,11 @@
    "name": "/var/cache/salt/appsvc/vmagent/vm/vmutils-linux-amd64-v1.0.0.tar.gz",
    "source": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.0.0/vmutils-linux-amd64-v1.0.0.tar.gz",
    "makedirs": true,
+   "require": [
+    {
+     "cmd": "appsvc_vm_root_chain"
+    }
+   ],
    "source_hash": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.0.0/vmutils-linux-amd64-v1.0.0_checksums.txt"
   }
  ],
@@ -876,6 +928,15 @@
    "makedirs": true,
    "contents": "global:\n  scrape_interval: 15s\n  scrape_timeout: 10s\nscrape_configs: []\n",
    "require": [
+    {
+     "user": "appsvc_vm_user"
+    },
+    {
+     "file": "appsvc_vm_user_home"
+    },
+    {
+     "file": "appsvc_vm_install_dir"
+    },
     {
      "cmd": "appsvc_vm_extract"
     },

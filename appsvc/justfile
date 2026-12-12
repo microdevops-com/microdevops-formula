@@ -1,7 +1,7 @@
-# appsvc workstation tasks. Recipes run in appsvc/ (this file's directory):
-#   cd appsvc && just              # = just test
-#   just -f appsvc/justfile test -k vhost
-#   just -f appsvc/justfile mutants lib/web.py
+# appsvc workstation tasks. Recipes run in this file's directory (the repo root):
+#   just                           # = just test
+#   just test -k vhost
+#   just mutants lib/web.py
 
 set positional-arguments
 set shell := ["bash", "-euo", "pipefail", "-c"]

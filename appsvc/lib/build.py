@@ -2,25 +2,27 @@
 
 # build_plan(ctx): everything init.sls used to do between reading pillar and
 # emitting states - merge, expand and check every instance, then dispatch the
-# selected ones into a Plan (lib/plan.py). Plain Python, no Salt: init.sls builds
+# selected ones into a Plan (lib/plan.py). Plain Python, no Salt: edge.py builds
 # the ctx from the renderer's globals and emits the returned states; tests pass
 # a fake ctx.
 #
 # ctx:
 #   appsvc          the `appsvc` pillar subtree ({} when there is none)
-#   pillar_lookup   path -> value, or PILLAR_MISSING (for `when_pillar` and
+#   pillar_lookup   (path, missing) -> value, or `missing` as given (for `when_pillar` and
 #                   `pillar:` refs; the whole pillar, not only the subtree)
 #   grains          {"id", "osarch", "kernel", "cpuarch"}
 #   load_file       (salt_url, missing_ok=False) -> str | None: the contents of a
 #                   salt:// file (defaults.yaml, presets)
 #   log             a logger: debug/warning
+#   stage           optional stage name from a stage entrypoint (`appsvc.<stage>`);
+#                   None for `appsvc` (all stages)
 
 import yaml
 
 from salt://appsvc/compat.py import check_compat
-from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, PILLAR_MISSING, check_map_key, minion_gate, pillar_gate, resolve_pillar_refs, append_at_path, check_dir_isolation, check_svc_root_owned, check_install_dir_set, check_layer_keys, check_no_install_dir_used, check_vars, collect_scrape_jobs, expand, join_args, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home
+from salt://appsvc/lib/core.py import INSTALL_DIR_PLACEHOLDER, check_map_key, check_stage, minion_gate, pillar_gate, resolve_pillar_refs, append_at_path, check_dir_isolation, check_path_claims, check_svc_root_owned, check_install_dir_set, check_layer_keys, check_no_install_dir_used, check_vars, collect_scrape_jobs, expand, flag, join_args, merge_settings, parse_filter, select_instances, selected_blocks, split_dir_perms, user_home, user_owner
 from salt://appsvc/lib/release.py import check_release_deferred, expand_release_phase, fetch_target, normalize_osarch
-from salt://appsvc/lib/runtimes.py import RUNTIME_PLACEHOLDERS, runtime_paths
+from salt://appsvc/lib/runtimes.py import RUNTIME_PLACEHOLDERS, check_runtime_sharing, runtime_paths
 from salt://appsvc/lib/systemd.py import check_unit_names, systemd_plan
 from salt://appsvc/lib/docker.py import check_ci_request, check_container_names, docker_plan
 from salt://appsvc/lib/rabbitmq.py import rabbitmq_endpoints, rabbitmq_plan
@@ -36,11 +38,9 @@ from salt://appsvc/lib/plan.py import Plan
 APPSVC_KEYS = ("instances", "presets", "vars", "filter", "github_token", "_ci_deploy_docker_v1",
                "ci_deploy_docker_full")
 
-# Phase-1 placeholders (see the main loop).
 PHASE1_PLACEHOLDERS = ("name", "type", "version", "tag", "tag_vstrip", "tag_re", "tag_vstrip_re",
                        "osarch", "kernel_lower",
                        "cpuarch", "grain_id")
-# Placeholder names injected into the phase-2 scope (see below).
 PHASE2_PLACEHOLDERS = ("install_dir", "exec", "args", "user_name", "user_group", "svc_target", "venv_dir", "home",
                       # filled per systemd unit by lib/systemd.py:systemd_plan
                       "unit", "unit_name",
@@ -55,13 +55,31 @@ RESERVED_PLACEHOLDERS = PHASE1_PLACEHOLDERS + PHASE2_PLACEHOLDERS + ("file", "bi
 
 def _cfg(appsvc, key, default=None):
     """The value at the `:`-separated `key` in the appsvc pillar subtree, or
-    `default` when any step is missing or not a mapping."""
+    `default` when a step is missing (or null). A step that is present but not
+    a mapping, where the path goes deeper, fails: it is a pillar mistake, not
+    an absent key."""
     pointer = appsvc
+    walked = "appsvc"
     for part in key.split(":"):
-        if not isinstance(pointer, dict) or part not in pointer:
+        if pointer is None:
+            return default
+        if not isinstance(pointer, dict):
+            raise ValueError("{}: must be a mapping, got {!r}".format(walked, pointer))
+        if part not in pointer:
             return default
         pointer = pointer[part]
+        walked += ":" + part
     return pointer
+
+
+def _mapping(value, path):
+    """`value` as a mapping: null is an empty one, anything else that is not
+    a mapping fails naming `path`."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("{}: must be a mapping, got {!r}".format(path, value))
+    return value
 
 
 def _deploy_request(request, expanded, docker_plans):
@@ -71,7 +89,7 @@ def _deploy_request(request, expanded, docker_plans):
     `environment_file` variables need an `environment_file` to land in."""
     where = "appsvc:_ci_deploy_docker_v1"
     instance, key = request["instance"], request["container"]
-    if not ((expanded[instance].get("docker") or {}).get("manage", True)):
+    if not flag(expanded[instance].get("docker") or {}, "manage", True, "instance {}: docker".format(instance)):
         raise ValueError("{}: instance {!r} has docker.manage: false".format(where, instance))
     containers = {c["key"]: c for c in docker_plans[instance]}
     if key not in containers:
@@ -92,11 +110,14 @@ def _deploy_request(request, expanded, docker_plans):
 
 def build_plan(ctx):
     """The ordered list of state entries (lib/plan.py) for the whole pillar."""
-    appsvc = ctx["appsvc"]
+    appsvc = _mapping(ctx["appsvc"], "appsvc")
     pillar_lookup = ctx["pillar_lookup"]
     grains = ctx["grains"]
     load_file = ctx["load_file"]
     log = ctx["log"]
+    entry_stage = ctx.get("stage")
+    if entry_stage is not None:
+        check_stage(entry_stage, "appsvc entrypoint stage")
 
     def cfg(key, default=None):
         return _cfg(appsvc, key, default)
@@ -131,21 +152,24 @@ def build_plan(ctx):
     # are expanded by the same two-phase pass as everything else, in the producer's
     # own scope - no separate formatting step.
 
-    instances = cfg("instances", {})
+    instances = _mapping(cfg("instances", {}), "appsvc:instances")
+    for instance_name, instance in instances.items():
+        _mapping(instance, "appsvc:instances:{}".format(instance_name))
+    presets = _mapping(cfg("presets", {}), "appsvc:presets")
+    for preset_name, preset in presets.items():
+        _mapping(preset, "appsvc:presets:{}".format(preset_name))
 
     # Old pillar shapes (formats a later appsvc version changed) fail first, all at
     # once, each pointing at its CHANGELOG.md entry - see compat.py.
-    check_compat(instances, cfg("presets", {}), appsvc)
-    check_layer_keys(instances, cfg("presets", {}))
+    check_compat(instances, presets, appsvc)
+    check_layer_keys(instances, presets)
     # A misspelled or future top-level key (e.g. _ci_deploy_docker_v2 before it
     # exists) must fail, not silently deploy nothing.
-    unknown = sorted(str(key) for key in (appsvc if isinstance(appsvc, dict) else {}) if key not in APPSVC_KEYS)
+    unknown = sorted(str(key) for key in appsvc if key not in APPSVC_KEYS)
     if unknown:
         raise ValueError("appsvc: unknown key(s) {} - allowed: {}".format(", ".join(unknown), ", ".join(APPSVC_KEYS)))
-    deploy_full = cfg("ci_deploy_docker_full", False)
-    if not isinstance(deploy_full, bool):
-        raise ValueError("appsvc:ci_deploy_docker_full must be true or false, got {!r}".format(deploy_full))
-    request = check_ci_request(cfg("_ci_deploy_docker_v1")) if "_ci_deploy_docker_v1" in (appsvc or {}) else None
+    deploy_full = flag(appsvc, "ci_deploy_docker_full", False, "appsvc")
+    request = check_ci_request(cfg("_ci_deploy_docker_v1")) if "_ci_deploy_docker_v1" in appsvc else None
 
     # Operator-defined placeholders: appsvc:vars is the bottom settings layer, under
     # the preset's and the instance's own `vars` (the later layer silently wins).
@@ -161,11 +185,11 @@ def build_plan(ctx):
     # checks above still cover it.
     # Every instance, before gating and filtering: the key is {name} in paths
     # (install_dir, logrotate, vhost/pool names) and the preset key is {type}.
-    for instance_name, instance in instances.items():
+    for instance_name in instances:
         check_map_key("appsvc:instances", instance_name)
     # Override keys too: they are looked up by the instance's `preset` string,
     # so an unquoted `123:` (a YAML number) would silently never apply.
-    for preset_name in cfg("presets", {}) or {}:
+    for preset_name in presets:
         check_map_key("appsvc:presets", preset_name)
     for instance_name, instance in instances.items():
         if (instance or {}).get("preset") is not None:
@@ -174,16 +198,19 @@ def build_plan(ctx):
     declared = instances
     gated = {}
     dropped = {}    # {instance: the gate that dropped it}
+    instance_stages = {}
     for instance_name, instance in instances.items():
         instance = instance or {}
         preset = load_preset(instance["preset"]) if instance.get("preset") else {}
         # The instance's own key wins, an explicit null included (turns a preset's
-        # gate off); no settings merge needed for one key.
+        # gate off, or resets `stage` to the default 'app').
         only_on = instance["only_on_minion"] if "only_on_minion" in instance else preset.get("only_on_minion")
         gate = instance["when_pillar"] if "when_pillar" in instance else preset.get("when_pillar")
+        raw_stage = instance["stage"] if "stage" in instance else preset.get("stage")
         try:
             on_this_minion = minion_gate(only_on, grains.get("id"))
             missing = pillar_gate(gate, pillar_lookup) if on_this_minion else None
+            effective_stage = check_stage(raw_stage, "stage") if on_this_minion and missing is None else None
         except ValueError as exc:
             raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
         if not on_this_minion:
@@ -192,6 +219,7 @@ def build_plan(ctx):
                       instance_name)
         elif missing is None:
             gated[instance_name] = instance
+            instance_stages[instance_name] = effective_stage
         else:
             dropped[instance_name] = "when_pillar"
             log.debug("appsvc: skipping instance %s: when_pillar %s is missing or empty",
@@ -199,13 +227,21 @@ def build_plan(ctx):
     instances = gated
 
     # Optional `appsvc:filter` (operator-typed, usually on the CLI) scopes this apply
-    # to a subset - e.g. pillar='{appsvc: {filter: "name: vm* *gra*; block: cron"}}'.
-    # name/preset gate the expensive `latest` resolution (pass 1) and dispatch
+    # to a subset - e.g. pillar='{appsvc: {filter: "stage: monitoring; name: vm*; block: cron"}}'.
+    # stage/name/preset gate the expensive `latest` resolution (pass 1) and dispatch
     # (pass 2); `block` limits which blocks dispatch emits for the selected
-    # instances, and a block clause without svc skips the resolution too. Formatting itself runs for every instance so cross-instance scrape
-    # gathering and unit-name checks stay correct.
+    # instances, and a block clause without svc skips the resolution too. Formatting
+    # itself runs for every instance so cross-instance scrape gathering and unit-name
+    # checks stay correct.
     filter_spec = parse_filter(cfg("filter", ""))
-    selected = select_instances(instances, filter_spec)
+    has_filter = bool(filter_spec)
+    if entry_stage is not None:
+        if "stage" in filter_spec:
+            raise ValueError("appsvc.{} cannot be combined with a 'stage:' clause in appsvc:filter".format(entry_stage))
+        if request is not None:
+            raise ValueError("appsvc:_ci_deploy_docker_v1 cannot be combined with appsvc.{}".format(entry_stage))
+        filter_spec = dict(filter_spec, stage=[entry_stage])
+    selected = select_instances(instances, filter_spec, stages=instance_stages)
     blocks = selected_blocks(filter_spec)
     # A CI deploy request (`_ci_deploy_docker_v1`) selects its one instance and
     # the docker block, and nothing else. Each way it could silently deploy
@@ -215,17 +251,25 @@ def build_plan(ctx):
             raise ValueError("appsvc:_ci_deploy_docker_v1 cannot be combined with appsvc:filter")
         if deploy_full:
             raise ValueError("appsvc:_ci_deploy_docker_v1 cannot be combined with appsvc:ci_deploy_docker_full")
-        if request["instance"] not in (declared or {}):
+        if request["instance"] not in declared:
             raise ValueError("appsvc:_ci_deploy_docker_v1: instance {!r} is not in appsvc:instances (declared: {})"
-                             .format(request["instance"], ", ".join(sorted(map(str, declared or {}))) or "none"))
+                             .format(request["instance"], ", ".join(sorted(map(str, declared))) or "none"))
         if request["instance"] not in instances:
             raise ValueError("appsvc:_ci_deploy_docker_v1: instance {!r} is not applied on this minion "
                              "(dropped by its {} gate)".format(request["instance"], dropped[request["instance"]]))
         selected = {request["instance"]}
         blocks = {"docker"}
     if not selected and instances:
-        log.warning("appsvc:filter %r matched no instances; nothing to apply",
-                    cfg("filter", ""))
+        if entry_stage is not None:
+            if has_filter:
+                log.warning("appsvc.%s with filter %r matched no instances; nothing to apply",
+                            entry_stage, cfg("filter", ""))
+            else:
+                log.debug("appsvc.%s: no instances in stage %r; nothing to apply",
+                          entry_stage, entry_stage)
+        else:
+            log.warning("appsvc:filter %r matched no instances; nothing to apply",
+                        cfg("filter", ""))
 
     # `latest` is looked up only when the svc block runs: no block clause, or
     # one that names svc (ADR 0006). Otherwise the lookup is deferred and
@@ -241,9 +285,9 @@ def build_plan(ctx):
 
     # Pass 1: merge + two-phase expand every instance into a fully formatted dict.
     expanded = {}
-    unit_plans = {}     # {instance: systemd_plan}, built once per instance
-    docker_plans = {}   # {instance: docker_plan}, likewise
-    rabbitmq_plans = {}  # {instance: rabbitmq_plan}, likewise
+    unit_plans = {}
+    docker_plans = {}
+    rabbitmq_plans = {}
     for instance_name, instance in instances.items():
         preset_name = instance.get("preset")
         preset = load_preset(preset_name) if preset_name else {}
@@ -288,9 +332,10 @@ def build_plan(ctx):
         # Phase 2: a second pass for keys only resolvable once phase 1 has
         # produced install_dir/exec/user - avoids fragile nested-placeholder
         # syntax like "{svc[exec]}" in pillar/presets.
-        svc = settings.get("svc") or {}
-        user = settings.get("user") or {}
-        user_name = user.get("name", "root")
+        svc = _mapping(settings.get("svc"), "appsvc:instances:{}: svc".format(instance_name))
+        venv = _mapping(settings.get("venv"), "appsvc:instances:{}: venv".format(instance_name))
+        user = settings.get("user")
+        user_name, user_group = user_owner(user)
         home = user_home(user)
         # Runtime paths (nvm_dir/pyenv_root/tools_dir/env_sh): per-user layout for a
         # non-root user, global for root, explicit nvm.dir/pyenv.root/shell_env.path win.
@@ -305,9 +350,9 @@ def build_plan(ctx):
                            env_sh=runtime["env_sh"],
                            exec=svc.get("exec", ""),
                            args=join_args(svc.get("args", []), svc["args_prefix"] if svc.get("args_prefix") is not None else "-"),
-                           user_name=user.get("name", "root"),
-                           user_group=user.get("group", user.get("name", "root")),
-                           home=user_home(user),
+                           user_name=user_name,
+                           user_group=user_group,
+                           home=home,
                            # Guarded on svc.source so a no-svc (or not-yet-resolved,
                            # e.g. grafana's intentionally-empty source pre-resolve)
                            # instance gets "" instead of fetch_target's ValueError.
@@ -317,17 +362,24 @@ def build_plan(ctx):
                            # Already resolved by phase 1 (venv.dir's default
                            # "{install_dir}/venv" self-resolves the same way
                            # install_dir/svc.source do - see WHITEPAPER.md §5).
-                           venv_dir=(settings.get("venv") or {}).get("dir", ""))
+                           venv_dir=venv.get("dir", ""))
+        deferred = instance_name in selected and not resolve
+        if deferred and "source" in svc and not svc["source"]:
+            # A resolver fills this source (grafana's, pinned or latest), and
+            # the lookup is skipped: leave {svc_target} literal, so
+            # check_release_deferred catches a block that uses it, rather
+            # than hand it "".
+            del extra_scope["svc_target"]
         try:
             settings = expand(settings, extra_scope)
         except ValueError as exc:
             raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
-        if instance_name in selected and not resolve:
+        if deferred:
             check_release_deferred(settings, instance_name)
 
         unit_plans[instance_name] = systemd_plan(settings.get("systemd"), instance_name, settings.get("user"))
-        docker_plans[instance_name] = docker_plan(settings.get("docker"), instance_name,
-                                                  list((settings.get("config") or {}).keys()))
+        config_map = _mapping(settings.get("config"), "appsvc:instances:{}: config".format(instance_name))
+        docker_plans[instance_name] = docker_plan(settings.get("docker"), instance_name, list(config_map.keys()))
         try:
             rabbitmq_plans[instance_name] = rabbitmq_plan(settings.get("rabbitmq"), instance_name)
         except ValueError as exc:
@@ -350,6 +402,10 @@ def build_plan(ctx):
     # (typically www-data) could read it.
     check_dir_isolation(expanded)
     check_svc_root_owned(expanded)
+    # config, dirs and docker env files: one owner per host path.
+    check_path_claims(expanded, docker_plans)
+    # nvm/pyenv checkouts and defaults shared by several instances must agree.
+    check_runtime_sharing(expanded)
     web_plans = {}
     if selected and (blocks is None or blocks & {"nginx", "php_fpm", "logrotate"}):
         web_plans = {name: web_plan(settings, name, blocks) for name, settings in expanded.items()}
@@ -358,7 +414,7 @@ def build_plan(ctx):
     # RabbitMQ is an independent block (WHITEPAPER §6): merged across every
     # applicable instance, one state per broker endpoint, before every
     # instance and with no requisite in or out.
-    rabbitmq(plan, rabbitmq_endpoints(rabbitmq_plans, selected, blocks))
+    rabbitmq(plan, rabbitmq_endpoints(rabbitmq_plans, selected, blocks, stage=entry_stage))
 
     # Pass 2: gather cross-instance scrape jobs and dispatch the selected instances.
     for instance_name, settings in expanded.items():
@@ -375,5 +431,12 @@ def build_plan(ctx):
         except ValueError as exc:
             # A block's diagnostic names the entry (commands:<key>: ...); add the instance.
             raise ValueError("appsvc:instances:{}: {}".format(instance_name, exc)) from None
+
+    # Salt exits non-zero for an SLS with no states, so `appsvc.<stage>` on a
+    # minion without states in that stage would look failed. One no-op state
+    # makes it a success. A filter that matched nothing stays empty (and
+    # non-zero), as it does for plain `appsvc` (ADR 0031).
+    if entry_stage is not None and not plan.states and not has_filter:
+        plan.add("test.nop", "appsvc_stage_{}_empty".format(entry_stage))
 
     return plan.states

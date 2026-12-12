@@ -5,7 +5,7 @@ cross-instance scrape collection, the apply filter, user home,
 keyed-map key validation, source containment (`sources` targets), and svc.args
 merging/joining.
 
-Pure Python, no Salt imports: init.sls and the blocks import it with
+Pure Python, no Salt imports: formula modules import it with
 `from salt://appsvc/lib/core.py import ...` (one line per import - that is all
 the pyobjects renderer parses), and tests load it through tests/conftest.py.
 """
@@ -54,18 +54,22 @@ def deep_format(value, scope):
 # the plain value; a value holding a {identifier} token is refused, since those
 # later passes would expand it.
 PILLAR_REF = re.compile(r"(?<![${])\{pillar:([^{}\s]+)\}(?!})")
+# The lookup gets this as its default and hands it back for a missing path.
+# Never import it into another salt:// file to compare against: pyobjects runs
+# each import of this file afresh, so every importer gets its own object().
 PILLAR_MISSING = object()
 
 
-def _pillar_value(path, lookup, where):
-    value = lookup(path)
+def _pillar_value(path, lookup, where, allow_bool=False):
+    value = lookup(path, PILLAR_MISSING)
     ref = "{pillar:" + path + "}"
     if value is PILLAR_MISSING:
         raise ValueError("{}: {} is not in pillar (to skip the instance without it: "
                          "when_pillar: {})".format(where, ref, path))
-    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
-        raise ValueError("{}: {} must be a string or a number, got {!r}".format(
-            where, ref, type(value).__name__))
+    if (isinstance(value, bool) and not allow_bool) or not isinstance(value, (str, int, float, bool)):
+        expected = "a string, a number or a boolean" if allow_bool else "a string or a number"
+        raise ValueError("{}: {} must be {}, got {!r}".format(
+            where, ref, expected, type(value).__name__))
     placeholder = first_placeholder(value)
     if placeholder:
         raise ValueError("{}: {} holds {}, which appsvc would expand as a placeholder".format(
@@ -75,14 +79,16 @@ def _pillar_value(path, lookup, where):
 
 def resolve_pillar_refs(value, lookup, path=""):
     """Replace every {pillar:<path>} in strings anywhere inside `value`.
-    `lookup(path)` returns the pillar value or PILLAR_MISSING. A string that is
-    exactly one reference takes the value's own type (a port stays an int).
-    Raises ValueError naming the settings path and the reference."""
+    `lookup(path, missing)` returns the pillar value or `missing`. A string that is
+    exactly one reference takes the value's own type (a port stays an int, and
+    outside `vars` a boolean stays a bool). Raises ValueError naming the
+    settings path and the reference."""
     if isinstance(value, str):
         where = path or "value"
         whole = PILLAR_REF.fullmatch(value)
         if whole:
-            return _pillar_value(whole[1], lookup, where)
+            in_vars = path == VARS_KEY or path.startswith(VARS_KEY + ".")
+            return _pillar_value(whole[1], lookup, where, allow_bool=not in_vars)
         return PILLAR_REF.sub(lambda match: str(_pillar_value(match[1], lookup, where)), value)
     if isinstance(value, dict):
         return {key: resolve_pillar_refs(item, lookup, "{}.{}".format(path, key) if path else str(key))
@@ -103,7 +109,7 @@ def pillar_gate(when, lookup):
             not all(isinstance(item, str) and item for item in paths):
         raise ValueError("when_pillar must be a pillar path or a list of them, got {!r}".format(when))
     for item in paths:
-        value = lookup(item)
+        value = lookup(item, PILLAR_MISSING)
         if value is PILLAR_MISSING or not value:
             return item
     return None
@@ -242,13 +248,17 @@ def check_layer_keys(instances, presets):
                     found.append("  - {}:{}: only_on_minion: {} is never expanded here, the gate is "
                                  "evaluated first: use a literal minion id".format(root, name, placeholder))
                     break
+            if "stage" in conf:
+                try:
+                    check_stage(conf["stage"], "stage")
+                except ValueError as exc:
+                    found.append("  - {}:{}: {}".format(root, name, exc))
     if found:
         raise ValueError("appsvc: invalid settings in pillar layers:\n" + "\n".join(found))
 
 
 # ── merge ─────────────────────────────────────────────────────────────────────
 # Deep dict merge for the defaults -> preset -> instance layering.
-# Generalizes salt.defaults.merge calls scattered through exporter/macro.jinja.
 
 
 def merge(*layers):
@@ -314,12 +324,14 @@ def append_at_path(container, path, items, sep=":", unique_key=None):
 
 # ── filter ────────────────────────────────────────────────────────────────────
 # Operator-typed `appsvc:filter` selector to scope `state.apply` to a subset of
-# instances (name/preset) and, within them, to a subset of blocks (block).
-# Parsing/matching only - the loop in init.sls still merges ALL instances first
+# instances (stage/name/preset) and, within them, to a subset of blocks (block).
+# Parsing/matching only - the loop in lib/build.py still merges ALL instances first
 # (so scrape aggregation and unit-name checks stay correct), then dispatches
 # just the selected instances and blocks.
 
-FILTER_KEYS = ("name", "preset", "block")
+STAGES = ("bootstrap", "infra", "monitoring", "app")
+DEFAULT_STAGE = "app"
+FILTER_KEYS = ("stage", "name", "preset", "block")
 
 # Block names for `block:` - the pillar keys an operator edits, in dispatch
 # order. `user` covers user + ssh; `svc` is the fetch; `shell_env` the env_sh.
@@ -328,14 +340,32 @@ BLOCKS = ("rabbitmq", "user", "install_dir", "dirs", "pyenv", "nvm", "tools", "s
           "logrotate")
 
 
-def parse_filter(spec):
-    """Parse a `appsvc:filter` selector string into {key: [globs]}.
+def check_stage(value, where="stage"):
+    """Validate an instance or preset `stage` setting. None means the default
+    ('app'); otherwise must be one of STAGES (literal, no placeholders)."""
+    if value is None:
+        return DEFAULT_STAGE
+    if isinstance(value, str):
+        if PILLAR_REF.search(value):
+            raise ValueError("{}: use a literal stage name without {{pillar:...}} references".format(where))
+        placeholder = first_placeholder(value)
+        if placeholder:
+            raise ValueError("{}: {} is never expanded here - use a literal stage name ({})".format(
+                where, placeholder, ", ".join(STAGES)))
+        if value in STAGES:
+            return value
+    raise ValueError("{}: unknown stage {!r} (allowed: {})".format(where, value, ", ".join(STAGES)))
 
-    Format: "name: vm* *gra*; preset: exporter*; block: cron nginx" -
+
+def parse_filter(spec):
+    """Parse a `appsvc:filter` selector string into {key: [values]}.
+
+    Format: "stage: monitoring; name: vm* *gra*; preset: exporter*; block: cron nginx" -
     semicolon-separated clauses, each "<key>: <value> <value> ...". name/preset
-    take globs; block takes exact names from BLOCKS. An unknown key or block, or
-    a clause with no values, raises (a typo fails loud instead of silently
-    selecting nothing). Returns {} for an empty/whitespace spec (no filter)."""
+    take globs; stage and block take exact names from STAGES / BLOCKS. An unknown
+    key, stage or block, or a clause with no values, raises (a typo fails loud
+    instead of silently selecting nothing). Returns {} for an empty/whitespace
+    spec (no filter)."""
     result = {}
     for clause in (spec or "").split(";"):
         clause = clause.strip()
@@ -353,6 +383,11 @@ def parse_filter(spec):
         patterns = globs.split()
         if not patterns:
             raise ValueError("appsvc:filter key {!r} has no globs".format(key))
+        if key == "stage":
+            unknown = [p for p in patterns if p not in STAGES]
+            if unknown:
+                raise ValueError("appsvc:filter stage {} unknown; expected some of {}".format(
+                    ", ".join(unknown), ", ".join(STAGES)))
         if key == "block":
             unknown = [p for p in patterns if p not in BLOCKS]
             if unknown:
@@ -368,19 +403,32 @@ def selected_blocks(filter_spec):
     return set(blocks) if blocks else None
 
 
-def select_instances(merged_instances, filter_spec):
+def select_instances(merged_instances, filter_spec, stages=None):
     """Return the set of instance names to dispatch for a parsed `filter_spec`.
 
-    No name/preset globs (no filter, or `block` only) -> every instance.
-    Otherwise union semantics: an instance is selected if its name matches any
-    `name` glob OR its preset matches any `preset` glob. A preset-less instance
-    can only be matched by name. `block` never narrows the instance set."""
+    Boolean rule: `stage AND (name OR preset)`. Each omitted axis matches all.
+    Multiple values within `stage:` are OR; `name` and `preset` take globs and
+    union with each other (a preset-less instance can only be matched by name).
+    `block` never narrows the instance set. When `stages` ({instance: stage}) is
+    omitted, each entry's own `stage` (default 'app') is read."""
+    stage_set = set((filter_spec or {}).get("stage", []))
     name_globs = (filter_spec or {}).get("name", [])
     preset_globs = (filter_spec or {}).get("preset", [])
-    if not name_globs and not preset_globs:
+    if not stage_set and not name_globs and not preset_globs:
         return set(merged_instances)
     selected = set()
     for name, settings in merged_instances.items():
+        if stage_set:
+            if stages is not None:
+                stage = stages[name]
+            else:
+                stage = settings.get("stage")
+                stage = DEFAULT_STAGE if stage is None else stage
+            if stage not in stage_set:
+                continue
+        if not name_globs and not preset_globs:
+            selected.add(name)
+            continue
         if any(fnmatch.fnmatch(name, g) for g in name_globs):
             selected.add(name)
             continue
@@ -394,13 +442,32 @@ def select_instances(merged_instances, filter_spec):
 # The {home} placeholder: apps live in the service user's home directory.
 
 
+def user_owner(user):
+    """(user_name, user_group) from an instance's `user` mapping. Missing or
+    null values fall back to 'root' for name and to name for group."""
+    if user is None:
+        return "root", "root"
+    if not isinstance(user, dict):
+        raise ValueError("user: must be a mapping, got {!r}".format(user))
+    name = user.get("name")
+    if name is None:
+        name = "root"
+    elif not isinstance(name, str) or not name:
+        raise ValueError("user.name: must be a non-empty string, got {!r}".format(name))
+    group = user.get("group")
+    if group is None:
+        group = name
+    elif not isinstance(group, str) or not group:
+        raise ValueError("user.group: must be a non-empty string, got {!r}".format(group))
+    return name, group
+
+
 def user_home(user):
     """Home directory of the instance user: `user.home` if set, else /root for
     root (or an empty `user`), else /home/<name>."""
-    user = user or {}
-    if user.get("home"):
+    name, _ = user_owner(user)
+    if user and user.get("home"):
         return user["home"]
-    name = user.get("name") or "root"
     return "/root" if name == "root" else "/home/{}".format(name)
 
 
@@ -415,7 +482,21 @@ def user_home(user):
 
 INSTALL_DIR_KEYS = ("name", "user", "group", "mode")
 HOME_KEYS = ("name", "user", "group", "mode")
-_MODE_RE = re.compile(r"^0?[0-7]{3}$")
+_MODE_RE = re.compile(r"0?[0-7]{3}")
+_DIR_MODE_RE = re.compile(r"[0-7]?[0-7]{3}")
+
+
+def check_mode(where, mode, example="750", allow_special=False):
+    """Validate an octal mode string like '750' or '0644' (rejects unquoted
+    YAML ints such as 0750 -> 488 and non-octal strings). When `allow_special`
+    is true (directories), the leading digit may carry setuid/setgid/sticky
+    bits (e.g. '2750', '1777')."""
+    pattern = _DIR_MODE_RE if allow_special else _MODE_RE
+    if not isinstance(mode, str) or not pattern.fullmatch(mode):
+        raise ValueError("{} must be a quoted octal string like \"{}\", got {!r} "
+                         "(unquoted 0{} is the int {} in YAML)".format(
+                             where, example, mode, example.lstrip("0") or "0", int(example, 8)))
+    return mode
 
 
 def _dir_spec(value, what, allowed, name_required=True):
@@ -432,9 +513,8 @@ def _dir_spec(value, what, allowed, name_required=True):
     if not value.get("name") and name_required:
         raise ValueError("{}: a mapping needs `name` (the path)".format(what))
     mode = value.get("mode")
-    if mode is not None and not (isinstance(mode, str) and _MODE_RE.match(mode)):
-        raise ValueError("{}.mode must be a quoted octal string like \"750\", got {!r} "
-                         "(unquoted 0750 is the int 488 in YAML)".format(what, mode))
+    if mode is not None:
+        check_mode(what + ".mode", mode, allow_special=True)
     perms = {key: value[key] for key in allowed if key != "name" and value.get(key) is not None}
     return value.get("name"), perms
 
@@ -464,7 +544,13 @@ def split_dir_perms(settings):
     install, install_perms = _dir_spec(settings.get("install_dir"), "install_dir", INSTALL_DIR_KEYS)
     if install is not None:
         settings["install_dir"] = install
-    user = dict(settings.get("user") or {})
+    user = settings.get("user")
+    if user is None:
+        user = {}
+    elif not isinstance(user, dict):
+        raise ValueError("user: must be a mapping, got {!r}".format(user))
+    else:
+        user = dict(user)
     home, home_perms = _dir_spec(user.get("home"), "user.home", HOME_KEYS, name_required=False)
     if "home" in user:
         # {group, mode} without name: the default home (/home/<user>).
@@ -473,7 +559,7 @@ def split_dir_perms(settings):
         else:
             user.pop("home")
         settings["user"] = user
-    if home_perms and not user.get("manage"):
+    if home_perms and not flag(user, "manage", False, "user"):
         raise ValueError("user.home: group/mode need user.manage: true - appsvc only manages "
                          "the home of a user it manages")
     settings["_dir_perms"] = {"install_dir": install_perms, "home": home_perms}
@@ -489,20 +575,25 @@ def dir_perms(settings):
     one directory would flap every run); an explicit install_dir value that
     contradicts the home's raises."""
     perms = settings.get("_dir_perms") or {}
-    user = settings.get("user") or {}
-    name = user.get("name", "root")
-    group = user.get("group", name)
+    user = settings.get("user")
+    name, group = user_owner(user)
     result = {}
 
     home_perms = perms.get("home") or {}
-    if home_perms and user.get("manage"):
+    if home_perms and flag(user or {}, "manage", False, "user"):
         result["home"] = dict({"name": user_home(user), "user": name, "group": group}, **home_perms)
 
     path = settings.get("install_dir")
     if path:
         explicit = perms.get("install_dir") or {}
         home = result.get("home")
-        if home and home["name"].rstrip("/") == path.rstrip("/"):
+        same_as_home = False
+        if home:
+            if home["name"].startswith("/") and path.startswith("/"):
+                same_as_home = absolute_path(home["name"], "user.home") == absolute_path(path, "install_dir")
+            else:
+                same_as_home = home["name"].rstrip("/") == path.rstrip("/")
+        if same_as_home:
             clash = sorted(key for key in explicit if explicit[key] != home.get(key))
             if clash:
                 raise ValueError("install_dir is user.home ({}) but sets different {} - set "
@@ -558,7 +649,7 @@ def check_no_install_dir_used(settings, instance_name, units):
         if not unit.get("delete"):
             found += ["systemd.units.{}.{}".format(unit["key"], p)
                       for p in placeholder_paths(unit.get("sections"), _INSTALL_DIR_NAME)]
-    if (settings.get("venv") or {}).get("manage"):
+    if flag(settings.get("venv") or {}, "manage", False, "venv"):
         found.append("venv.manage")    # writes its requirements file into install_dir
     for key, value in settings.items():
         if key not in (VARS_KEY, "systemd", "venv", "_dir_perms"):
@@ -583,7 +674,7 @@ def check_dir_isolation(expanded):
     is omitted, and memberships added by other states or by hand."""
     locks = {}
     for instance_name, settings in expanded.items():
-        instance_user = (settings.get("user") or {}).get("name", "root")
+        instance_user, _ = user_owner(settings.get("user"))
         for which, entry in dir_perms(settings).items():
             mode = entry.get("mode")
             if mode and mode[-1] in "0246":
@@ -593,10 +684,10 @@ def check_dir_isolation(expanded):
     problems = []
     for instance_name, settings in sorted(expanded.items()):
         user = settings.get("user") or {}
-        if not user.get("manage"):
+        if not flag(user, "manage", False, "user"):
             continue
-        name = user.get("name", "root")
-        member_of = {user.get("group", name)} | set(user.get("groups") or [])
+        name, group = user_owner(user)
+        member_of = {group} | set(user.get("groups") or [])
         if "gid" in user:
             gid = user["gid"]
             if not isinstance(gid, str) or gid.isdigit():
@@ -613,6 +704,43 @@ def check_dir_isolation(expanded):
                                     instance_name, name, group, ", ".join(others), group))
     if problems:
         raise ValueError("appsvc: directory isolation broken:\n  " + "\n  ".join(problems))
+
+
+def check_path_claims(expanded, docker_plans):
+    """Every host path an appsvc state writes with its own desired content or
+    ownership - `config` entries, `dirs` entries, docker environment files -
+    has one owner. Two claims (in one instance or two, `/opt/b` and
+    `/opt/b/` alike) would overwrite each other on every apply and restart
+    whatever watches them; raise naming both. Checked across every instance,
+    selected or not, like unit names. A malformed entry is left to its block,
+    which fails with the detail."""
+    owners = {}
+    clashes = []
+
+    def claim(path, owner):
+        if not isinstance(path, str) or not path.startswith("/"):
+            return
+        path = absolute_path(path, owner)
+        previous = owners.setdefault(path, owner)
+        if previous != owner:
+            clashes.append("{} ({} and {})".format(path, previous, owner))
+
+    for instance_name, settings in sorted(expanded.items()):
+        config = settings.get("config")
+        for key, item in sorted(config.items()) if isinstance(config, dict) else ():
+            if isinstance(item, dict) and isinstance(item.get("name"), str):
+                claim(deep_format(item["name"], {"confname": key}),
+                      "{}:config.{}".format(instance_name, key))
+        dirs = settings.get("dirs")
+        for key, item in sorted(dirs.items()) if isinstance(dirs, dict) else ():
+            claim(item.get("name") if isinstance(item, dict) else item,
+                  "{}:dirs.{}".format(instance_name, key))
+        for container in docker_plans.get(instance_name) or ():
+            if container["environment_file"]:
+                claim(container["environment_file"]["source"],
+                      "{}:docker.containers.{}.environment_file".format(instance_name, container["key"]))
+    if clashes:
+        raise ValueError("appsvc: host paths declared more than once: " + "; ".join(clashes))
 
 
 def check_svc_root_owned(expanded):
@@ -633,13 +761,12 @@ def check_svc_root_owned(expanded):
                             "installs".format(instance_name, entry["name"], entry["user"]))
             continue
         home = perms.get("home")
-        if not home and (settings.get("user") or {}).get("manage"):
+        if not home and flag(settings.get("user") or {}, "manage", False, "user"):
             user = settings["user"]
-            home = {"name": user_home(user), "user": user.get("name", "root")}
+            user_name, _ = user_owner(user)
+            home = {"name": user_home(user), "user": user_name}
         if home and home["user"] != "root":
-            path = entry["name"].rstrip("/")
-            home_path = home["name"].rstrip("/")
-            if path == home_path or path.startswith(home_path + "/"):
+            if path_inside(entry["name"], home["name"]):
                 problems.append("{}: install_dir {} is inside the home {} owned by {}".format(
                     instance_name, entry["name"], home["name"], home["user"]))
     if problems:
@@ -658,12 +785,12 @@ def check_svc_root_owned(expanded):
 # {confname}, ~/.ssh/<key>, /etc/nginx/htpasswd/<name>), so each must be one
 # safe path component: no "/", and not "." or "..".
 
-_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_KEY_RE = re.compile(r"[A-Za-z0-9_.-]+")
 
 
 def is_safe_key(key):
     """True for a non-empty [A-Za-z0-9_.-]+ string other than "." and ".."."""
-    return isinstance(key, str) and bool(_KEY_RE.match(key)) and key not in (".", "..")
+    return isinstance(key, str) and bool(_KEY_RE.fullmatch(key)) and key not in (".", "..")
 
 
 def check_map_key(what, key):
@@ -678,6 +805,21 @@ def check_map_key(what, key):
                          "paths: allowed characters are [A-Za-z0-9_.-], not \".\" or \"..\""
                          .format(what, key))
     return key
+
+
+def block_settings(value, where, allowed):
+    """A block's own settings mapping, validated: None -> {}, a non-mapping or
+    a key not in `allowed` raises naming `where` (a typo such as `source_hahs`
+    must fail, not silently drop a setting)."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("{}: must be a mapping, got {!r}".format(where, value))
+    unknown = sorted(str(k) for k in value if k not in allowed)
+    if unknown:
+        raise ValueError("{}: unknown key(s) {} - allowed: {}".format(
+            where, ", ".join(unknown), ", ".join(sorted(allowed))))
+    return value
 
 
 def _check_unknown_keys(what, key, item, allowed):
@@ -722,19 +864,23 @@ def merge_args(*layers):
     """
     non_empty = [layer for layer in layers if layer]
     if any(isinstance(layer, str) for layer in non_empty):
-        return non_empty[-1] if non_empty else []
+        return copy.deepcopy(non_empty[-1]) if non_empty else []
 
     def entries_of(layer):
         if not layer:
             return []
         if isinstance(layer, dict):
             return [("key", key, value) for key, value in layer.items()]
+        if not isinstance(layer, list):
+            raise ValueError("svc.args must be a string, mapping or list, got {!r}".format(layer))
         entries = []
         for entry in layer:
             if isinstance(entry, str):
                 entries.append(("raw", entry, None))
-            else:
+            elif isinstance(entry, dict):
                 entries.extend(("key", key, value) for key, value in entry.items())
+            else:
+                raise ValueError("svc.args entry must be a string or mapping, got {!r}".format(entry))
         return entries
 
     layer_entries = [entries_of(layer) for layer in non_empty]
@@ -742,7 +888,7 @@ def merge_args(*layers):
     for entries in layer_entries:
         keys = [key for kind, key, _ in entries if kind == "key"]
         if len(set(keys)) != len(keys):
-            return non_empty[-1] if non_empty else []
+            return copy.deepcopy(non_empty[-1]) if non_empty else []
 
     order = []
     values = {}
@@ -778,13 +924,17 @@ def join_args(args, prefix="-"):
         return args
     if isinstance(args, dict):
         items = [flag(key, value) for key, value in args.items()]
-    else:
+    elif isinstance(args, list):
         items = []
         for entry in args:
             if isinstance(entry, str):
                 items.append(entry)
-            else:
+            elif isinstance(entry, dict):
                 items.extend(flag(key, value) for key, value in entry.items())
+            else:
+                raise ValueError("svc.args entry must be a string or mapping, got {!r}".format(entry))
+    else:
+        raise ValueError("svc.args must be a string, mapping or list, got {!r}".format(args))
     return " ".join(items)
 
 
@@ -830,3 +980,16 @@ def sources_containing(path, sources):
         if path_inside(path, target):
             found.append(key)
     return sorted(found)
+
+
+def flag(mapping, key, default, where):
+    """mapping[key] when it is a bool, `default` when the key is absent.
+    Anything else raises ValueError("<where>: `<key>` must be true or false
+    (a boolean), got <repr>"). No coercion: a quoted "false" or a {var}
+    placeholder (a string) would otherwise count as true."""
+    if key not in mapping:
+        return default
+    value = mapping[key]
+    if not isinstance(value, bool):
+        raise ValueError("{}: `{}` must be true or false (a boolean), got {!r}".format(where, key, value))
+    return value

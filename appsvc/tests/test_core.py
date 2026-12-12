@@ -3,7 +3,8 @@ from collections import OrderedDict
 import pytest
 
 from appsvc_lib.core import (
-    PILLAR_MISSING,
+    DEFAULT_STAGE,
+    STAGES,
     minion_gate,
     pillar_gate,
     resolve_pillar_refs,
@@ -11,6 +12,7 @@ from appsvc_lib.core import (
     check_dir_isolation,
     check_install_dir_set,
     check_no_install_dir_used,
+    check_stage,
     check_svc_root_owned,
     check_map_key,
     collect_scrape_jobs,
@@ -364,6 +366,65 @@ def test_select_instances_no_match_is_empty():
     assert select_instances(_merged_fixture(), {"name": ["nope*"]}) == set()
 
 
+def test_check_stage_and_layer_keys():
+    assert check_stage(None) == DEFAULT_STAGE == "app"
+    for stage in STAGES:
+        assert check_stage(stage) == stage
+    for bad, match in (
+        ("ops", "unknown stage 'ops'"),
+        ("mon*", "unknown stage"),
+        (123, "unknown stage"),
+        (True, "unknown stage"),
+        ("{pillar:x:stage}", "without \\{pillar:...\\}"),
+        ("{name}", "never expanded"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            check_stage(bad)
+    check_layer_keys({"a": {"stage": "bootstrap"}, "b": {"stage": None}},
+                     {"p": {"stage": "monitoring"}})
+    with pytest.raises(ValueError, match=r"appsvc:instances:a: stage: unknown stage 'nope'"):
+        check_layer_keys({"a": {"stage": "nope"}}, {})
+    with pytest.raises(ValueError, match=r"appsvc:presets:p: stage: unknown stage 'nope'"):
+        check_layer_keys({}, {"p": {"stage": "nope"}})
+
+
+def test_parse_filter_stage_clause():
+    assert parse_filter("stage: bootstrap monitoring; name: vm*") == {
+        "stage": ["bootstrap", "monitoring"],
+        "name": ["vm*"],
+    }
+    with pytest.raises(ValueError, match="stage ops unknown"):
+        parse_filter("stage: ops")
+    with pytest.raises(ValueError, match="stage mon\\* unknown"):
+        parse_filter("stage: mon*")
+    with pytest.raises(ValueError, match="no globs"):
+        parse_filter("stage: ")
+
+
+def test_select_instances_stage_and_boolean_semantics():
+    instances = OrderedDict([
+        ("boot1", {"stage": "bootstrap"}),
+        ("infra1", {"stage": "infra", "preset": "db"}),
+        ("vm_main", {"stage": "monitoring", "preset": "vmserver"}),
+        ("node1", {"stage": "monitoring", "preset": "exporter_node"}),
+        ("shop", {"preset": "shop"}),          # omitted stage -> app
+        ("blog", {"stage": None}),             # null stage -> app
+    ])
+    # stage alone
+    assert select_instances(instances, parse_filter("stage: app")) == {"shop", "blog"}
+    assert select_instances(instances, parse_filter("stage: bootstrap infra")) == {"boot1", "infra1"}
+    # stage AND (name OR preset)
+    assert select_instances(instances, parse_filter("stage: monitoring; name: vm*")) == {"vm_main"}
+    assert select_instances(instances, parse_filter("stage: monitoring; name: boot*; preset: exporter_*")) == {"node1"}
+    assert select_instances(instances, parse_filter("stage: app; name: vm*")) == set()
+    # external effective stages override raw dict (preset-inherited stage)
+    raw = {"vm": {"preset": "vmagent"}, "shop": {}}
+    assert select_instances(raw, parse_filter("stage: monitoring"),
+                            stages={"vm": "monitoring", "shop": "app"}) == {"vm"}
+    assert select_instances(raw, parse_filter("stage: app"),
+                            stages={"vm": "monitoring", "shop": "app"}) == {"shop"}
+
+
 def test_join_args_from_mapping():
     assert join_args({"httpListenAddr": "0.0.0.0:8428", "retentionPeriod": 1}) in (
         "-httpListenAddr=0.0.0.0:8428 -retentionPeriod=1",
@@ -547,12 +608,12 @@ def test_split_dir_perms_strings_unchanged():
 
 
 def test_split_dir_perms_dicts():
-    settings = _site(home=dict(LOCK, name="/var/www/helium"),
+    settings = _site(home=dict(LOCK, name="/var/www/helium", mode="2750"),
                      install_dir={"name": "/var/www/helium/app", "user": "root", "mode": "0755"})
     assert settings["install_dir"] == "/var/www/helium/app"
     assert settings["user"]["home"] == "/var/www/helium"
     assert dir_perms(settings) == {
-        "home": {"name": "/var/www/helium", "user": "helium", "group": "www-data", "mode": "750"},
+        "home": {"name": "/var/www/helium", "user": "helium", "group": "www-data", "mode": "2750"},
         "install_dir": {"name": "/var/www/helium/app", "user": "root", "group": "helium", "mode": "0755"},
     }
 
@@ -577,6 +638,8 @@ def test_install_dir_is_home_shares_home_perms():
     ({"group": "www-data"}, "needs `name`"),
     ({"name": "/x", "mode": 750}, "quoted octal"),
     ({"name": "/x", "mode": "rwx"}, "quoted octal"),
+    ({"name": "/x", "mode": "8750"}, "quoted octal"),
+    ({"name": "/x", "mode": "27500"}, "quoted octal"),
     ({"name": "/x", "recurse": True}, "unknown key"),
     (["/x"], "path string or a mapping"),
 ])
@@ -596,10 +659,13 @@ def test_check_dir_isolation():
     a = _site("a", home=dict(LOCK, name="/var/www/a"))
     b = _site("b", home=dict(LOCK, name="/var/www/b"))
     check_dir_isolation({"a": a, "b": b})
-    # b in www-data could read a's home
+    # b in www-data could read a's home (including setgid 4-digit dir modes)
     b_in = _site("b", home=dict(LOCK, name="/var/www/b"), groups=["www-data"])
     with pytest.raises(ValueError, match="b: user b is in group www-data, which guards a home"):
         check_dir_isolation({"a": a, "b": b_in})
+    a_sgid = _site("a", home=dict(LOCK, name="/var/www/a", mode="2750"))
+    with pytest.raises(ValueError, match="b: user b is in group www-data, which guards a home"):
+        check_dir_isolation({"a": a_sgid, "b": b_in})
     # an unmanaged user's groups are not seen; o+x is not a lock
     check_dir_isolation({"a": _site("a", home={"group": "www-data", "mode": "755"}), "b": b_in})
     # the lock owner in its own guard group is fine (nobody else to protect)
@@ -830,11 +896,11 @@ PILLAR = {"rabbitmq": {"admin": {"name": "root", "password": "p@ss{w}rd ${X} {{y
           "tricky": "a{name}b"}
 
 
-def _lookup(path):
+def _lookup(path, missing):
     value = PILLAR
     for key in path.split(":"):
         if not isinstance(value, dict) or key not in value:
-            return PILLAR_MISSING
+            return missing
         value = value[key]
     return value
 
@@ -983,3 +1049,56 @@ def test_source_containment_normalizes_dot_segments():
     sources = {"app": {"target": "/srv/app"}}
     assert sources_containing("//srv/./app/config/../settings", sources) == ["app"]
     assert sources_containing("/srv/app/../other", sources) == []
+
+
+@pytest.mark.parametrize("value", ["example\n", "exa\nmple", "\n", "example\r\n"])
+def test_whole_string_validators_reject_line_breaks_in_core(value):
+    from appsvc_lib.core import _dir_spec, is_safe_key
+
+    assert is_safe_key("example") and not is_safe_key(value)
+    with pytest.raises(ValueError, match="invalid key"):
+        check_map_key("x", value)
+    assert _dir_spec({"name": "/a", "mode": "750"}, "d", ("name", "mode"))[1] == {"mode": "750"}
+    with pytest.raises(ValueError, match="quoted octal"):
+        _dir_spec({"name": "/a", "mode": "750" + value[-1]}, "d", ("name", "mode"))
+    with pytest.raises(ValueError, match="quoted octal"):
+        _dir_spec({"name": "/a", "mode": "7\n50"}, "d", ("name", "mode"))
+
+
+@pytest.mark.parametrize("install_dir", ["/home//svc/app", "/opt/../home/svc/app", "/home/svc/./app"])
+def test_check_svc_root_owned_normalizes_paths(install_dir):
+    with pytest.raises(ValueError, match="inside the home"):
+        check_svc_root_owned({"a": _svc_site({"name": install_dir, "user": "root", "group": "root"})})
+
+
+def test_dir_perms_normalizes_home_and_install_dir_equality():
+    clash = _site(home={"name": "/var/www/helium", **LOCK},
+                  install_dir={"name": "//var/www/./helium/", "mode": "755"})
+    with pytest.raises(ValueError, match="install_dir is user.home.*mode"):
+        dir_perms(clash)
+
+
+def test_merge_args_fallback_does_not_alias_input():
+    repeated = [{"remoteWrite.url": "a"}, {"remoteWrite.url": "b"}]
+    merged = merge_args([{"httpListenAddr": ":1"}], repeated)
+    merged[0]["remoteWrite.url"] = "mutated"
+    assert repeated[0]["remoteWrite.url"] == "a"
+
+
+def test_pillar_refs_allow_whole_value_bool_outside_vars():
+    result = resolve_pillar_refs(
+        {"logrotate": {"manage": "{pillar:rabbitmq:off}"}}, _lookup)
+    assert result["logrotate"]["manage"] is False
+    with pytest.raises(ValueError, match=r"must be a string or a number, got 'bool'"):
+        resolve_pillar_refs({"config": {"c": {"contents": "x={pillar:rabbitmq:off}"}}}, _lookup)
+    with pytest.raises(ValueError, match=r"must be a string or a number, got 'bool'"):
+        resolve_pillar_refs({"vars": {"v": "{pillar:rabbitmq:off}"}}, _lookup)
+
+
+def test_args_helpers_reject_bad_entry_types():
+    with pytest.raises(ValueError, match="svc.args entry"):
+        merge_args([{"a": 1}], [123])
+    with pytest.raises(ValueError, match="svc.args entry"):
+        join_args([123])
+    with pytest.raises(ValueError, match="svc.args must be"):
+        join_args(123)

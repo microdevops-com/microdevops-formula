@@ -257,7 +257,8 @@ def test_config_require_svc_waits_for_the_selected_fetch(blocks):
     fetch = ("file", "appsvc_binwave_file")
     required = states[("file", "appsvc_binwave_config_config.yaml")][1]
     assert (fetch in states) == (blocks is None)
-    assert required.get("require", []) == ([fetch] if blocks is None else [])
+    expected = [("user", "appsvc_binwave_user"), fetch] if blocks is None else []
+    assert required.get("require", []) == expected
     for key in ("plain", "checked"):
         assert fetch not in states[("file", "appsvc_binwave_config_" + key)][1].get("require", [])
     assert not dangling(states)
@@ -447,7 +448,9 @@ def test_log_dirs_created_if_missing_unless_dirs_declares_them():
     php = dirs["appsvc_app_log_dir_/var/www/helium/crm/log/php"]
     assert php == {"name": "/var/www/helium/crm/log/php", "user": "helium", "group": "helium",
                    "mode": "755", "makedirs": True,
-                   "unless": "test -d /var/www/helium/crm/log/php"}
+                   "unless": "test -d /var/www/helium/crm/log/php",
+                   "require": [("user", "appsvc_app_user"), ("file", "appsvc_app_user_home"),
+                               ("file", "appsvc_app_install_dir")]}
     # each consumer requires the directories of its own logs, not every one
     php_ref, nginx_ref = [("file", state_id) for state_id in dirs]
     assert states[("cmd", "appsvc_app_php_fpm_back_activate")][1]["require"][1:] == [php_ref]
@@ -473,7 +476,9 @@ def test_log_dir_created_under_a_declared_parent_waits_for_it():
     states = _emit_instances(None, [("app", app)])
     dirs = _log_dir_states(states)
     for path in ("/var/www/helium/crm/log/php", "/var/www/helium/crm/log/nginx"):
-        assert dirs["appsvc_app_log_dir_" + path]["require"] == [("file", "appsvc_app_dir_log")]
+        assert dirs["appsvc_app_log_dir_" + path]["require"] == [
+            ("user", "appsvc_app_user"), ("file", "appsvc_app_user_home"),
+            ("file", "appsvc_app_install_dir"), ("file", "appsvc_app_dir_log")]
     assert dangling(states) == []
 
 
@@ -516,10 +521,12 @@ def test_log_dir_in_a_checkout_waits_for_the_clone_and_distro_dirs_are_shared():
     states = _emit_instances(None, [("app", app)])
     dirs = _log_dir_states(states)
     inside = dirs["appsvc_app_log_dir_/var/www/helium/crm/back/var/log"]
-    assert inside["require"] == [("git", "appsvc_app_source_back")]
+    assert inside["require"] == [("user", "appsvc_app_user"), ("file", "appsvc_app_user_home"),
+                                 ("file", "appsvc_app_install_dir"), ("git", "appsvc_app_source_back")]
     # default vhost logs live in /var/log/nginx: create-if-missing leaves it alone
     assert dirs["appsvc_app_log_dir_/var/log/nginx"]["unless"] == "test -d /var/log/nginx"
-    assert "require" not in dirs["appsvc_app_log_dir_/var/log/nginx"]
+    assert dirs["appsvc_app_log_dir_/var/log/nginx"]["require"] == [
+        ("user", "appsvc_app_user"), ("file", "appsvc_app_user_home")]
 
 
 # ── commands run as ───────────────────────────────────────────────────────────
@@ -612,7 +619,9 @@ def test_config_inside_install_dir_waits_for_the_extraction():
     _, inside = states["file", "appsvc_vm_config_inside"]
     _, outside = states["file", "appsvc_vm_config_outside"]
     assert ("cmd", "appsvc_vm_extract") in inside["require"]
-    assert "require" not in outside
+    assert ("file", "appsvc_vm_install_dir") in inside["require"]
+    assert ("user", "appsvc_vm_user") in inside["require"]
+    assert outside["require"] == [("user", "appsvc_vm_user"), ("file", "appsvc_vm_user_home")]
     assert ids.index("appsvc_vm_extract") < ids.index("appsvc_vm_config_inside")
     # config filtered alone: no fetch selected, nothing to wait for
     _, alone = _states(_emit_plan((("vm", instance),), ["config"]))["file", "appsvc_vm_config_inside"]
@@ -649,3 +658,111 @@ def test_filtered_out_user_adds_no_requisites():
     assert "require" not in states[("git", "appsvc_app_source_back")][1]
     assert "require" not in states[("file", "appsvc_app_install_dir")][1]
     assert dangling(states) == []
+
+
+def test_post_commands_wait_for_a_requested_systemd_deletion():
+    # next to a kept unit: its reconcile and the delete
+    app = dict(APP, systemd={"units": {"consumer": APP["systemd"]["units"]["consumer"], "old": {"delete": True}}})
+    states = _emit_instances(None, (("app", app),))
+    _, post = states["cmd", "appsvc_app_cmd_warmup"]
+    assert ("cmd", "appsvc_app_systemd_consumer_reconcile") in post["require"]
+    assert ("cmd", "appsvc_app_systemd_old_delete") in post["require"]
+    assert dangling(states) == []
+    # only a delete: preparation is still required, plus the delete
+    states = _emit_instances(None, (("app", _unitless(systemd={"units": {"old": {"delete": True}}})),))
+    _, post = states["cmd", "appsvc_app_cmd_warmup"]
+    for ref in (("cmd", "appsvc_app_systemd_old_delete"), ("cmd", "appsvc_app_cmd_composer_install"),
+                ("git", "appsvc_app_source_back"), ("user", "appsvc_app_user")):
+        assert ref in post["require"], ref
+    assert dangling(states) == []
+
+
+def test_venv_waits_for_account_dirs_pyenv_and_checkouts_but_not_config():
+    instance = {
+        "install_dir": "/opt/app",
+        "user": {"manage": True, "name": "app", "group": "app"},
+        "dirs": {"data": "/opt/app/data"},
+        "pyenv": {"versions": ["3.12.3"]},
+        "sources": {"back": {"git": "git@gitlab.example.com:g/back.git", "target": "/opt/app/back"}},
+        "config": {"env": {"name": "/opt/app/.env", "contents": "A=1\n"}},
+        "venv": {"manage": True, "dir": "/opt/app/venv", "requirements_files": ["/opt/app/back/requirements.txt"]},
+    }
+    states = _emit_instances(None, [("app", instance)])
+    require = states["cmd", "appsvc_app_venv"][1]["require"]
+    for ref in (("user", "appsvc_app_user"), ("file", "appsvc_app_install_dir"),
+                ("file", "appsvc_app_dir_data"), ("git", "appsvc_app_source_back"),
+                ("git", "appsvc_app_pyenv_repo")):
+        assert ref in require, ref
+    assert any(ref[1].startswith("appsvc_app_pyenv_install_") for ref in require)
+    assert ("file", "appsvc_app_config_env") not in require
+    assert len(require) == len(set(require))
+    assert dangling(states) == []
+
+
+def test_venv_alone_still_renders_without_its_producers():
+    instance = {"install_dir": "/opt/app", "user": {"manage": True, "name": "app", "group": "app"},
+                "dirs": {"data": "/opt/app/data"}, "pyenv": {"versions": ["3.12.3"]},
+                "sources": {"back": {"git": "git@gitlab.example.com:g/back.git", "target": "/opt/app/back"}},
+                "venv": {"manage": True, "dir": "/opt/app/venv", "requirements": ["x"]}}
+    states = _emit_instances({"venv"}, [("app", instance)])
+    assert states["cmd", "appsvc_app_venv"][1]["require"] == [
+        ("pkg", "appsvc_app_pkgs"), ("file", "appsvc_app_requirements")]       # its own only
+    assert "require" not in states["file", "appsvc_app_requirements"][1]
+    assert dangling(states) == []
+
+
+def test_downstream_blocks_wait_for_account_and_install_dir():
+    instance = dict(
+        APP,
+        dirs={**APP["dirs"], "conf": "/var/www/helium/crm/conf"},
+        config={
+            **APP["config"],
+            "in_dir": {"name": "/var/www/helium/crm/conf/app.yaml", "contents": "a: 1\n"},
+            "outside": {"name": "/etc/helium/app.yaml", "contents": "a: 1\n"},
+        },
+        cron={
+            "own": {"schedule": "0 * * * *", "cmd": "/bin/true"},
+            "as_root": {"schedule": "0 * * * *", "cmd": "/bin/true", "user": "root"},
+        },
+        systemd={"units": {"user_svc": {"scope": "user",
+                                        "Service": {"ExecStart": "/bin/true"},
+                                        "Install": {"WantedBy": "default.target"}}}},
+        venv={"manage": True, "dir": "/var/www/helium/crm/venv", "requirements": ["click"]},
+    )
+    states = _emit_instances(None, [("app", instance)])
+    account = [("user", "appsvc_app_user"), ("file", "appsvc_app_user_home")]
+    install = ("file", "appsvc_app_install_dir")
+
+    # config: account always; install_dir & parent dir only when inside them
+    assert states["file", "appsvc_app_config_outside"][1]["require"] == account
+    assert states["file", "appsvc_app_config_in_dir"][1]["require"] == (
+        account + [install, ("file", "appsvc_app_dir_conf")])
+    # tools, shell_env, cron (for instance user only), user-scope systemd unit
+    assert states["file", "appsvc_app_tool_composer"][1]["require"] == account
+    assert states["file", "appsvc_app_env_sh"][1]["require"] == account
+    assert states["file", "appsvc_app_env_sh_profile"][1]["require"] == account
+    assert states["cron", "appsvc_app_cron_own"][1]["require"] == account
+    assert "require" not in states["cron", "appsvc_app_cron_as_root"][1]
+    assert states["file", "appsvc_app_systemd_user_svc_unit"][1]["require"] == account
+    # inline venv requirements file waits for install_dir
+    assert states["file", "appsvc_app_requirements"][1]["require"] == [install]
+    assert dangling(states) == []
+
+    # Filtering out user & install_dir leaves no dangling requisites
+    filtered = _emit_instances({"config", "tools", "shell_env", "cron", "systemd", "venv"},
+                               [("app", instance)])
+    assert "require" not in filtered["file", "appsvc_app_config_outside"][1]
+    assert "require" not in filtered["file", "appsvc_app_tool_composer"][1]
+    assert "require" not in filtered["file", "appsvc_app_env_sh"][1]
+    assert "require" not in filtered["cron", "appsvc_app_cron_own"][1]
+    assert "require" not in filtered["file", "appsvc_app_systemd_user_svc_unit"][1]
+    assert "require" not in filtered["file", "appsvc_app_requirements"][1]
+    assert dangling(filtered) == []
+
+
+def test_secret_bearing_presets_harden_config_defaults():
+    vmauth = _yaml("presets/vmauth.yaml")["config"]["auth.config.yml"]
+    assert vmauth["mode"] == "600"
+    assert vmauth["show_changes"] is False
+    redis_check = _yaml("presets/redis_check.yaml")["config"]["redis_check.yaml"]
+    assert redis_check["show_changes"] is False
