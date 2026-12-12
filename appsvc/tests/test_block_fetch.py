@@ -1,3 +1,4 @@
+import re
 import pytest
 
 from appsvc_blocks.fetch import archive_path, chain_check_command, chain_guard, fetch_kind, fetch_source, run_as_user, tar_extract_command
@@ -140,8 +141,10 @@ def test_archive_guard_gates_extract_move_and_executable():
     states = _plan({}, require=[("file", "t_install_dir")])
     guard = states["t_root_chain"]
     assert guard["require"] == [("file", "t_install_dir")]
-    assert guard["onlyif"] == [chain_check_command(["/opt/t"])]
+    # The download's cache dir and the move target are root writes too
+    assert guard["onlyif"] == [chain_check_command(["/opt/t", "/var/cache/salt/appsvc/t/t"])]
     assert guard["shell"] == "/bin/bash" and guard["name"].endswith("exit 1")
+    assert states["t_archive"]["require"] == [("cmd", "t_root_chain")]
     assert ("cmd", "t_root_chain") in states["t_extract"]["require"]
     # move and the executable follow the extract, which waits for the guard
     assert states["t_move"]["require"] == [("cmd", "t_extract")]
@@ -193,3 +196,58 @@ def test_guard_is_never_returned_as_a_restart_trigger():
     refs, _ = fetch_source(plan, ["t"], {"type": "t", "install_dir": "/opt/t", "user": {"name": "root"},
                                       "svc": {"source": "https://x/a.tar.gz", "executable": False}})
     assert ("cmd", "t_root_chain") not in refs and refs == [("file", "t_archive")]
+
+
+def test_archive_guard_covers_a_move_target_outside_install_dir():
+    states = _plan({"move": {"src": "/opt/t/a", "dst": "/usr/local/bin/a"}})
+    assert states["t_root_chain"]["onlyif"] == [
+        chain_check_command(["/opt/t", "/var/cache/salt/appsvc/t/t", "/usr/local/bin"])]
+
+
+@pytest.mark.parametrize("data_dir", ["/opt/t", "/opt", "/opt/t/"])
+def test_data_dirs_must_not_contain_the_program_files(data_dir):
+    # Recursive ownership would hand install_dir to the service user.
+    with pytest.raises(ValueError, match="svc.data_dirs: .* contains the root-owned program files at /opt/t"):
+        _plan({"data_dirs": [data_dir]})
+    _plan({"data_dirs": ["/opt/t/data"]})
+
+
+def test_data_dirs_must_not_contain_a_file_kind_target():
+    with pytest.raises(ValueError, match="contains the root-owned program files at /opt/t/bin/a.py"):
+        fetch_source(Plan(), ["t"], {"type": "t", "install_dir": "/opt/t", "user": {"name": "root"},
+                                     "svc": {"kind": "file", "source": "salt://x/a.py",
+                                             "target": "/opt/t/bin/a.py", "data_dirs": ["/opt/t/bin"]}})
+
+
+@pytest.mark.parametrize("svc, words", [
+    ({"exec": "/home/t/venv/bin/python /opt/t/a"}, "(exec's first word)"),
+    ({"executable": "/usr/local/bin/a"}, "is outside install_dir"),
+    ({"executable": "bin/a"}, "is outside install_dir"),
+    ({"executable": "/opt/t/../x"}, "is outside install_dir"),
+])
+def test_executable_outside_install_dir_fails_the_render(svc, words):
+    # Root sets the owner and mode of `executable`.
+    with pytest.raises(ValueError, match=r"svc.executable .*{}.*set svc.executable: false".format(re.escape(words))):
+        _plan(svc)
+
+
+def test_executable_false_or_inside_install_dir_renders():
+    states = _plan({"exec": "/home/t/venv/bin/python /opt/t/a", "executable": False})
+    assert "t_executable" not in states
+    assert _plan({"executable": "/opt/t/b"})["t_executable"]["name"] == "/opt/t/b"
+
+
+@pytest.mark.parametrize("extra", [{"mode": "750"}, {"target": "/opt/t/bin"}])
+def test_archive_rejects_file_only_keys(extra):
+    with pytest.raises(ValueError, match=r"only applies to kind: file"):
+        _plan(extra)
+
+
+def test_archive_rejects_missing_source_and_incomplete_move():
+    with pytest.raises(ValueError, match="svc.source is empty"):
+        fetch_source(Plan(), ["t"], {"type": "t", "install_dir": "/opt/t", "user": {"name": "root"},
+                                     "svc": {"tar": {}}})
+    with pytest.raises(ValueError, match="svc.move.dst"):
+        _plan({"move": {"src": "/opt/t/a"}})
+    with pytest.raises(ValueError, match="svc.move.src"):
+        _plan({"move": {"dst": "/opt/t/b"}})

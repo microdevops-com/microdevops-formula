@@ -22,15 +22,16 @@ multi-runtime app as one unit; `app.*`'s one-type-per-app shape can't.
 - Every multi-valued app key is a **keyed map**, not a list (php pools, nginx
   vhosts, git sources, tools, cron): `merge` replaces lists wholesale, so only
   maps let a preset ship a default the pillar tweaks.
-- **Portable:** no includes of / dependencies on other formulas in this repo.
+- **Portable:** no includes of / dependencies on other formulas.
   Installing nginx, php-fpm, docker is their own states' job; external
   contracts (the acme formula's `acme_local.sh` path) are documented, not imported.
 - php-fpm: appsvc manages **pools only**, never PHP installation. Reload
-  `php{ver}-fpm` strictly `onchanges` of the pool file (`app.php-fpm` reloads
-  on every apply, which is why pillars there set `reload: False`).
+  `php{ver}-fpm` only on pool changes (superseded in detail by ADR 0025:
+  staged write + `appsvc-activate` test/reload/rollback).
 - pyenv/nvm: per-user when `user.name` isn't root, global when it is.
-- composer etc.: a generic `tools:` map of single-file downloads (reusing
-  fetch's `kind: file`), not per-tool blocks.
+- composer etc.: a generic `tools:` map of single-file downloads (implemented
+  in `lib/runtimes.py` and `blocks/tools.py`, owned by the instance user), not
+  per-tool blocks.
 - Queue workers stay under supervisor (dozens of processes, numprocs).
   Superseded in part (0.2): an instance may run a few systemd units
   (`systemd.units`, e.g. a main daemon + a consumer); large numproc worker

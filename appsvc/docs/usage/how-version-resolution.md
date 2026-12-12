@@ -30,16 +30,32 @@ else ([placeholders.md](placeholders.md)).
 
 ## When the lookup runs
 
-Only for instances selected by `appsvc:filter` (all when there is none,
-[readme.md](readme.md#gating--targeting)). An unselected instance is still
-merged and expanded, but keeps its unresolved `{version}` / `{tag}`: a
-scrape job it contributes to another instance shows them unresolved until a
-full apply ([how-scrape-collection.md](how-scrape-collection.md)).
+Every instance is merged and expanded on every apply, but only some are
+looked up ([readme.md](readme.md#gating--targeting) for the filter). Take an
+exporter with `svc.version: latest` (the latest release is `v1.9.0`) and one
+pinned to `v1.8.0`:
+
+| Run | Lookup | `{version}` of the `latest` one | of the pinned one |
+|---|---|---|---|
+| no filter, or the instance is selected and the block clause names `svc` (or there is none) | yes | `v1.9.0` | `v1.8.0` |
+| the instance is not selected by `name:` / `preset:` | no | the text `latest` | `v1.8.0` |
+| the instance is selected, the block clause leaves out `svc` | no | left literal; the render fails if any block of the instance uses it ([ADR 0006](../decisions/0006-filter-gates-resolution-and-dispatch.md)) | `v1.8.0` |
+
+An unselected instance runs no blocks, so its values matter only where
+another instance reads them: a scrape job it contributes to a selected
+vmagent carries `latest` until a full apply
+([how-scrape-collection.md](how-scrape-collection.md)).
+
+`grafana` looks up pinned versions too (it fills `svc.source`): unselected,
+`svc.source` and `{svc_target}` stay empty; with the block clause leaving out
+`svc`, the render fails if any block of the instance uses `{svc_target}`.
 
 ## Rate limits and the cache
 
-Responses are cached on the render host under `{cache_dir}/resolve/` for
-`resolve_cache_ttl` seconds (`defaults.yaml`: 1 hour; `0` disables), so a
+Responses are cached on the render host under `<cache_dir>/resolve/` (using
+`defaults.yaml`'s `cache_dir`, `/var/cache/salt/appsvc`; not an instance
+placeholder) for `resolve_cache_ttl` seconds (`defaults.yaml`: 1 hour; `0`
+disables), so a
 highstate over many minions makes one request per URL and resolves `latest`
 to one version. A failed refresh serves the last known value instead of
 failing the render.

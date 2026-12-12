@@ -4,6 +4,7 @@
 # Same archive family as vmagent, but with vmauth-specific binary and config.
 
 type: vmauth
+stage: monitoring
 # Program files are root-owned and so is every directory above them (ADR 0023):
 # the service user must not be able to replace what root installs or runs.
 install_dir:
@@ -45,6 +46,8 @@ svc:
 config:
   auth.config.yml:
     name: "{install_dir}/{confname}"
+    mode: "600"
+    show_changes: false
     contents:
       users: []
 
@@ -77,6 +80,7 @@ systemd:
 #       preset: vmauth
 #       config:
 #         auth.config.yml:
+#           show_changes: false     # holds passwords: no diff in salt's output
 #           contents:
 #             users:
 #               - username: grafana

@@ -10,7 +10,9 @@ The `<prefix>_venv` state runs the `appsvc_venv` script
 (`files/scripts/appsvc_venv`, run from `salt://` by `cmd.script` like
 `appsvc-unit`), which compares the venv's interpreter and a stamp inside
 `venv.dir` with a sha256 digest of the inputs (interpreter version, pip
-options and each requirements file) on the minion at runtime. It reports no
+options and each requirements file, plus the local files those pull in with
+`-r`/`-c`, recursively; an include through an environment variable fails) on
+the minion at runtime. It reports no
 change when current, otherwise rebuilds and says why (`new venv`, `interpreter
 … -> …`, `requirements or pip options changed`, `no stamp`). The stamp is
 removed first and written only after a successful install, so a failed run
@@ -26,7 +28,9 @@ service-writable data.
 
 ## Which Python
 
-The `appsvc_venv` and `appsvc_unit` helpers run with the target's Salt interpreter,
+The target helpers (`appsvc_venv`, `appsvc_unit`, `appsvc_activate`,
+`appsvc_acme`, `appsvc_docker`, `appsvc_rabbitmq`) all run with the target's
+Salt interpreter,
 identified by the `pythonexecutable` grain. Salt renders its path into the
 helpers' shebangs, so the path must be free of whitespace. To run a helper
 from a checkout, invoke it with `python3`.

@@ -2,7 +2,8 @@
 
 - Status: accepted, 2026-12-05
 - Where: `files/scripts/appsvc_activate/appsvc_activate.py`, `blocks/script.py` (`activate_staged`), `blocks/nginx_vhost.py`, `blocks/php_fpm.py`
-- Fixes: item 5 of `codex-codecheck.md`
+- Fixes: a finding of an earlier external review, not kept in the repo; the
+  defect is described under Context
 
 ## Context
 
@@ -90,3 +91,22 @@ file goes live and is validated, nothing is reloaded (as before).
 - Breaking for outside requisites on the removed state ids (see CHANGELOG).
 - The pattern is reusable by other config blocks (`activate_staged`).
 - Removing a vhost or pool from pillar still leaves its files (out of scope).
+
+## Amendment (2026-12-10): a persistent activation record
+
+Review #1 (H6, M13) found two ways live == staged was not proof of a
+finished activation: a run killed (or a host restart) between the live write
+and the reload, and a pool whose `reload: false` became `true` (bytes
+unchanged, the real reload never ran). The helper now keeps one record per
+live file in `/var/lib/appsvc/activate/` (persistent, unlike `/run`):
+`pending` before the first write, `{sha256, reload}` after the reload, kept
+pending on any failure. Up to date needs equal bytes *and* a done record for
+those bytes with this reload command.
+
+- A missing record (the first run of this version) is written as done
+  without a reload: an upgrade must not reload every site and pool. The
+  narrow cost: a pool switched `reload: false` -> `true` in the same apply as
+  the upgrade is not reloaded.
+- Rejected: a marker next to the live file (`pool.d` and `sites-available`
+  are read by the daemons' include globs and by operators); a record in
+  `/run` (lost on exactly the restart H6 is about).

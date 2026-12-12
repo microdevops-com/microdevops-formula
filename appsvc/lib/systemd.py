@@ -2,7 +2,7 @@
 
 Systemd units (`systemd.units` planning, unit-name checks).
 
-Pure Python, no Salt imports: init.sls and the blocks import it with
+Pure Python, no Salt imports: formula modules import it with
 `from salt://appsvc/lib/systemd.py import ...` (one line per import - that is all
 the pyobjects renderer parses), and tests load it through tests/conftest.py.
 """
@@ -10,7 +10,7 @@ the pyobjects renderer parses), and tests load it through tests/conftest.py.
 import fnmatch
 import re
 
-from salt://appsvc/lib/core.py import _check_unknown_keys, check_map_key, deep_format, merge, user_home
+from salt://appsvc/lib/core.py import _check_unknown_keys, block_settings, check_map_key, deep_format, flag, merge, user_home
 
 
 # ── systemd units ────────────────────────────────────────────────────────────
@@ -26,7 +26,7 @@ SYSTEMD_DEFAULTS_KEYS = ("name", "scope", "settle") + SYSTEMD_SECTIONS
 SYSTEMD_UNIT_KEYS = ("name", "scope", "delete", "settle") + SYSTEMD_SECTIONS
 SYSTEMD_UNIT_DIR = "/etc/systemd/system"
 SYSTEMD_SCOPES = ("system", "user")
-_UNIT_NAME_RE = re.compile(r"^[A-Za-z0-9:_.-]+$")
+_UNIT_NAME_RE = re.compile(r"[A-Za-z0-9:_.-]+")
 _OTHER_UNIT_SUFFIXES = (".socket", ".timer", ".target", ".path", ".mount", ".automount",
                         ".swap", ".slice", ".scope", ".device")
 # A file in /etc/systemd/system overrides the packaged unit of the same name in
@@ -65,17 +65,12 @@ def systemd_plan(systemd, instance_name, user=None):
 
     Old-shape keys (systemd.Unit/Service/Install/unit) are reported by
     compat.py before this runs; here they are just unknown keys."""
-    systemd = systemd or {}
-    if not isinstance(systemd, dict):
-        raise ValueError("systemd must be a mapping, got {!r}".format(systemd))
-    _check_unknown_keys("instance {}".format(instance_name), "systemd", systemd, SYSTEMD_KEYS)
-    if not systemd.get("manage", True):
+    systemd = block_settings(systemd, "instance {}: systemd".format(instance_name), SYSTEMD_KEYS)
+    if not flag(systemd, "manage", True, "instance {}: systemd".format(instance_name)):
         return []
-    defaults = systemd.get("defaults") or {}
-    if not isinstance(defaults, dict):
-        raise ValueError("systemd.defaults must be a mapping, got {!r}".format(defaults))
-    _check_unknown_keys("systemd", "defaults", defaults, SYSTEMD_DEFAULTS_KEYS)
-    units = systemd.get("units") or {}
+    defaults = block_settings(systemd.get("defaults"), "systemd:defaults", SYSTEMD_DEFAULTS_KEYS)
+    units = systemd.get("units")
+    units = {} if units is None else units
     if not isinstance(units, dict):
         raise ValueError("systemd.units must be a keyed map, got {!r}".format(units))
 
@@ -83,13 +78,11 @@ def systemd_plan(systemd, instance_name, user=None):
     for key, unit in units.items():
         check_map_key("systemd.units", key)
         where = "instance {}: systemd.units.{}".format(instance_name, key)
-        unit = unit or {}
+        unit = {} if unit is None else unit
         if not isinstance(unit, dict):
             raise ValueError("{}: must be a mapping, got {!r}".format(where, unit))
         _check_unknown_keys("systemd.units", key, unit, SYSTEMD_UNIT_KEYS)
-        delete = unit.get("delete", False)
-        if not isinstance(delete, bool):
-            raise ValueError("{}: `delete` must be true or false, got {!r}".format(where, delete))
+        delete = flag(unit, "delete", False, where)
         merged = merge(defaults, unit)
         settle = merged.get("settle", 5)
         if isinstance(settle, bool) or not isinstance(settle, (int, float)) or not 0 <= settle <= 300:
@@ -115,24 +108,33 @@ def systemd_plan(systemd, instance_name, user=None):
             if not isinstance(value, dict):
                 raise ValueError("{}: {} must be a mapping, got {!r}".format(where, section, value))
             sections[section] = deep_format(value, {"unit": key, "unit_name": name})
-        if scope == "user":
-            service = sections.get("Service") or {}
-            for forbidden in ("User", "Group"):
-                if forbidden in service:
-                    raise ValueError("{}: Service.{} is meaningless in a user manager - remove it "
-                                     "(scope: user runs as the instance user)".format(where, forbidden))
-            wanted = (sections.get("Install") or {}).get("WantedBy")
-            if "multi-user.target" in (wanted if isinstance(wanted, (list, tuple)) else [wanted]):
-                raise ValueError("{}: Install.WantedBy multi-user.target does not exist in a user manager - "
-                                 "set Install.WantedBy: default.target (e.g. in systemd.defaults of a "
-                                 "user-scope preset)".format(where))
         if not delete:
+            if scope == "user":
+                service = sections.get("Service") or {}
+                for forbidden in ("User", "Group"):
+                    if forbidden in service:
+                        raise ValueError("{}: Service.{} is meaningless in a user manager - remove it "
+                                         "(scope: user runs as the instance user)".format(where, forbidden))
+                wanted = (sections.get("Install") or {}).get("WantedBy")
+                if "multi-user.target" in (wanted if isinstance(wanted, (list, tuple)) else [wanted]):
+                    raise ValueError("{}: Install.WantedBy multi-user.target does not exist in a user manager - "
+                                     "set Install.WantedBy: default.target (e.g. in systemd.defaults of a "
+                                     "user-scope preset)".format(where))
             exec_start = (sections.get("Service") or {}).get("ExecStart")
             if isinstance(exec_start, (list, tuple)):
                 exec_start = " ".join(str(e) for e in exec_start)
             if not exec_start or not str(exec_start).strip():
                 raise ValueError("{}: Service.ExecStart is missing/empty - set it, mark the unit "
                                  "`delete: true`, or set systemd.manage: false".format(where))
+            # appsvc-unit starts any unit that isn't active: a oneshot that
+            # exits (no RemainAfterExit) would run again on every apply.
+            service = sections.get("Service") or {}
+            remain = service.get("RemainAfterExit")
+            if str(service.get("Type", "")).strip() == "oneshot" and not (
+                    remain is True or str(remain).strip().lower() in ("yes", "true", "on", "1")):
+                raise ValueError("{}: Service.Type oneshot needs Service.RemainAfterExit: \"yes\" - "
+                                 "without it the unit is inactive after its run and every apply "
+                                 "would start (run) it again".format(where))
         unit_dir = "{}/.config/systemd/user".format(user_home(user)) if scope == "user" else SYSTEMD_UNIT_DIR
         result.append({"key": key, "name": name, "scope": scope, "user": user_name, "delete": delete,
                        "settle": settle, "sections": sections, "path": "{}/{}.service".format(unit_dir, name)})

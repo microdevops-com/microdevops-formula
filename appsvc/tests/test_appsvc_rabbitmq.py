@@ -282,11 +282,13 @@ def test_names_are_one_encoded_path_segment(broker):
     assert broker.writes[-1][1] == "/api/permissions/%2F/a%20b%2Fc%25d"
 
 
-def test_dry_run_reports_the_same_and_writes_nothing(broker):
+def test_dry_run_reports_planned_changes_and_writes_nothing(broker):
     dry = run(full(broker), "--dry-run")
     assert broker.writes == []
-    assert report(dry) == (True, ["vhost app_jobs created", "user app created", "permission app@app_jobs set"])
-    assert report(run(full(broker))) == report(dry)
+    assert report(dry) == (True, ["would: vhost app_jobs created", "would: user app created",
+                                  "would: permission app@app_jobs set"])
+    changed, applied = report(run(full(broker)))
+    assert changed is True and applied == [c.removeprefix("would: ") for c in report(dry)[1]]
 
 
 def test_dry_run_on_a_converged_broker_is_clean(broker):

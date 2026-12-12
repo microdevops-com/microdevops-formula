@@ -3,7 +3,7 @@
 The `svc` path: the fetch target path and "latest" version resolution
 (GitHub/Grafana resolvers, resolve cache) - the only module that talks to the network.
 
-Pure Python, no Salt imports: init.sls and the blocks import it with
+Pure Python, no Salt imports: formula modules import it with
 `from salt://appsvc/lib/release.py import ...` (one line per import - that is all
 the pyobjects renderer parses), and tests load it through tests/conftest.py.
 """
@@ -12,6 +12,7 @@ import fcntl
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -100,15 +101,24 @@ def _cache_path(cache_dir, url):
 
 
 def _read_cache_entry(path):
+    """The cache entry at `path`, or None when it is missing, unreadable or
+    not shaped {"at": <finite number>, "data": ...}. None is a miss: fetch, and
+    never a stale fallback."""
     try:
         with open(path, "r") as handle:
-            return json.load(handle)
+            entry = json.load(handle)
     except (IOError, OSError, ValueError):
         return None
+    if not isinstance(entry, dict) or "data" not in entry:
+        return None
+    at = entry.get("at")
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
+        return None
+    return entry
 
 
 def _cache_fresh(entry, ttl):
-    return isinstance(entry, dict) and (time.time() - entry.get("at", 0)) < ttl
+    return entry is not None and (time.time() - entry["at"]) < ttl
 
 
 def _atomic_write_json(path, payload):
@@ -162,7 +172,7 @@ def cached_get_json(url, cache_dir, ttl, timeout=10, headers=None):
         return entry["data"]
 
     with _file_lock(path + ".lock"):
-        entry = _read_cache_entry(path)  # double-check under lock
+        entry = _read_cache_entry(path)
         if _cache_fresh(entry, ttl):
             return entry["data"]
         try:
@@ -257,7 +267,8 @@ def github_versionsort_latest(svc, context=None):
 
     context = context or {}
     headers = _github_headers(context)
-    template = GITHUB_RELEASES_LIST_URL.replace("{repo}", repo_from_source(svc["source"]))
+    repo = repo_from_source(svc["source"])
+    template = GITHUB_RELEASES_LIST_URL.replace("{repo}", repo)
     candidates = []
     page = 1
     while True:
@@ -266,7 +277,7 @@ def github_versionsort_latest(svc, context=None):
             if release.get("draft") or release.get("prerelease"):
                 continue
             tag = latest_from_release(release)
-            key = _version_key(tag)
+            key = _version_key(tag, strip=())
             if key is not None:
                 candidates.append((key, tag))
         if len(releases) < 100:
@@ -274,7 +285,7 @@ def github_versionsort_latest(svc, context=None):
         page += 1
 
     if not candidates:
-        raise RuntimeError("no version-like GitHub releases found for {}".format(repo_from_source(svc["source"])))
+        raise RuntimeError("no version-like GitHub releases found for {}".format(repo))
     return {"version": max(candidates, key=lambda item: item[0])[1]}
 
 
@@ -413,18 +424,18 @@ def expand_release_phase(settings, identity, context=None, defer_latest=False):
 def check_release_deferred(settings, instance_name):
     """Raise if expanded `settings` still hold a release placeholder outside
     the vars and the fetch-only svc keys: expand_release_phase deferred a
-    `latest` lookup, and a block that runs would render it unresolved."""
+    `latest` lookup (or build_plan left {svc_target} of a resolver-filled
+    source literal), and a block would render it unresolved."""
     found = []
     for key, value in settings.items():
         if key == VARS_KEY:
             continue
         if key == "svc" and isinstance(value, dict):
             value = {k: v for k, v in value.items() if k not in FETCH_ONLY_SVC_KEYS}
-        found += placeholder_paths(value, RELEASE_PLACEHOLDERS, key)
+        found += placeholder_paths(value, RELEASE_PLACEHOLDERS + ("svc_target",), key)
     if found:
         raise ValueError(
-            "appsvc:instances:{}: svc.version is latest and the block filter leaves out svc, so the "
-            "release is not resolved, but {} use{} a release placeholder ({}) - add svc to the "
-            "filter's block clause".format(
+            "appsvc:instances:{}: the block filter leaves out svc, so the release is not resolved, "
+            "but {} use{} a release placeholder ({}) - add svc to the filter's block clause".format(
                 instance_name, ", ".join(found), "s" if len(found) == 1 else "",
-                ", ".join("{" + name + "}" for name in RELEASE_PLACEHOLDERS)))
+                ", ".join("{" + name + "}" for name in RELEASE_PLACEHOLDERS + ("svc_target",))))

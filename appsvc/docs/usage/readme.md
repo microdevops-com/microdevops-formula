@@ -44,8 +44,12 @@ How appsvc does things that plain Salt states don't:
 ## Applying
 
 ```bash
-salt '<minion>' state.apply appsvc test=True     # what would change
-salt '<minion>' state.apply appsvc
+salt '<minion>' state.apply appsvc test=True     # what would change (all stages)
+salt '<minion>' state.apply appsvc               # every stage on this minion
+salt '<minion>' state.apply appsvc.app           # only `app` stage (default stage)
+salt '<minion>' state.apply appsvc.monitoring    # only `monitoring` stage
+salt '<minion>' state.apply appsvc.infra         # only `infra` stage
+salt '<minion>' state.apply appsvc.bootstrap     # only `bootstrap` stage
 ```
 
 Pillar lives under `appsvc:`; each `appsvc:instances:<name>` is one instance
@@ -57,6 +61,7 @@ Which instances, blocks and entries an apply touches.
 
 | Key | Where | Decides | Typical use |
 |---|---|---|---|
+| `stage` | instance or preset | which stage entrypoint / `stage:` filter selects the instance | separate `bootstrap`, `infra`, `monitoring`, `app` applies |
 | `filter` | `appsvc:filter`, usually on the CLI | which instances and blocks this apply runs | deploy one app, or only its cron |
 | `when_pillar` | instance or preset | whether the instance exists on this minion | an instance that needs another formula's pillar |
 | `only_on_minion` | instance or preset | which minion the instance belongs to | one project split over a web and a db host |
@@ -65,16 +70,47 @@ Which instances, blocks and entries an apply touches.
 | `ci_deploy_docker_full` | `appsvc:`, on the CLI | a normal apply that also deploys `ci_deploy_only` containers | back to the pillar baseline after CI deploys |
 | `_ci_deploy_docker_v1` | `appsvc:`, written by CI | deploy one container with CI's image, nothing else | a CI deploy job |
 
+### `stage` and `appsvc.<stage>`
+
+`stage: <name>`, on an instance or its preset, classifies the instance into one
+of four fixed stages: `bootstrap`, `infra`, `monitoring`, `app` (default `app`).
+Bundled monitoring presets (`vm*`, `vl*`, `vmauth`, `grafana`, `exporter_*`,
+`redis_check`, `rabbitmq_check`) ship with `stage: monitoring`; an instance (or
+`appsvc:presets:<name>`) overrides it, and `stage: null` resets it to `app`.
+Must be literal (no `{pillar:...}`, no `{placeholders}`).
+
+- Plain `state.apply appsvc` applies **every** stage (full host convergence /
+  highstate).
+- `state.apply appsvc.app`, `appsvc.monitoring`, `appsvc.infra`, and
+  `appsvc.bootstrap` apply only that stage. They can be combined in one Salt
+  run (`state.apply appsvc.bootstrap,appsvc.app` or in `top.sls`) and narrowed
+  further with `appsvc:filter` (`name:`, `preset:`, `block:`). Combining
+  `appsvc.<stage>` with a `stage:` clause in `appsvc:filter` or with
+  `_ci_deploy_docker_v1` fails the render.
+- A stage with no instances on the minion applies one no-op state
+  (`appsvc_stage_<stage>_empty`), so the run succeeds; Salt treats an SLS with
+  no states as a failure.
+- Unselected stages still run through Pass 1 (merge, expand, host-wide
+  collision checks and `scrape_collect`), so applying `appsvc.monitoring` still
+  gathers `scrape` jobs from `app` instances.
+
+Why: [ADR 0031](../decisions/0031-stages-and-stage-entrypoints.md).
+
 ### `filter`
 
 ```bash
+salt '<minion>' state.apply appsvc pillar='{appsvc: {filter: "stage: monitoring; name: vm* *gra*"}}'
 salt '<minion>' state.apply appsvc pillar='{appsvc: {filter: "name: vm* *gra*; preset: exporter*"}}'
 salt '<minion>' state.apply appsvc pillar='{appsvc: {filter: "name: mt-argon; block: cron"}}'
 salt '<minion>' state.apply appsvc pillar='{appsvc: {filter: "block: cron nginx"}}'
 ```
 
-Semicolon-separated clauses:
+Semicolon-separated clauses, combined as `stage AND (name OR preset) AND block`
+(each omitted axis matches all):
 
+- `stage: <names>` narrows to those exact stages (`bootstrap`, `infra`,
+  `monitoring`, `app`; union within the clause, no globs). Anything else fails
+  the render.
 - `name: <globs>` and `preset: <globs>` select instances; a union: an
   instance matching any clause is in.
 - `block: <names>` runs only those blocks for the selected instances. Names
@@ -87,8 +123,9 @@ Every instance is still merged and expanded, selected or not, so a selected
 vmagent gathers any producer's scrape jobs and name checks see every
 instance; only version resolution and the states are limited to the
 selection. A `block:` clause without `svc` skips the `latest` lookup
-altogether; if a block that runs then uses `{version}`, `{tag}` & co. of an
-unresolved `latest`, the render fails and asks you to add `svc` to the
+altogether. If any block of the instance then uses `{version}`, `{tag}` &
+co. of an unresolved `latest` (in its settings, whether that block runs in
+this apply or not), the render fails and asks you to add `svc` to the
 clause ([ADR 0006](../decisions/0006-filter-gates-resolution-and-dispatch.md)). It's manual scoping, not change detection: a new exporter's job
 reaches vmagent only when vmagent is in the apply too.
 
@@ -212,7 +249,9 @@ then the instance's ([placeholders.md](placeholders.md#your-own-vars)).
 
 ## Dispatch order
 
-Per instance, blocks run in this order:
+The `rabbitmq` block merges endpoints across all selected instances and runs
+first (before per-instance blocks). Then, per instance, blocks run in this
+order:
 
 `user_ssh` -> `install_dir` -> `dirs` -> `pyenv` -> `nvm` -> `tools` ->
 `env_sh` -> `sources` -> `fetch` -> `config_file` -> `venv` -> log dirs ->
@@ -252,12 +291,13 @@ reuses a password another formula's pillar already holds.
 - References anywhere in the merged settings, `vars` included, resolve
   against the full pillar before any other placeholder.
 - A string that is exactly one reference takes the value's type (a port
-  stays a number).
+  stays a number; outside `vars`, a boolean stays a bool).
 - The render fails if the path is missing (gate the instance with
-  `when_pillar` instead), if the value is not a string or a number, or if it
-  contains a `{identifier}` that a later pass would expand.
-- Not in `preset` and `when_pillar`: appsvc reads those before references
-  are resolved, so they must be literal.
+  `when_pillar` instead), if the value is not a string or a number (or a bool
+  for a whole-value reference outside `vars`), or if it contains a
+  `{identifier}` that a later pass would expand.
+- Not in `preset`, `only_on_minion`, and `when_pillar`: appsvc reads those
+  before references are resolved, so they must be literal.
 - The value lands wherever you use it: in a config file with `mode: "0600"`
   it stays private; in a command it shows in the state output.
 
@@ -269,11 +309,11 @@ So `manage` doesn't mean "this block is in pillar". Its default differs by
 kind of block:
 
 - **Blocks driven by a list**: `systemd.units`, `docker.containers`,
-  `nginx.vhosts`, `php_fpm.pools`. The entries decide; no entries, nothing is
-  rendered. `manage` defaults to `true` and `manage: false` only means "hands
-  off": nothing is rendered even with entries (also a preset's). `nvm`/`pyenv`
-  (`versions`), `config`, `commands`, `cron`, `dirs` have no `manage` at all,
-  only their entries.
+  `nginx.vhosts`, `php_fpm.pools`, `rabbitmq`. The entries decide; no entries,
+  nothing is rendered. `manage` defaults to `true` and `manage: false` only
+  means "hands off": nothing is rendered even with entries (also a preset's).
+  `nvm`/`pyenv` (`versions`), `sources`, `tools`, `config`, `commands`, `cron`,
+  `dirs` have no `manage` at all, only their entries.
 - **Single-resource blocks**: `user`, `venv`. Their defaults alone describe a
   real resource (`user.name: root`, `venv.dir: {install_dir}/venv`), so only
   an explicit `manage: true` creates or changes it. Default `false`.

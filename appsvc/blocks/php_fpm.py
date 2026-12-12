@@ -4,9 +4,9 @@ from salt://appsvc/blocks/script.py import activate_staged, staged_path
 from salt://appsvc/lib/web.py import pool_log_dirs
 
 def render_php_pool(pool):
-    """Render one normalized pool to a pool.d file body (same shape as
-    app/files/php-generic/pool.conf). error_log / slowlog lines only when set;
-    `config` is appended verbatim after a blank line; ends with a newline."""
+    """Render one normalized pool to a pool.d file body. error_log / slowlog
+    lines only when set; `config` is appended verbatim after a blank line;
+    ends with a newline."""
     lines = [
         "[{}]".format(pool["name"]),
         "user = {}".format(pool["user"]),
@@ -34,19 +34,7 @@ def render_php_pool(pool):
     return body
 
 
-# php-fpm pools only - this block never installs PHP. Driven by
-# `settings["php_fpm"]["pools"]` (keyed map, see pillar.example):
-#
-#   php_fpm:
-#     pools:
-#       web:
-#         version: "8.3"            # required, MUST be a quoted string
-#         log:
-#           error: "{install_dir}/log/php/web.error.log"
-#           slow: "{install_dir}/log/php/web.slow.log"   # + slow_timeout (10), slow_trace_depth (0)
-#         config: |
-#           pm = dynamic
-#           pm.max_children = 20
+# php-fpm pools only - this block never installs PHP (see pillar.example).
 
 
 def php_fpm(plan, prefix, pools, log_refs=None):

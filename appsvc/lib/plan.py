@@ -1,11 +1,11 @@
-# Plain Python, no Salt: the plan the blocks build and init.sls emits.
+# Plain Python, no Salt: the plan the blocks build and edge.py emits.
 #
 # A plan is an ordered list of state entries
 #
 #   {"state": "file.managed", "id": "appsvc_x_y", "kwargs": {...}}
 #
 # and a ref to a state is the tuple (module, id). Requisite kwargs hold lists
-# of refs; the emitter in init.sls turns them into the {module: id} dicts Salt
+# of refs; the emitter in edge.py turns them into the {module: id} dicts Salt
 # wants.
 
 # Kwargs whose values are lists of refs.

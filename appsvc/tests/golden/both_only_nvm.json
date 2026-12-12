@@ -19,6 +19,7 @@
    "target": "/var/www/helium/.nvm",
    "rev": "v0.40.1",
    "force_reset": false,
+   "force_fetch": true,
    "require": [
     {
      "pkg": "appsvc_app_nvm_build_pkgs"

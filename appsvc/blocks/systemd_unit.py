@@ -3,6 +3,7 @@
 import shlex
 
 from salt://appsvc/blocks/script.py import run_script
+from salt://appsvc/lib/core.py import user_owner
 
 # One unit per `systemd.units.<unit>` entry (lib/systemd.py:systemd_plan validates
 # and resolves names), system scope (/etc/systemd/system) or user scope
@@ -32,13 +33,13 @@ def render_unit(sections):
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
-def systemd_unit(plan, prefix, settings, units, watch=None, require=None):
+def systemd_unit(plan, prefix, settings, units, watch=None, require=None, account=()):
     """Render the unit file of every unit and keep it enabled & running; every
     unit restarts when its file or anything in `watch` (the dispatcher's
     `changed` list) changes. A `delete: true` unit is disabled, stopped and its
     file removed, once. `units` is the instance's lib/systemd.py:systemd_plan.
-    Returns the
-    _reconcile refs of the kept units (for commands(post)), or None."""
+    Returns the _reconcile refs of kept units and the _delete refs (for
+    commands(post): a failed teardown stops them), or None."""
 
     reconciled = []
     for unit in units:
@@ -50,11 +51,14 @@ def systemd_unit(plan, prefix, settings, units, watch=None, require=None):
         if unit["delete"]:
             run_script(plan, sid + "_delete", SCRIPT,
                        "{}delete {} --path {}".format(flags, unit_arg, shlex.quote(unit["path"])))
+            reconciled.append(("cmd", sid + "_delete"))
             continue
 
         if unit["scope"] == "user":
-            owner = dict(user=unit["user"], group=(settings.get("user") or {}).get("group") or unit["user"],
-                         makedirs=True)
+            _, user_group = user_owner(settings.get("user"))
+            owner = dict(user=unit["user"], group=user_group, makedirs=True)
+            if account:
+                owner["require"] = list(account)
         else:
             owner = dict(user="root", group="root")
         plan.add("file.managed", sid + "_unit",

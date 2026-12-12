@@ -2,7 +2,7 @@
 
 import shlex
 
-from salt://appsvc/lib/core.py import _check_unknown_keys, absolute_path, check_map_key, dir_perms, path_inside, sources_containing
+from salt://appsvc/lib/core.py import _check_unknown_keys, absolute_path, check_map_key, check_mode, dir_perms, flag, path_inside, sources_containing, user_owner
 
 
 DIR_KEYS = ("name", "user", "group", "mode", "makedirs", "recurse")
@@ -31,18 +31,15 @@ def normalize_dirs(dirs, user_name, user_group):
         if not isinstance(name, str) or not name.startswith("/"):
             raise ValueError("dirs:{}: `name` must be an absolute path after expansion "
                              "(use {{home}}, not ~), got {!r}".format(key, name))
-        mode = item.get("mode", "755")
-        if not isinstance(mode, str):
-            raise ValueError("dirs:{}: `mode` must be a quoted string like \"750\", "
-                             "got {!r}".format(key, mode))
+        mode = check_mode("dirs:{}: `mode`".format(key), item.get("mode", "755"), example="750", allow_special=True)
         kwargs = {
             "name": name,
             "user": item.get("user", user_name),
             "group": item.get("group", user_group),
             "mode": mode,
-            "makedirs": bool(item.get("makedirs", True)),
+            "makedirs": flag(item, "makedirs", True, "dirs:{}".format(key)),
         }
-        if item.get("recurse", False):
+        if flag(item, "recurse", False, "dirs:{}".format(key)):
             kwargs["recurse"] = ["user", "group"]
         result.append((key, kwargs))
     return result
@@ -93,22 +90,15 @@ def install_dir(plan, prefix, settings, require=()):
     return [plan.add("file.directory", sid + "_install_dir", **kwargs)]
 
 
-def _owner(settings):
-    user = settings.get("user") or {}
-    name = user.get("name", "root")
-    return name, user.get("group", name)
-
-
 def dirs(plan, prefix, settings, require=()):
     """Create the writable/working directories in `settings["dirs"]` (a keyed
     map; string shorthand = path). Does not replace `svc.data_dirs`. Raises if a
     dir lies inside a `sources` target. Returns {normalized path: ref}: the
     preparation requisites, and what log_dirs needs to find a declared one."""
-    user_name, user_group = _owner(settings)
+    user_name, user_group = user_owner(settings.get("user"))
     sid = "_".join(prefix + ["dir"])
 
     entries = normalize_dirs(settings.get("dirs"), user_name, user_group)
-    # dirs run before sources: one inside a checkout would block the clone.
     check_dirs_outside_sources(entries, settings.get("sources"))
 
     refs = {}
@@ -120,7 +110,8 @@ def dirs(plan, prefix, settings, require=()):
     return refs
 
 
-def log_dirs(plan, prefix, settings, paths, source_refs=None, dir_refs=None):
+def log_dirs(plan, prefix, settings, paths, source_refs=None, dir_refs=None,
+             require=(), install_dir_refs=()):
     """The directory of each log in `paths` (lib/web.py:log_dirs), as
     {path: ref} for the pools and vhosts, which each require only their own.
     A path the `dirs` block declares in this run (`dir_refs`, from dirs())
@@ -128,11 +119,13 @@ def log_dirs(plan, prefix, settings, paths, source_refs=None, dir_refs=None):
     created if missing, as the instance user, mode 755, parents included; an
     existing directory is never touched (`unless: test -d`), so a log in
     /var/log/nginx leaves the distro's directory alone. A created one waits
-    for the `dirs` entries above it and, inside a source checkout, for that
-    source (`source_refs`: {key: ref}), so it can't block the clone."""
-    user_name, user_group = _owner(settings)
+    for the account, install_dir (when inside it), the `dirs` entries above it
+    and, inside a source checkout, for that source (`source_refs`: {key: ref}),
+    so it can't block the clone."""
+    user_name, user_group = user_owner(settings.get("user"))
     dir_refs = dir_refs or {}
     source_refs = source_refs or {}
+    install = settings.get("install_dir")
 
     refs = {}
     for path in paths:
@@ -142,10 +135,14 @@ def log_dirs(plan, prefix, settings, paths, source_refs=None, dir_refs=None):
         state_id = "_".join(prefix + ["log_dir", path])
         kwargs = dict(name=path, user=user_name, group=user_group, mode="755", makedirs=True,
                       unless="test -d " + shlex.quote(path))
-        require = [ref for parent, ref in dir_refs.items() if path_inside(path, parent)]
-        require += [source_refs[key] for key in sources_containing(path, settings.get("sources"))
-                    if key in source_refs]
-        if require:
-            kwargs["require"] = require
+        needs = list(require)
+        if install_dir_refs and install and path_inside(path, install):
+            needs += list(install_dir_refs)
+        needs += [ref for parent, ref in dir_refs.items() if path_inside(path, parent)]
+        needs += [source_refs[key] for key in sources_containing(path, settings.get("sources"))
+                  if key in source_refs]
+        needs = list(dict.fromkeys(needs))
+        if needs:
+            kwargs["require"] = needs
         refs[path] = plan.add("file.directory", state_id, **kwargs)
     return refs

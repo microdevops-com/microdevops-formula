@@ -2,7 +2,7 @@
 
 Php-fpm pools, nginx vhosts and the logrotate config composed from their logs.
 
-Pure Python, no Salt imports: init.sls and the blocks import it with
+Pure Python, no Salt imports: formula modules import it with
 `from salt://appsvc/lib/web.py import ...` (one line per import - that is all
 the pyobjects renderer parses), and tests load it through tests/conftest.py.
 """
@@ -11,7 +11,7 @@ import fnmatch
 import posixpath
 import re
 
-from salt://appsvc/lib/core.py import _check_unknown_keys, absolute_path, check_map_key, is_safe_key, deep_format, merge
+from salt://appsvc/lib/core.py import _check_unknown_keys, absolute_path, block_settings, check_map_key, check_mode, flag, is_safe_key, deep_format, merge, user_owner
 
 
 # ── php-fpm ───────────────────────────────────────────────────────────────────
@@ -22,7 +22,7 @@ PHP_POOL_KEYS = ("version", "name", "user", "group", "listen", "listen_owner",
 PHP_LOG_KEYS = ("error", "slow", "slow_timeout", "slow_trace_depth")
 PHP_SLOW_TIMEOUT = 10        # seconds, when log.slow is set
 PHP_SLOW_TRACE_DEPTH = 0
-_PHP_DURATION_RE = re.compile(r"^[1-9]\d*[smhd]?$")
+_PHP_DURATION_RE = re.compile(r"[1-9]\d*[smhd]?")
 
 
 def _entry_defaults(section, defaults, allowed):
@@ -71,7 +71,7 @@ def _php_slow_log(key, log):
     timeout = log.get("slow_timeout", PHP_SLOW_TIMEOUT)
     if isinstance(timeout, bool) or not (
             (isinstance(timeout, int) and timeout > 0)
-            or (isinstance(timeout, str) and _PHP_DURATION_RE.match(timeout))):
+            or (isinstance(timeout, str) and _PHP_DURATION_RE.fullmatch(timeout))):
         raise ValueError("php_fpm.pools:{}: log.slow_timeout must be positive seconds or a "
                          "duration like \"5s\"/\"1m\", got {!r}".format(key, timeout))
     depth = log.get("slow_trace_depth", PHP_SLOW_TRACE_DEPTH)
@@ -80,7 +80,7 @@ def _php_slow_log(key, log):
                          "got {!r}".format(key, depth))
     return slow, "{}s".format(timeout) if isinstance(timeout, int) else timeout, depth
 PHP_DEFAULT_LISTEN = "/run/php/php{php_version}-fpm-{pool_name}.sock"
-_PHP_VERSION_RE = re.compile(r"^\d+\.\d+$")
+_PHP_VERSION_RE = re.compile(r"\d+\.\d+")
 
 
 def normalize_php_pools(pools, instance_name, user_name, user_group, defaults=None):
@@ -107,7 +107,7 @@ def normalize_php_pools(pools, instance_name, user_name, user_group, defaults=No
             raise ValueError("php_fpm.pools:{}: `version` is required and must be a quoted "
                              "string like \"8.3\" (quote it: YAML 8.10 would become 8.1), "
                              "got {!r}".format(key, version))
-        if not _PHP_VERSION_RE.match(version):
+        if not _PHP_VERSION_RE.fullmatch(version):
             raise ValueError("php_fpm.pools:{}: `version` must look like \"8.3\", "
                              "got {!r}".format(key, version))
 
@@ -119,10 +119,8 @@ def normalize_php_pools(pools, instance_name, user_name, user_group, defaults=No
                              .format(key, name))
         item = deep_format(item, {"pool": key, "pool_name": name, "php_version": version})
 
-        listen_mode = item.get("listen_mode", "0660")
-        if not isinstance(listen_mode, str):
-            raise ValueError("php_fpm.pools:{}: `listen_mode` must be a quoted string like "
-                             "\"0660\", got {!r}".format(key, listen_mode))
+        listen_mode = check_mode("php_fpm.pools:{}: `listen_mode`".format(key),
+                                 item.get("listen_mode", "0660"), example="0660")
 
         listen = item.get("listen", PHP_DEFAULT_LISTEN)
         if not isinstance(listen, str) or not listen.startswith("/"):
@@ -152,7 +150,7 @@ def normalize_php_pools(pools, instance_name, user_name, user_group, defaults=No
             "slow_log": slow_log,
             "slow_timeout": slow_timeout,
             "slow_trace_depth": slow_trace_depth,
-            "reload": bool(item.get("reload", True)),
+            "reload": flag(item, "reload", True, "php_fpm.pools:{}".format(key)),
             "config": config,
             "path": "/etc/php/{}/fpm/pool.d/{}.conf".format(version, name),
         })
@@ -167,6 +165,7 @@ ACME_CERT_DIR = "/opt/acme/cert"
 NGINX_VHOST_KEYS = ("name", "names", "acme_account", "ssl_cert", "ssl_key", "upstream",
                     "template", "vars", "log", "auth_basic")
 NGINX_LOG_KEYS = ("access", "error")
+AUTH_BASIC_KEYS = ("username", "password")
 
 
 def acme_cert_base(vhost_name, first_domain, cert_dir=ACME_CERT_DIR):
@@ -220,6 +219,12 @@ def normalize_nginx_vhosts(nginx, instance_name):
                 or not all(isinstance(n, str) and n for n in names)):
             raise ValueError("nginx.vhosts:{}: `names` must be a non-empty list of "
                              "server names, got {!r}".format(key, names))
+        seen_names = set()
+        for host in names:
+            low = host.lower()
+            if low in seen_names:
+                raise ValueError("nginx.vhosts:{}: duplicate server name {!r} in `names`".format(key, host))
+            seen_names.add(low)
 
         acme = item.get("acme_account")
         cert = item.get("ssl_cert")
@@ -249,14 +254,15 @@ def normalize_nginx_vhosts(nginx, instance_name):
         if not isinstance(auth_basic, list):
             raise ValueError("nginx.vhosts:{}: `auth_basic` must be a list of "
                              "{{username, password}}".format(key))
-        for auth in auth_basic:
-            if (not isinstance(auth, dict) or not auth.get("username")
-                    or "password" not in auth):
-                raise ValueError("nginx.vhosts:{}: each auth_basic entry needs `username` "
-                                 "and `password`, got keys {}".format(
-                                     key, sorted(auth) if isinstance(auth, dict) else type(auth).__name__))
         seen = set()
         for auth in auth_basic:
+            if not isinstance(auth, dict):
+                raise ValueError("nginx.vhosts:{}: each auth_basic entry needs `username` "
+                                 "and `password`, got {}".format(key, type(auth).__name__))
+            _check_unknown_keys("nginx.vhosts", "{}.auth_basic".format(key), auth, AUTH_BASIC_KEYS)
+            if not auth.get("username") or "password" not in auth:
+                raise ValueError("nginx.vhosts:{}: each auth_basic entry needs `username` "
+                                 "and `password`, got keys {}".format(key, sorted(auth)))
             user = auth["username"]
             if not isinstance(user, str) or any(c in user for c in ":\n\r"):
                 raise ValueError("nginx.vhosts:{}: auth_basic username {!r} must be a string "
@@ -301,6 +307,8 @@ def normalize_nginx_vhosts(nginx, instance_name):
 # separate list to keep in sync.
 
 LOGROTATE_KEYS = ("manage", "rotate", "frequency", "mode", "skip")
+NGINX_KEYS = ("manage", "defaults", "vhosts")
+PHP_FPM_KEYS = ("manage", "defaults", "pools")
 LOGROTATE_FREQUENCIES = ("hourly", "daily", "weekly", "monthly", "yearly")
 NGINX_REOPEN = "/usr/sbin/nginx -s reopen"
 
@@ -322,10 +330,7 @@ def logrotate_plan(conf, php_pools, nginx_vhosts, user_name, user_group):
     /var/log/nginx/*.log, which its logrotate config already covers) are left
     out: logrotate aborts on a log listed by two configs. A path declared twice
     within the instance raises for the same reason."""
-    conf = conf or {}
-    if not isinstance(conf, dict):
-        raise ValueError("logrotate must be a mapping, got {!r}".format(conf))
-    _check_unknown_keys("logrotate", "(block)", conf, LOGROTATE_KEYS)
+    conf = block_settings(conf, "logrotate", LOGROTATE_KEYS)
 
     rotate = conf.get("rotate", 31)
     if not isinstance(rotate, int) or isinstance(rotate, bool) or rotate < 0:
@@ -334,11 +339,9 @@ def logrotate_plan(conf, php_pools, nginx_vhosts, user_name, user_group):
     if frequency not in LOGROTATE_FREQUENCIES:
         raise ValueError("logrotate.frequency {!r} not one of {}".format(
             frequency, ", ".join(LOGROTATE_FREQUENCIES)))
-    mode = conf.get("mode", "640")
-    if not isinstance(mode, str) or not re.match(r"^0?[0-7]{3}$", mode):
-        raise ValueError("logrotate.mode must be a quoted octal string like \"640\", got {!r}".format(mode))
+    mode = check_mode("logrotate.mode", conf.get("mode", "640"), example="640")
     skip = conf.get("skip", ["/var/log/nginx/*.log"])
-    if not isinstance(skip, list):
+    if not isinstance(skip, list) or not all(isinstance(g, str) for g in skip):
         raise ValueError("logrotate.skip must be a list of globs, got {!r}".format(skip))
 
     seen = {}
@@ -352,7 +355,7 @@ def logrotate_plan(conf, php_pools, nginx_vhosts, user_name, user_group):
                 raise ValueError("log path {!r} ({}) must be absolute without whitespace".format(path, owner))
             if any(fnmatch.fnmatch(path, glob) for glob in skip):
                 continue
-            normalized = posixpath.normpath("/" + path.lstrip("/"))
+            normalized = absolute_path(path, "log path {!r} ({})".format(path, owner))
             if normalized in seen:
                 raise ValueError("log {} is declared by both {} and {} - logrotate would "
                                  "abort on the duplicate".format(path, seen[normalized], owner))
@@ -422,22 +425,22 @@ def web_plan(settings, instance_name, blocks=None):
     enabled = {"nginx", "php_fpm", "logrotate"} if blocks is None else blocks
     if not enabled & {"nginx", "php_fpm", "logrotate"}:
         return {"vhosts": [], "pools": [], "rotation": None, "log_dirs": []}
-    rotation = settings.get("logrotate") or {} if "logrotate" in enabled else {}
-    rotate = "logrotate" in enabled and rotation.get("manage", True)
+    rotation = block_settings(settings.get("logrotate"), "instance {}: logrotate".format(instance_name), LOGROTATE_KEYS) \
+        if "logrotate" in enabled else {}
+    rotate = "logrotate" in enabled and flag(rotation, "manage", True, "logrotate")
     # Empty unless nginx or rotation is selected. nginx and php_fpm go by
     # their lists (vhosts, pools); `manage: false` is "hands off"
     # (docs/usage/readme.md, "`manage` inconsistency").
-    nginx = settings.get("nginx") or {} if "nginx" in enabled or rotate else {}
+    nginx = block_settings(settings.get("nginx"), "instance {}: nginx".format(instance_name), NGINX_KEYS) \
+        if "nginx" in enabled or rotate else {}
     vhosts = []
-    if nginx.get("manage", True):
+    if flag(nginx, "manage", True, "nginx"):
         vhosts = normalize_nginx_vhosts(nginx, instance_name)
 
-    user = settings.get("user") or {}
-    name = user.get("name", "root")
-    group = user.get("group", name)
-    php = settings.get("php_fpm") or {}
+    name, group = user_owner(settings.get("user"))
+    php = block_settings(settings.get("php_fpm"), "instance {}: php_fpm".format(instance_name), PHP_FPM_KEYS)
     pools = []
-    if php.get("manage", True) and ("php_fpm" in enabled or (vhosts and "nginx" in enabled) or rotate):
+    if flag(php, "manage", True, "php_fpm") and ("php_fpm" in enabled or (vhosts and "nginx" in enabled) or rotate):
         pools = normalize_php_pools(php.get("pools"), instance_name, name, group, php.get("defaults"))
 
     return {
@@ -471,12 +474,19 @@ def check_web_ownership(plans, blocks=None):
                 if vhost["acme_account"]:
                     claim("ACME certificate", "{} (account {})".format(vhost["names"][0], vhost["acme_account"]),
                           "{}:nginx.vhosts.{}".format(instance, vhost["key"]))
+                # The built-in template serves every name on :80 (and :443
+                # with TLS); nginx picks one of two blocks claiming a name
+                # and only warns. A custom template's listeners are its own.
+                if vhost["template"] is None:
+                    for name in vhost["names"]:
+                        claim("nginx server_name", name.lower(),
+                              "{}:nginx.vhosts.{}".format(instance, vhost["key"]))
         if "php_fpm" in enabled:
             for pool in plan["pools"]:
                 owner = "{}:php_fpm.pools.{}".format(instance, pool["key"])
                 claim("PHP pool file", pool["path"], owner)
-                claim("PHP pool socket", posixpath.normpath("/" + pool["listen"].lstrip("/")), owner)
+                claim("PHP pool socket", absolute_path(pool["listen"], "PHP pool socket"), owner)
         if plan["rotation"] is not None:
             for stanza in plan["rotation"]["stanzas"]:
                 for path in stanza["paths"]:
-                    claim("logrotate path", posixpath.normpath("/" + path.lstrip("/")), instance)
+                    claim("logrotate path", absolute_path(path, "logrotate path"), instance)

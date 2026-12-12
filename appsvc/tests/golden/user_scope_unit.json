@@ -73,7 +73,12 @@
    "mode": "644",
    "user": "vm",
    "group": "vmg",
-   "makedirs": true
+   "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_vm_user"
+    }
+   ]
   }
  ],
  [

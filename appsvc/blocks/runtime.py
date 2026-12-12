@@ -20,7 +20,7 @@ def install_runtime(plan, prefix, kind, runtime, prepared):
 
     repo_id = sid + "_repo"
     plan.add("git.latest", repo_id, name=runtime["repo"], target=runtime[target_key], rev=runtime["rev"],
-             force_reset=False, require=require, **user)
+             force_reset=False, force_fetch=True, require=require, **user)
     refs = [("git", repo_id)]
 
     installs = []

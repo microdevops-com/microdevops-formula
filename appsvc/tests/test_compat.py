@@ -57,8 +57,8 @@ def test_top_level_placeholder_keys_and_globals_detected():
 # each must be a known key, or compat would reject a pillar that uses it.
 def test_settings_keys_cover_every_key_the_code_reads():
     read = set()
-    paths = glob.glob(os.path.join(ROOT, "init.sls")) + glob.glob(os.path.join(ROOT, "blocks", "*.py")) \
-        + glob.glob(os.path.join(ROOT, "lib", "*.py"))
+    paths = glob.glob(os.path.join(ROOT, "*.sls")) + glob.glob(os.path.join(ROOT, "edge.py")) \
+        + glob.glob(os.path.join(ROOT, "blocks", "*.py")) + glob.glob(os.path.join(ROOT, "lib", "*.py"))
     assert len(paths) > 20              # the code moved once; don't scan nothing
     for path in paths:
         with open(path) as f:
@@ -105,6 +105,20 @@ def test_bundled_presets_and_pillar_example_use_current_shapes():
     assert find_problems(example.get("instances"), example.get("presets"), root=example) == []
 
 
+def test_bundled_presets_have_expected_stages():
+    from appsvc_lib.core import DEFAULT_STAGE, check_stage
+
+    monitoring = {
+        "exporter_mysqld", "exporter_node", "exporter_ping", "exporter_redis",
+        "grafana", "rabbitmq_check", "redis_check",
+        "vlagent", "vlserver", "vmagent", "vmauth", "vmserver",
+    }
+    presets = _bundled_presets()
+    for name, preset in presets.items():
+        stage = check_stage(preset.get("stage"), "presets/{}.yaml: stage".format(name))
+        assert stage == ("monitoring" if name in monitoring else DEFAULT_STAGE), name
+
+
 def test_bundled_preset_units_keep_pre_0_2_names():
     # Fleet hosts run appsvc_<instance>.service; a bundled preset renaming its
     # unit would start a second copy next to the old one.
@@ -136,19 +150,22 @@ def test_pillar_example_units_plan():
 def test_pillar_example_documents_every_key():
     # pillar.example is the key reference: a key the code accepts but the file
     # never mentions (commented or not) is an undocumented feature.
-    from appsvc_blocks import cron, dirs, sources
+    from appsvc_blocks import commands, config_file, cron, dirs, fetch, sources, user_ssh, venv
     from appsvc_lib import core, docker, rabbitmq, runtimes, systemd, web
     text = open(os.path.join(os.path.dirname(__file__), "..", "pillar.example")).read()
     keys = set(SETTINGS_KEYS) - {"name", "resolve_cache_ttl"}
     keys |= set(core.FILTER_KEYS) - {"name", "preset"}
     for group in (core.INSTALL_DIR_KEYS, core.HOME_KEYS, sources.SOURCE_KEYS, dirs.DIR_KEYS,
+                  commands.COMMAND_KEYS, config_file.CONFIG_KEYS,
                   cron.CRON_KEYS, runtimes.NVM_KEYS, runtimes.PYENV_KEYS, runtimes.ENV_SH_KEYS,
                   runtimes.TOOL_KEYS, systemd.SYSTEMD_KEYS, systemd.SYSTEMD_UNIT_KEYS,
                   web.PHP_POOL_KEYS, web.PHP_LOG_KEYS, web.NGINX_VHOST_KEYS,
                   web.NGINX_LOG_KEYS, web.LOGROTATE_KEYS, docker.DOCKER_KEYS, docker.CONTAINER_KEYS,
                   docker.REGISTRY_LOGIN_KEYS, docker.ENVIRONMENT_FILE_KEYS, docker.EXEC_KEYS,
                   docker.CI_REQUEST_KEYS, docker.CI_ENV_FILE_KEYS, rabbitmq.RABBITMQ_KEYS,
-                  rabbitmq.ENDPOINT_KEYS, rabbitmq.USER_KEYS, rabbitmq.VHOST_KEYS):
+                  rabbitmq.ENDPOINT_KEYS, rabbitmq.USER_KEYS, rabbitmq.VHOST_KEYS,
+                  fetch.SVC_KEYS, fetch.TAR_KEYS, fetch.MOVE_KEYS, venv.VENV_KEYS, web.NGINX_KEYS,
+                  web.PHP_FPM_KEYS, user_ssh.SSH_KEYS, user_ssh.KNOWN_HOSTS_KEYS):
         keys |= set(group)
     missing = sorted(k for k in keys if not re.search(r"\b{}:".format(re.escape(k)), text))
     assert missing == []

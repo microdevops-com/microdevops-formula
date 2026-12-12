@@ -4,6 +4,7 @@
 # Same release resolver/archive family as vlserver, but with the vlagent binary.
 
 type: vlagent
+stage: monitoring
 # Program files are root-owned and so is every directory above them (ADR 0023):
 # the service user must not be able to replace what root installs or runs.
 install_dir:

@@ -66,10 +66,22 @@ def test_systemd_plan_delete_needs_no_execstart():
     ({"a": {"name": "same", "Service": {"ExecStart": "x"}},
       "b": {"name": "same.service", "delete": True}}, "both name unit same.service"),
     (["main"], "keyed map"),
+    ({"main": {"Service": {"ExecStart": "x", "Type": "oneshot"}}}, "needs Service.RemainAfterExit"),
+    ({"main": {"Service": {"ExecStart": "x", "Type": "oneshot", "RemainAfterExit": "no"}}},
+     "needs Service.RemainAfterExit"),
 ])
 def test_systemd_plan_fails_loud(units, match):
     with pytest.raises(ValueError, match=match):
         systemd_plan(_sd(units), "crm")
+
+
+@pytest.mark.parametrize("remain", ["yes", True, "true", "on", "1"])
+def test_oneshot_with_remain_after_exit_is_accepted(remain):
+    # Without it the unit is inactive after its run and every
+    # apply would start it again.
+    [unit] = systemd_plan(_sd({"main": {"Service": {"ExecStart": "x", "Type": "oneshot",
+                                                     "RemainAfterExit": remain}}}), "crm")
+    assert unit["sections"]["Service"]["Type"] == "oneshot"
 
 
 def test_systemd_plan_rejects_unknown_top_level_and_defaults_keys():
@@ -155,3 +167,34 @@ def test_settle_defaults_to_5_and_merges_like_other_keys():
                                   "b": {"settle": 30, "Service": {"ExecStart": "x"}}}),
                              defaults=dict(SD_DEFAULTS, settle=0)), "crm")
     assert [unit["settle"] for unit in plan] == [0, 30]
+
+
+@pytest.mark.parametrize("value", [[], "", 0, False])
+def test_falsy_wrong_types_are_not_an_empty_systemd(value):
+    with pytest.raises(ValueError, match="systemd: must be a mapping"):
+        systemd_plan(value, "crm")
+    with pytest.raises(ValueError, match="systemd.units must be a keyed map"):
+        systemd_plan({"units": value}, "crm")
+    with pytest.raises(ValueError, match="systemd:defaults: must be a mapping"):
+        systemd_plan({"defaults": value}, "crm")
+    with pytest.raises(ValueError, match="systemd.units.main: must be a mapping"):
+        systemd_plan({"units": {"main": value}}, "crm")
+
+
+def test_null_systemd_sections_are_empty():
+    assert systemd_plan({"defaults": None, "units": None}, "crm") == []
+
+
+@pytest.mark.parametrize("name", ["example\n", "exa\nmple"])
+def test_unit_name_rejects_line_breaks(name):
+    with pytest.raises(ValueError, match="invalid unit `name`"):
+        systemd_plan(_sd({"main": {"name": name, "Service": {"ExecStart": "/bin/x"}}}), "crm")
+
+
+def test_delete_user_scope_unit_ignores_default_wanted_by_and_service_user():
+    defaults = dict(SD_DEFAULTS, Service={"User": "app", "Group": "app"},
+                    Install={"WantedBy": "multi-user.target"})
+    [unit] = systemd_plan({"defaults": defaults, "units": {"old": {"scope": "user", "delete": True}}},
+                          "crm", user={"name": "app"})
+    assert unit["delete"] is True and unit["scope"] == "user"
+    assert unit["path"] == "/home/app/.config/systemd/user/appsvc_crm_old.service"

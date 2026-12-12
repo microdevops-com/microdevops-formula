@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from appsvc_lib.rabbitmq import (ENDPOINT_KEYS, RABBITMQ_KEYS, USER_KEYS, VHOST_KEYS, endpoint_id,
+from appsvc_lib.rabbitmq import (ENDPOINT_KEYS, _check_url, RABBITMQ_KEYS, USER_KEYS, VHOST_KEYS, endpoint_id,
                                  rabbitmq_endpoints, rabbitmq_plan)
 
 URL = "http://127.0.0.1:15672"
@@ -65,11 +65,11 @@ def test_manage_false_contributes_nothing_and_needs_no_credentials():
 
 @pytest.mark.parametrize("manage", ["yes", 1, None])
 def test_manage_must_be_a_bool(manage):
-    assert "manage must be true or false" in error({"manage": manage})
+    assert "`manage` must be true or false" in error({"manage": manage})
 
 
 def test_block_must_be_a_mapping():
-    assert "rabbitmq must be a mapping" in error([])
+    assert "rabbitmq: must be a mapping" in error([])
 
 
 @pytest.mark.parametrize("section, where", [
@@ -211,8 +211,8 @@ def test_tags_must_be_a_list_of_non_empty_strings(tags):
 
 @pytest.mark.parametrize("absent", ["true", 1, None])
 def test_absent_must_be_a_bool(absent):
-    assert "absent must be true or false" in error(block(users={"app": {"absent": absent}}))
-    assert "absent must be true or false" in error(block(vhosts={"v": {"absent": absent}}))
+    assert "`absent` must be true or false" in error(block(users={"app": {"absent": absent}}))
+    assert "`absent` must be true or false" in error(block(vhosts={"v": {"absent": absent}}))
 
 
 def test_absent_user_is_planned():
@@ -450,3 +450,11 @@ def test_payload_is_stable_under_reordered_pillar():
     payload = first[0]["payload"]
     assert list(payload["users"]) == ["a", "b"] and list(payload["vhosts"]) == ["m", "n", "x", "y", "z"]
     assert [(p["user"], p["vhost"]) for p in payload["permissions"]] == [("a", "x"), ("a", "y"), ("b", "z")]
+
+
+def test_api_url_errors_hide_credentials():
+    # Render errors land in Salt's output.
+    for url in ("http://u:s3cret@mq:15672", "http://u:s3cret@mq:x", "ftp://u:s3cret@mq:1"):
+        with pytest.raises(ValueError) as exc:
+            _check_url("rabbitmq", url)
+        assert "s3cret" not in str(exc.value) and "***@mq" in str(exc.value)

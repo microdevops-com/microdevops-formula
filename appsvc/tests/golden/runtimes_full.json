@@ -94,6 +94,7 @@
    "group": "rt",
    "mode": "600",
    "contents": "KEY",
+   "show_changes": false,
    "require": [
     {
      "file": "appsvc_rt_ssh_dir"
@@ -244,6 +245,7 @@
    "target": "/home/rt/.pyenv",
    "rev": "v2.4.0",
    "force_reset": false,
+   "force_fetch": true,
    "require": [
     {
      "user": "appsvc_rt_user"
@@ -340,6 +342,7 @@
    "target": "/home/rt/.nvm",
    "rev": "v0.40.1",
    "force_reset": false,
+   "force_fetch": true,
    "require": [
     {
      "user": "appsvc_rt_user"
@@ -425,7 +428,15 @@
    "group": "rt",
    "mode": "755",
    "makedirs": true,
-   "source_hash": "https://example.com/c.sha"
+   "source_hash": "https://example.com/c.sha",
+   "require": [
+    {
+     "user": "appsvc_rt_user"
+    },
+    {
+     "file": "appsvc_rt_user_home"
+    }
+   ]
   }
  ],
  [
@@ -438,7 +449,15 @@
    "mode": "644",
    "user": "rt",
    "group": "rt",
-   "makedirs": true
+   "makedirs": true,
+   "require": [
+    {
+     "user": "appsvc_rt_user"
+    },
+    {
+     "file": "appsvc_rt_user_home"
+    }
+   ]
   }
  ],
  [
@@ -449,7 +468,15 @@
    "name": "/home/rt/.bashrc",
    "replace": false,
    "user": "rt",
-   "group": "rt"
+   "group": "rt",
+   "require": [
+    {
+     "user": "appsvc_rt_user"
+    },
+    {
+     "file": "appsvc_rt_user_home"
+    }
+   ]
   }
  ],
  [
@@ -577,7 +604,12 @@
    "user": "root",
    "group": "root",
    "mode": "644",
-   "makedirs": true
+   "makedirs": true,
+   "require": [
+    {
+     "file": "appsvc_rt_install_dir"
+    }
+   ]
   }
  ],
  [
@@ -597,6 +629,39 @@
    "require": [
     {
      "file": "appsvc_rt_file"
+    },
+    {
+     "user": "appsvc_rt_user"
+    },
+    {
+     "file": "appsvc_rt_user_home"
+    },
+    {
+     "file": "appsvc_rt_install_dir"
+    },
+    {
+     "file": "appsvc_rt_env_sh"
+    },
+    {
+     "file": "appsvc_rt_env_sh_profile_line"
+    },
+    {
+     "file": "appsvc_rt_data_dir_0"
+    },
+    {
+     "file": "appsvc_rt_data_dir_1"
+    },
+    {
+     "git": "appsvc_rt_pyenv_repo"
+    },
+    {
+     "cmd": "appsvc_rt_pyenv_install_3_12_4"
+    },
+    {
+     "cmd": "appsvc_rt_pyenv_install_3_11_9"
+    },
+    {
+     "cmd": "appsvc_rt_pyenv_global"
     },
     {
      "pkg": "appsvc_rt_pkgs"
@@ -760,7 +825,15 @@
    "user": "rt",
    "identifier": "appsvc_rt_gc",
    "name": "true",
-   "special": "@daily"
+   "special": "@daily",
+   "require": [
+    {
+     "user": "appsvc_rt_user"
+    },
+    {
+     "file": "appsvc_rt_user_home"
+    }
+   ]
   }
  ],
  [
@@ -776,7 +849,15 @@
    "daymonth": "*",
    "month": "*",
    "dayweek": "*",
-   "comment": "tick"
+   "comment": "tick",
+   "require": [
+    {
+     "user": "appsvc_rt_user"
+    },
+    {
+     "file": "appsvc_rt_user_home"
+    }
+   ]
   }
  ],
  [

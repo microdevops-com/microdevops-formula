@@ -1,12 +1,13 @@
 # vim: set ft=python:
 
-from salt://appsvc/lib/core.py import _check_unknown_keys, check_map_key
+from salt://appsvc/lib/core.py import _check_unknown_keys, check_map_key, flag
 
 
 # Git checkouts (the `sources` block). Derivation of git.latest / git.cloned
 # kwargs; the block only emits the state.
 
 SOURCE_COMMON_KEYS = ("git", "target", "once", "branch", "identity")
+SOURCE_BOOL_KEYS = ("submodules", "force_reset", "force_checkout", "force_clone", "force_fetch")
 SOURCE_LATEST_ONLY_KEYS = ("rev", "depth", "submodules", "force_reset",
                            "force_checkout", "force_clone", "force_fetch")
 SOURCE_KEYS = SOURCE_COMMON_KEYS + SOURCE_LATEST_ONLY_KEYS
@@ -16,8 +17,8 @@ def git_source_state(key, source, user_name):
     """Derive `(function_name, kwargs)` for one `sources` entry: function_name is
     "latest" or "cloned" (`once: true`), kwargs are ready for Git.<function_name>.
 
-    `force_reset` is deliberately NOT defaulted (app.* defaults it to true,
-    which silently discards local changes on the server): unset, git.latest
+    `force_reset` is deliberately NOT defaulted (setting it true silently
+    discards local changes on the server): unset, git.latest
     fails loud on a dirty tree. Raises ValueError (naming the key) on a bad
     map key, missing/empty `git`, missing or non-absolute `target`, unknown
     keys, or `once: true` combined with a git.latest-only key."""
@@ -33,7 +34,7 @@ def git_source_state(key, source, user_name):
         raise ValueError("sources:{}: `target` must be an absolute path after expansion "
                          "(use {{home}}, not ~), got {!r}".format(key, target))
 
-    once = bool(source.get("once", False))
+    once = flag(source, "once", False, "sources:{}".format(key))
     if once:
         clash = [k for k in SOURCE_LATEST_ONLY_KEYS if k in source]
         if clash:
@@ -45,6 +46,8 @@ def git_source_state(key, source, user_name):
         kwargs["user"] = user_name
     for opt in ("branch", "identity") + SOURCE_LATEST_ONLY_KEYS:
         if opt in source:
+            if opt in SOURCE_BOOL_KEYS:
+                flag(source, opt, False, "sources:{}".format(key))
             kwargs[opt] = source[opt]
     return ("cloned" if once else "latest"), kwargs
 
@@ -61,7 +64,11 @@ def sources(plan, prefix, settings, require=()):
 
     `require`: the account and its SSH identity (user_and_ssh), so a
     checkout never runs as a half-set-up user or with a stale key."""
-    entries = settings.get("sources") or {}
+    entries = settings.get("sources")
+    if entries is None:
+        return {}
+    if not isinstance(entries, dict):
+        raise ValueError("sources must be a keyed map, got {!r}".format(entries))
     sid = "_".join(prefix + ["source"])
     user_name = (settings.get("user") or {}).get("name", "root")
 

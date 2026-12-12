@@ -408,3 +408,40 @@ def test_cached_get_json_raises_when_no_cache_and_fetch_fails(tmp_path):
     with patch("appsvc_lib.release._get_json", side_effect=RuntimeError("down")):
         with pytest.raises(RuntimeError):
             cached_get_json("https://x/api", str(tmp_path), ttl=3600)
+
+
+def _plant_cache(tmp_path, text):
+    import os
+
+    path = _cache_path(str(tmp_path), "https://x/api")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as handle:
+        handle.write(text)
+
+
+@pytest.mark.parametrize("text", [
+    '{"at": 9999999999}',                      # no data
+    '{"at": "9999999999", "data": {"v": 0}}',  # string timestamp
+    '{"at": true, "data": {"v": 0}}',          # bool is not a number
+    '{"at": NaN, "data": {"v": 0}}',
+    '{"at": Infinity, "data": {"v": 0}}',
+    '{"data": {"v": 0}}',                      # no timestamp
+    '["at", "data"]',                          # list root
+    '"text"',
+    'null',
+])
+def test_malformed_cache_entry_is_a_miss_that_fetches(tmp_path, text):
+    _plant_cache(tmp_path, text)
+    with patch("appsvc_lib.release._get_json", return_value={"v": 1}) as mock_get:
+        assert cached_get_json("https://x/api", str(tmp_path), ttl=3600) == {"v": 1}
+    assert mock_get.call_count == 1
+    # the entry was replaced by a well-formed one
+    with patch("appsvc_lib.release._get_json", side_effect=AssertionError("refetched")):
+        assert cached_get_json("https://x/api", str(tmp_path), ttl=3600) == {"v": 1}
+
+
+def test_malformed_cache_entry_is_never_a_stale_fallback(tmp_path):
+    _plant_cache(tmp_path, '{"at": "old", "data": {"v": 0}}')
+    with patch("appsvc_lib.release._get_json", side_effect=RuntimeError("down")):
+        with pytest.raises(RuntimeError):
+            cached_get_json("https://x/api", str(tmp_path), ttl=3600)

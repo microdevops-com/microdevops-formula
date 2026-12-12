@@ -35,7 +35,22 @@ A key appsvc doesn't know fails the render rather than being ignored:
   `filter`, `github_token`, `_ci_deploy_docker_v1`, `ci_deploy_docker_full`);
 - a top-level key of an instance or preset (a misspelled block, or a value
   that used to be a placeholder before 0.2 and now belongs under `vars`);
+- a key of a block's own settings (`svc`, `svc.tar`, `svc.move`, `venv`,
+  `nginx`, `php_fpm`, `ssh`, `docker`, `systemd`, `logrotate`, `rabbitmq`, ...);
 - a key inside a block's entry (a unit, container, vhost, pool, cron job, ...).
+
+One place passes extra keys through to Salt instead, so a typo there is Salt's
+to catch: `user` (any other `user.present` argument). Docker container keys are
+checked against the allowed `docker_container.running` pass-through set at
+render time.
+
+## Boolean keys take only true/false
+
+Every on/off key (`manage`, `absent`, `recurse`, `once`, `delete`, `reload`,
+`show_changes`, ...) must be a YAML boolean. A quoted `"false"` or a `{var}`
+placeholder (which expands to a string) fails the render naming the key,
+instead of counting as true. To pass a bool through, use a `{pillar:...}`
+whole-value reference.
 
 ## Changes that keep the shape
 

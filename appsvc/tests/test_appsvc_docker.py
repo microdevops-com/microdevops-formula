@@ -26,13 +26,23 @@ state = json.load(open(path))
 def save():
     json.dump(state, open(path, "w"))
 if argv[:2] == ["image", "inspect"]:
+    if state.get("daemon_down"):
+        print("Cannot connect to the Docker daemon at unix:///var/run/docker.sock. "
+              "Is the docker daemon running?", file=sys.stderr)
+        sys.exit(1)
     image = state["images"].get(argv[2])
     if image is None:
         print("Error: No such image: " + argv[2], file=sys.stderr)
         sys.exit(1)
     print(json.dumps([{"Id": image}]))
 elif argv[:2] == ["container", "inspect"]:
-    sys.exit(0 if argv[2] in state["containers"] else 1)
+    if state.get("daemon_down"):
+        print("Cannot connect to the Docker daemon at unix:///var/run/docker.sock. "
+              "Is the docker daemon running?", file=sys.stderr)
+        sys.exit(1)
+    if argv[2] not in state["containers"]:
+        print("Error response from daemon: No such container: " + argv[2], file=sys.stderr)
+        sys.exit(1)
 elif argv[0] == "--config" and argv[2] == "pull":
     image = argv[3]
     if image in state.get("fail_pull", []):
@@ -133,6 +143,42 @@ def test_credentials_are_written_once_with_tight_modes(env):
     no_secret(proc)
     no_secret(again)
     assert env.calls() == []                         # no `docker login`, no docker call at all
+
+
+def test_equal_credentials_with_loose_modes_are_fixed(env):
+    env.pull([])
+    path = env.config / "config.json"
+    os.chmod(path, 0o644)
+    os.chmod(env.config, 0o755)
+    proc = env.pull([])
+    out = result(proc)
+    assert out["changed"] is True and out["comment"].startswith("fixed mode of ")
+    assert str(path) in out["comment"] and str(env.config) in out["comment"]
+    assert mode(env.config) == 0o700 and mode(path) == 0o600
+    assert result(env.pull([]))["changed"] is False
+    no_secret(proc)
+
+
+def test_dry_run_reports_loose_credential_modes_without_fixing(env):
+    env.pull([])
+    path = env.config / "config.json"
+    os.chmod(path, 0o644)
+    proc = env.pull([], LOGIN, "--dry-run")
+    out = result(proc)
+    assert out["changed"] is True and out["comment"] == "would fix mode of {}".format(path)
+    assert mode(path) == 0o644
+
+
+def test_credentials_use_a_unique_temp_file_and_leave_none_behind(env, tmp_path):
+    env.pull([])
+    env.pull([], dict(LOGIN, password="new-" + PASSWORD))
+    assert sorted(item.name for item in env.config.iterdir()) == ["config.json"]
+    assert not (env.config / "config.json.tmp").exists()
+    # a stale file at the old fixed name is neither used nor touched
+    (env.config / "config.json.tmp").write_text("other deploy")
+    env.pull([], dict(LOGIN, password="third-" + PASSWORD))
+    assert (env.config / "config.json.tmp").read_text() == "other deploy"
+    assert "third-" + PASSWORD not in (env.config / "config.json.tmp").read_text()
 
 
 def test_rotated_credentials_rewrite_and_a_login_removal_clears_auths(env):
@@ -390,11 +436,15 @@ def test_delete_removes_the_container_and_the_marker_either_way(env):
     env.state(containers=["shop-old"])
     env.call("mark", "--container", "shop-old")
     proc = env.call("delete", "--container", "shop-old", "--timeout", "30")
-    assert result(proc) == {"changed": True, "comment": "stopped and removed shop-old"}
+    assert result(proc) == {"changed": True, "comment": "stopped and removed shop-old; replacement cleared"}
     assert ["stop", "-t", "30", "shop-old"] in env.calls() and not env.marker("shop-old").exists()
     assert result(env.call("delete", "--container", "shop-old")) == {"changed": False, "comment": "no container shop-old"}
     env.call("mark", "--container", "shop-old")                      # a marker without a container
-    assert result(env.call("delete", "--container", "shop-old"))["changed"] is False
+    assert result(env.call("delete", "--container", "shop-old", "--dry-run")) == {
+        "changed": True, "comment": "no container shop-old; would clear the pending replacement"}
+    assert env.marker("shop-old").exists()
+    assert result(env.call("delete", "--container", "shop-old")) == {
+        "changed": True, "comment": "no container shop-old; replacement cleared"}
     assert not env.marker("shop-old").exists()
 
 
@@ -402,7 +452,7 @@ def test_delete_dry_run_changes_nothing(env):
     env.state(containers=["shop-old"])
     env.call("mark", "--container", "shop-old")
     assert result(env.call("delete", "--container", "shop-old", "--dry-run")) == {
-        "changed": True, "comment": "would remove shop-old"}
+        "changed": True, "comment": "would remove shop-old; would clear the pending replacement"}
     assert env.read_state()["containers"] == ["shop-old"] and env.marker("shop-old").exists()
 
 
@@ -425,3 +475,36 @@ def test_without_timeout_docker_stop_uses_the_containers_own(env):
     proc = env.call("delete", "--container", "shop-old")
     assert proc.returncode == 0, proc.stderr
     assert ["stop", "shop-old"] in env.calls()
+
+
+@pytest.mark.parametrize("command", ["delete", "clear", "replace", "restore"])
+def test_an_unreachable_daemon_fails_and_keeps_the_marker(env, command):
+    # A failed inspect is not "no container"; delete/clear must not
+    # report success and drop the marker (or a kept container) on it.
+    env.state(containers=["shop-app", "shop-app.appsvc-old"])
+    env.call("mark", "--container", "shop-app")
+    env.state(containers=["shop-app", "shop-app.appsvc-old"], daemon_down=True)
+    proc = env.call(command, "--container", "shop-app")
+    assert proc.returncode == 1 and "Cannot connect to the Docker daemon" in result(proc)["comment"]
+    assert env.marker("shop-app").exists()
+    assert not [c for c in env.calls() if c[0] in ("stop", "rm", "rename", "start")]
+
+
+@pytest.mark.parametrize("flags", [(), ("--dry-run",)])
+@pytest.mark.parametrize("mode", ["missing", "always"])
+def test_pull_fails_when_daemon_is_unreachable(env, mode, flags):
+    env.state(images={IMAGE: "sha256:" + "11" * 32}, daemon_down=True)
+    proc = env.pull([(IMAGE, mode)], LOGIN, *flags)
+    assert proc.returncode == 1 and "Cannot connect to the Docker daemon" in result(proc)["comment"]
+    assert not [c for c in env.calls() if "pull" in c]
+
+
+def test_the_replacement_marker_survives_a_reboot(monkeypatch):
+    # Not /run: after a reboot docker restarts the old container and nothing
+    # would mark the replacement again (ADR 0027 amendment).
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("appsvc_docker_mod", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.delenv("APPSVC_DOCKER_STATE_DIR", raising=False)
+    assert mod.state_dir() == "/var/lib/appsvc/docker"

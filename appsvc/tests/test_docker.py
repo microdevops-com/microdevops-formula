@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from appsvc_lib.core import deep_format
-from appsvc_lib.docker import (check_ci_request, check_container_names, check_env, docker_plan, merge_ci,
+from appsvc_lib.docker import (OLD_SUFFIX, check_ci_request, check_container_names, check_env, docker_plan, merge_ci,
                                render_env_file)
 
 with open(os.path.join(os.path.dirname(__file__), "..", "defaults.yaml")) as _f:
@@ -94,6 +94,7 @@ def test_null_pass_through_value_is_dropped():
     ({"image": "x", "name": "-bad"}, "invalid container `name`"),
     ({"image": "x", "name": "a b"}, "invalid container `name`"),
     ({"image": "x", "name": "{other}"}, "invalid container `name`"),
+    ({"image": "x", "name": "api.appsvc-old"}, "appsvc reserves"),
     ({"image": "x", "name": ""}, "`name` must be a non-empty string"),
     ({"image": "x", "shutdown_timeout": "30"}, "`shutdown_timeout` must be a number"),
     ({"image": "x", "shutdown_timeout": True}, "`shutdown_timeout` must be a number"),
@@ -111,11 +112,11 @@ def test_unknown_key_in_defaults_and_top_level_and_shapes():
         plan({"app": {"image": "x"}}, defaults={"bogus": 1})
     with pytest.raises(ValueError, match="docker: unknown key.*containerz"):
         docker_plan({"containerz": {}}, "shop")
-    with pytest.raises(ValueError, match="docker must be a mapping"):
+    with pytest.raises(ValueError, match="docker: must be a mapping"):
         docker_plan(["a"], "shop")
     with pytest.raises(ValueError, match="docker.containers must be a keyed map"):
         docker_plan({"defaults": SHIPPED["defaults"], "containers": ["a"]}, "shop")
-    with pytest.raises(ValueError, match="docker.defaults must be a mapping"):
+    with pytest.raises(ValueError, match="docker:defaults: must be a mapping"):
         docker_plan({"defaults": ["a"]}, "shop")
     with pytest.raises(ValueError, match="app: must be a mapping"):
         plan({"app": "x"})
@@ -456,3 +457,39 @@ def test_a_malformed_environment_file_never_echoes_its_value():
     with pytest.raises(ValueError) as err:
         one({"image": "x", "environment_file": "DB_PASSWORD=dummy-secret-123"})
     assert "dummy-secret-123" not in str(err.value)
+
+
+def test_reserved_suffix_matches_the_helper():
+    helper = os.path.join(os.path.dirname(__file__), "..", "files", "scripts", "appsvc_docker", "appsvc_docker.py")
+    with open(helper) as f:
+        assert 'OLD = "{}"'.format(OLD_SUFFIX) in f.read()
+
+
+@pytest.mark.parametrize("value", [[], "", 0, False])
+def test_falsy_wrong_types_are_not_an_empty_docker(value):
+    with pytest.raises(ValueError, match="docker: must be a mapping"):
+        docker_plan(value, "shop")
+    with pytest.raises(ValueError, match="docker.containers must be a keyed map"):
+        docker_plan({"containers": value}, "shop")
+    with pytest.raises(ValueError, match="docker:defaults: must be a mapping"):
+        docker_plan({"defaults": value}, "shop")
+    with pytest.raises(ValueError, match="docker.containers.app: must be a mapping"):
+        docker_plan({"containers": {"app": value}}, "shop")
+
+
+def test_null_docker_sections_are_empty():
+    assert docker_plan(None, "shop") == []
+    assert docker_plan({"defaults": None, "containers": None}, "shop") == []
+
+
+@pytest.mark.parametrize("mode", ["0400\n", "04\n00"])
+def test_environment_file_mode_rejects_line_breaks(mode):
+    with pytest.raises(ValueError, match="target_mode must be a quoted octal"):
+        one({"image": "x", "environment_file": {"target": "/a", "target_uid": 1, "target_mode": mode}})
+
+
+@pytest.mark.parametrize("bind", ["/host/x:/app/.env/:ro", "/host/x://app//.env:ro", "/host/x:/app/sub/../.env:ro"])
+def test_bind_target_collision_normalizes_paths(bind):
+    with pytest.raises(ValueError, match="mounts the environment_file target /app/.env"):
+        one({"image": "x", "binds": [bind],
+             "environment_file": {"target": "/app/.env", "target_uid": 33, "vars": {"A": "1"}}})

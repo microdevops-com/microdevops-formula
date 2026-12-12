@@ -6,51 +6,19 @@ import json
 
 import yaml
 
-from salt://appsvc/lib/core.py import _check_unknown_keys, absolute_path, check_map_key, deep_format, path_inside, sources_containing
+from salt://appsvc/lib/core.py import _check_unknown_keys, absolute_path, check_map_key, check_mode, deep_format, flag, path_inside, sources_containing, user_owner
 
-# Renders the instance's config file(s) from `settings["config"]`, a dict of
-# named entries each describing one file. The entry's key is available as
-# `{confname}` within the entry, so a filename can be declared once (as the key)
-# instead of repeated in `name`:
-#
-#   config:
-#     custom.ini:                          # {confname} == "custom.ini"
-#       name: "{install_dir}/conf/{confname}"
-#       format: ini                        # optional: yaml (default), ini, json
-#       contents: {server: {http_port: 3000}}  # dict/list -> rendered via format; strings used verbatim
-#     extra:
-#       name: "{install_dir}/extra.conf"
-#       source: salt://my-formula/files/extra.conf.jinja
-#       template: jinja
-#     secrets.env:
-#       name: "{install_dir}/secrets.env"
-#       mode: "600"
-#       show_changes: false                # no diff in salt's output (secrets)
-#       contents: "TOKEN=...\n"
-#     sudoers:
-#       name: /etc/sudoers.d/app
-#       mode: "440"
-#       contents: "app ALL=(root) NOPASSWD: /usr/bin/systemctl restart app\n"
-#       check_cmd: /usr/sbin/visudo -c -f  # gets the new file appended; written only on exit 0
-#       tmp_dir: /etc/sudoers.d            # where that file is created (salt's default: its cwd)
-#     app.yaml:
-#       name: /etc/app/app.yaml
-#       contents: {...}
-#       check_cmd: "/usr/local/bin/app check --config"   # the binary this apply fetches
-#       require: [svc]                     # so it waits for that fetch; a failed one blocks the write
-#
-# This deliberately stays narrower than _include/file_manager - it covers the
-# common case of explicitly named files per instance.
-
-
-# Render a config-file body from structured `contents` in a chosen format.
+# Renders the instance's config file(s) from `settings["config"]` (keyed map,
+# see pillar.example). Each entry's key is available as `{confname}` within the
+# entry so a filename can be declared once as the key instead of repeated in
+# `name`.
 
 
 def render_config(contents, fmt="yaml"):
     """Render `contents` to a config-file body string in `fmt` (yaml|ini|json).
 
     Raises ValueError on an unsupported format. Placeholders in `contents` are
-    already expanded by init.sls before this runs.
+    already expanded by lib/build.py before this runs.
     """
     if fmt in ("yaml", "yml"):
         return yaml.safe_dump(contents, default_flow_style=False)
@@ -111,9 +79,7 @@ def check_config(key, item):
         raise ValueError("config:{}: set exactly one of `contents` and `source`".format(key))
     # file.managed takes any truthy value as "show the diff": the string "false"
     # (a quoted Jinja result, say) would print the file's secrets.
-    if "show_changes" in item and not isinstance(item["show_changes"], bool):
-        raise ValueError("config:{}: `show_changes` must be true or false (a boolean), got {!r}".format(
-            key, item["show_changes"]))
+    flag(item, "show_changes", False, "config:{}".format(key))
     if "require" in item:
         require = item["require"]
         if not isinstance(require, list) or not all(isinstance(ref, str) and ref in CONFIG_REQUIRE
@@ -122,7 +88,8 @@ def check_config(key, item):
                 key, ", ".join(CONFIG_REQUIRE), require))
 
 
-def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
+def config_files(plan, prefix, settings, source_refs=None, fetch_refs=(),
+                 require=(), install_dir_refs=(), dir_refs=None):
     """Render the instance's config file(s). Returns {key: ref}: the refs trigger a restart when they
     change, and the docker block watches entries by key.
 
@@ -139,10 +106,15 @@ def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
     the svc block isn't in the apply (ADR 0007)."""
 
     source_refs = source_refs or {}
+    dir_refs = dir_refs or {}
     install_dir = settings.get("install_dir")
 
-    config = settings.get("config", {})
-    owner = settings.get("user") or {}
+    config = settings.get("config")
+    if config is None:
+        return {}
+    if not isinstance(config, dict):
+        raise ValueError("config must be a keyed map, got {!r}".format(config))
+    owner_name, owner_group = user_owner(settings.get("user"))
     sid = "_".join(prefix + ["config"])
     changed = {}
 
@@ -153,16 +125,16 @@ def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
 
         # {confname} = this entry's key; narrow late expansion (like fetch's
         # {file}), so the filename lives in one place. Other
-        # placeholders are already resolved by init.sls and left untouched.
+        # placeholders are already resolved by lib/build.py and left untouched.
         item = deep_format(item, {"confname": key})
 
         item_id = "{}_{}".format(sid, key)
         absolute_path(item["name"], "config:{}: `name`".format(key))
         kwargs = dict(name=item["name"],
-                      user=item.get("user", owner.get("name", "root")),
-                      group=item.get("group", owner.get("group", owner.get("name", "root"))),
-                      mode=item.get("mode", "644"),
-                      makedirs=item.get("makedirs", True))
+                      user=item.get("user", owner_name),
+                      group=item.get("group", owner_group),
+                      mode=check_mode("config:{}: `mode`".format(key), item.get("mode", "644"), example="644"),
+                      makedirs=flag(item, "makedirs", True, "config:{}".format(key)))
         # Passed to file.managed only when set (unset = salt's defaults).
         # check_cmd: salt writes the new contents to a temporary file in
         # tmp_dir (with the entry's owner and mode), runs check_cmd with that
@@ -181,10 +153,15 @@ def config_files(plan, prefix, settings, source_refs=None, fetch_refs=()):
                 contents = render_config(contents, item.get("format", "yaml"))
             kwargs["contents"] = contents
 
-        needs = [source_refs[k] for k in sources_containing(item["name"], settings.get("sources"))
-                 if k in source_refs]
+        needs = list(require)
+        if install_dir_refs and install_dir and path_inside(item["name"], install_dir):
+            needs += list(install_dir_refs)
+        needs += [ref for parent, ref in dir_refs.items() if path_inside(item["name"], parent)]
+        needs += [source_refs[k] for k in sources_containing(item["name"], settings.get("sources"))
+                  if k in source_refs]
         if fetch_refs and ("svc" in item.get("require", ()) or (install_dir and path_inside(item["name"], install_dir))):
-            needs += [ref for ref in fetch_refs if ref not in needs]
+            needs += list(fetch_refs)
+        needs = list(dict.fromkeys(needs))
         if needs:
             kwargs["require"] = needs
 

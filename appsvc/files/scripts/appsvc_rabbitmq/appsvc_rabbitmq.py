@@ -248,7 +248,7 @@ def plan_operations(request, vhosts, users, permissions):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="appsvc-rabbitmq", description=__doc__.split("\n")[1])
+    parser = argparse.ArgumentParser(prog="appsvc-rabbitmq", description=" ".join(__doc__.split("\n\n")[0].split()))
     commands = parser.add_subparsers(dest="command", required=True)
     apply = commands.add_parser("apply")
     apply.add_argument("--dry-run", action="store_true")
@@ -271,7 +271,7 @@ def main(argv=None):
     for comment, method, path, body in operations:
         comments = comment if isinstance(comment, list) else [comment]
         if args.dry_run:
-            done.extend(comments)
+            done.extend("would: " + c for c in comments)
             continue
         log("+ {} /api{}".format(method, path))
         try:

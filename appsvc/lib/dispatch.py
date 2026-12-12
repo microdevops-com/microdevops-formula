@@ -52,23 +52,29 @@ def dispatch(plan, prefix, settings, blocks=None, web=None, units=None, containe
     # checkouts must exist as declared, or those don't run.
     account, ssh_refs = user_and_ssh(plan, prefix, settings) if on("user") else ([], [])
     prepared += account
+    install_dir_refs = []
     if on("install_dir"):
-        prepared += install_dir(plan, prefix, settings, require=account) or []
+        install_dir_refs = install_dir(plan, prefix, settings, require=account) or []
+        prepared += install_dir_refs
     dir_refs = {}
     if on("dirs"):
         dir_refs = dirs(plan, prefix, settings, require=account)
         prepared += list(dir_refs.values())
 
     changed = []
+    pyenv_refs = []
     if blocks is None or blocks & {"pyenv", "nvm", "tools", "shell_env"}:
         runtimes = runtime_plans(settings, blocks)
         for runtime in ("pyenv", "nvm"):
             if on(runtime):
-                changed += install_runtime(plan, prefix, runtime, runtimes[runtime], prepared)
+                refs = install_runtime(plan, prefix, runtime, runtimes[runtime], prepared)
+                changed += refs
+                if runtime == "pyenv":
+                    pyenv_refs = refs
         if on("tools"):
-            changed += tools(plan, prefix, runtimes["tools"])
+            changed += tools(plan, prefix, runtimes["tools"], require=account)
         if on("shell_env"):
-            prepared += env_sh(plan, prefix, settings, runtimes["env_sh"]) or []
+            prepared += env_sh(plan, prefix, settings, runtimes["env_sh"], require=account) or []
 
     source_refs = sources(plan, prefix, settings, require=account + ssh_refs) if on("sources") else {}
     changed += list(source_refs.values())
@@ -82,10 +88,16 @@ def dispatch(plan, prefix, settings, blocks=None, web=None, units=None, containe
         prepared += data_refs
     config_refs = {}
     if on("config"):
-        config_refs = config_files(plan, prefix, settings, source_refs, fetch_refs) or {}
+        config_refs = config_files(plan, prefix, settings, source_refs, fetch_refs,
+                                   require=account, install_dir_refs=install_dir_refs, dir_refs=dir_refs) or {}
         changed += list(config_refs.values())
     if on("venv"):
-        changed = list(python_venv(plan, prefix, settings, fetch_refs) or []) + changed
+        # What the venv builds on: the fetch, the account and directories, the
+        # pyenv interpreter and checkouts that may hold its requirements. Only
+        # states of this apply exist here, so a filtered run keeps working.
+        venv_require = list(dict.fromkeys(fetch_refs + prepared + pyenv_refs + list(source_refs.values())))
+        changed = list(python_venv(plan, prefix, settings, venv_require,
+                                   install_dir_refs=install_dir_refs) or []) + changed
 
     if web is None:
         web = web_plan(settings, prefix[-1], blocks)
@@ -94,7 +106,8 @@ def dispatch(plan, prefix, settings, blocks=None, web=None, units=None, containe
         # The pools'/vhosts' own prerequisite, so it follows them (not `dirs`)
         # in a filtered apply: `block: nginx` alone must not fail `nginx -t`.
         # {dir: ref}: each pool and vhost requires the directories of its own logs.
-        log_refs = log_dirs(plan, prefix, settings, web["log_dirs"], source_refs, dir_refs)
+        log_refs = log_dirs(plan, prefix, settings, web["log_dirs"], source_refs, dir_refs,
+                            require=account, install_dir_refs=install_dir_refs)
     if on("php_fpm"):
         php_fpm(plan, prefix, web["pools"], log_refs=log_refs)
 
@@ -106,24 +119,30 @@ def dispatch(plan, prefix, settings, blocks=None, web=None, units=None, containe
     if on("systemd"):
         if units is None:
             units = systemd_plan(settings.get("systemd"), prefix[-1], settings.get("user"))
-        running = systemd_unit(plan, prefix, settings, units, watch=changed, require=prepared)
+        running = systemd_unit(plan, prefix, settings, units, watch=changed, require=prepared,
+                               account=account)
     docker_refs = []
     if on("docker"):
         if containers is None:
-            containers = docker_plan(settings.get("docker"), prefix[-1], list((settings.get("config") or {}).keys()))
-        docker_refs = docker(plan, prefix, settings, containers, require=prepared + changed,
+            cfg = settings.get("config")
+            if cfg is not None and not isinstance(cfg, dict):
+                raise ValueError("config must be a keyed map, got {!r}".format(cfg))
+            containers = docker_plan(settings.get("docker"), prefix[-1], list((cfg or {}).keys()))
+        docker_refs = docker(plan, prefix, containers, require=prepared + changed,
                              config_refs=config_refs, deploy=deploy, full=full)
     if on("commands"):
         # A kept unit's _reconcile already requires everything prepared and
         # changed (pre commands included). Without one (no units, only
         # `delete: true`, or systemd filtered out) post commands require those
         # directly, so a failed checkout, config or pre command stops them.
-        # Containers (and their exec commands) are waited for too.
-        post_require = (running or prepared + changed) + docker_refs
+        # Requested deletions (systemd _delete, docker _delete and its env
+        # file) and containers (with their exec commands) are waited for too.
+        kept = bool(running) and any(not unit["delete"] for unit in units)
+        post_require = (running if kept else prepared + changed + (running or [])) + docker_refs
         run_commands(plan, prefix, settings, phase="post", require=post_require, refs=refs, skipped=skipped)
 
     if on("cron"):
-        cron(plan, prefix, settings)
+        cron(plan, prefix, settings, require=account)
     if on("nginx"):
         sockets = {pool["key"]: pool["listen"] for pool in web["pools"]}
         nginx_vhost(plan, prefix, web["vhosts"], sockets, log_refs=log_refs)

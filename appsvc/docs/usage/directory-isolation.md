@@ -28,7 +28,11 @@ the instance just the path:
 user: {home: {group: www-data, mode: "750"}}     user: {home: "/var/www/{name}"}
 ```
 
-`mode: null` (or `group: null`) in a later layer drops it back to unmanaged.
+`mode: null` in a later layer drops the mode back to unmanaged. `group: null`
+drops the group back to its default, the instance's `user.group`: appsvc
+always manages the owner and group of an `install_dir`, and of a managed
+home once it has a `user`, `group`, or `mode` (a home with none of those isn't
+touched).
 
 What still breaks it, so check:
 

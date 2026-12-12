@@ -113,14 +113,6 @@
  ],
  [
   "file",
-  "absent",
-  "appsvc_w_nginx_tls_htpasswd",
-  {
-   "name": "/etc/nginx/htpasswd/w_tls"
-  }
- ],
- [
-  "file",
   "managed",
   "appsvc_w_nginx_tls_vhost",
   {
@@ -173,9 +165,14 @@
  [
   "file",
   "absent",
-  "appsvc_w_nginx_plain_htpasswd",
+  "appsvc_w_nginx_tls_htpasswd",
   {
-   "name": "/etc/nginx/htpasswd/w_plain"
+   "name": "/etc/nginx/htpasswd/w_tls",
+   "require": [
+    {
+     "cmd": "appsvc_w_nginx_tls_activate"
+    }
+   ]
   }
  ],
  [
@@ -225,6 +222,19 @@
     },
     {
      "file": "appsvc_w_log_dir_/var/log/nginx"
+    }
+   ]
+  }
+ ],
+ [
+  "file",
+  "absent",
+  "appsvc_w_nginx_plain_htpasswd",
+  {
+   "name": "/etc/nginx/htpasswd/w_plain",
+   "require": [
+    {
+     "cmd": "appsvc_w_nginx_plain_activate"
     }
    ]
   }
