@@ -15,7 +15,7 @@
   kinds    - dashboard kinds (`pmm3:dashboards:dashboard_definitions[].template`):
                extends  - parent kinds, defined above it. subject, grid and uid_ns come from the first parent,
                           unless set; the parents' sections go first, each section once
-               subject  - context key with the dashboard subject (node_name, wsrep_cluster_name)
+               subject  - context key with the dashboard subject (node_name, wsrep_cluster_name, replication_set)
                grid     - layout: panel width/height, panels per row
                uid_ns   - uid namespace, default - the kind name: dashboard uid = md5(uid_ns:subject),
                           rule uid = md5(dashboard uid:alert key). Kinds of one subject share it: one dashboard per
@@ -24,9 +24,15 @@
   catalog  - kinds resolved for alerts.jinja: {subject, grid, uid_ns, sections: [section + its name]}.
   renamed  - former kind names and context keys -> hint: alerts.jinja fails on them instead of dropping alerts.
 
-  __T__ in expressions is replaced with the dashboard subject (node_name or wsrep_cluster_name).
+  __T__ in expressions is replaced with the dashboard subject (node_name, wsrep_cluster_name or replication_set).
   Replication: MySQL 8.4 has only SHOW REPLICA STATUS, the exporter names its metrics after the new columns
   (mysql_slave_status_replica_io_running, ..._seconds_behind_source) - the expressions take both names.
+  MongoDB: pmm-agent scrapes mongodb_exporter twice (jobs *_hr and *_lr), every series comes in two copies - the
+  expressions aggregate by service_name. A replica set is found by the PMM label replication_set (pmm3_agent
+  replication_set), not by rs_nm: the set name may repeat in other organizations. MongoDB 5.0+ reports
+  isWritablePrimary in place of ismaster - the expressions take both. Members are healthy in PRIMARY, SECONDARY and
+  ARBITER (my_state 1, 2, 7); STARTUP (0) is not caught. The primary has no own replication lag series (self="1"),
+  the lag expression gives it 0.
   [[ ]] in summary is replaced with {{ }} (Grafana go-template), to avoid clashing with Jinja.
 
   style - panel look (timeseries):
@@ -37,6 +43,15 @@
 {%- set fs = 'fstype!~"rootfs|selinuxfs|autofs|rpc_pipefs|tmpfs|udev|none|fuse.snapfuse"' %}
 {%- set n = 'node_name=~"__T__"' %}
 {%- set s = 'service_name=~"__T__-mysql"' %}
+{%- set m = 'service_name=~"__T__-mongodb"' %}
+{%- set rs = 'replication_set="__T__"' %}
+{#- uptime panels: a solid area, no threshold line #}
+{%- set uptime_style = {'raw': {
+      'color': {'mode': 'palette-classic'}, 'decimals': 0,
+      'custom': {'drawStyle': 'line', 'fillOpacity': 100, 'gradientMode': 'hue', 'lineWidth': 0, 'showPoints': 'never',
+                 'spanNulls': true, 'thresholdsStyle': {'mode': 'off'}},
+      'legend': {'showLegend': false, 'displayMode': 'hidden', 'placement': 'bottom', 'calcs': []},
+      'tooltip': {'mode': 'single', 'sort': 'none'}}} %}
 {%- set alerts = {
   'disk_space_usage': {
     'style': {'color': '#7EB26D', 'fill': 10},
@@ -103,12 +118,7 @@
     'summary': 'Replica lag [[ humanizeDuration $values.B.Value ]]',
   },
   'server_uptime_threshold': {
-    'style': {'raw': {
-      'color': {'mode': 'palette-classic'}, 'decimals': 0,
-      'custom': {'drawStyle': 'line', 'fillOpacity': 100, 'gradientMode': 'hue', 'lineWidth': 0, 'showPoints': 'never',
-                 'spanNulls': true, 'thresholdsStyle': {'mode': 'off'}},
-      'legend': {'showLegend': false, 'displayMode': 'hidden', 'placement': 'bottom', 'calcs': []},
-      'tooltip': {'mode': 'single', 'sort': 'none'}}},
+    'style': uptime_style,
     'panel_id': 11, 'panel_title': '[__T__] Server Uptime', 'unit': 's', 'legend': 'Server uptime',
     'name': '[__T__] MySQL server restarted',
     'expr': 'avg by (service_name) (mysql_global_status_uptime{' ~ s ~ '})',
@@ -131,6 +141,78 @@
     'op': 'gt', 'threshold': 0.7, 'reducer': 'max', 'range': '10s', 'frequency': '10s', 'for': '0m',
     'summary': 'Flow control paused [[ humanizePercentage $values.B.Value ]] on [[ $labels.service_name ]]',
   },
+  'mongodb_up': {
+    'style': {'color': '#8F3BB8', 'fill': 10},
+    'panel_id': 21, 'panel_title': '[__T__] MongoDB Up', 'unit': 'short', 'legend': 'MongoDB is up', 'min': 0, 'max': 1,
+    'name': '[__T__] MongoDB is DOWN',
+    'expr': 'min by (service_name) (mongodb_up{' ~ m ~ '})',
+    'op': 'lt', 'threshold': 0.5, 'reducer': 'max', 'range': '1m', 'frequency': '30s', 'for': '0m',
+    'summary': 'mongodb_up [[ $values.B.Value ]] (1 = up)',
+  },
+  'mongodb_uptime': {
+    'style': uptime_style,
+    'panel_id': 22, 'panel_title': '[__T__] MongoDB Uptime', 'unit': 's', 'legend': 'MongoDB uptime',
+    'name': '[__T__] MongoDB restarted',
+    'expr': 'avg by (service_name) (mongodb_instance_uptime_seconds{' ~ m ~ '})',
+    'op': 'lt', 'threshold': 300, 'reducer': 'last', 'range': '1m', 'frequency': '30s', 'for': '0m',
+    'summary': 'MongoDB uptime [[ humanizeDuration $values.B.Value ]]',
+  },
+  'mongodb_tickets': {
+    'style': {'fill': 2, 'width': 2},
+    'panel_id': 23, 'panel_title': '[__T__] WiredTiger Tickets Available', 'unit': 'short', 'legend': '{{txn_rw}}', 'min': 0,
+    'name': '[__T__] MongoDB WiredTiger tickets available {op} {thr}',
+    'expr': 'min by (service_name, txn_rw) (mongodb_ss_wt_concurrentTransactions_available{' ~ m ~ '})',
+    'op': 'lt', 'threshold': 50, 'reducer': 'max', 'range': '1m', 'frequency': '30s', 'for': '0m',
+    'summary': '[[ $labels.txn_rw ]] tickets available [[ $values.B.Value ]]',
+  },
+  'mongodb_cache_dirty': {
+    'style': {'color': '#FF9830', 'fill': 7},
+    'panel_id': 24, 'panel_title': '[__T__] WiredTiger Cache Dirty', 'unit': 'percentunit', 'legend': 'Dirty share of the cache', 'min': 0,
+    'name': '[__T__] MongoDB WiredTiger cache dirty {op} {thr_pct}%',
+    'expr': 'max by (service_name) (mongodb_ss_wt_cache_tracked_dirty_bytes_in_the_cache{' ~ m ~ '}) / max by (service_name) (mongodb_ss_wt_cache_maximum_bytes_configured{' ~ m ~ '})',
+    'op': 'gt', 'threshold': 0.1, 'reducer': 'min', 'range': '5m', 'frequency': '1m', 'for': '0m',
+    'summary': 'Dirty [[ humanizePercentage $values.B.Value ]] of the cache',
+  },
+  'mongodb_member_state': {
+    'style': {'color': '#E02F44', 'fill': 10},
+    'panel_id': 26, 'panel_title': '[__T__] Replica Set Member State', 'unit': 'short', 'legend': 'Abnormal state code (0 - healthy)', 'min': 0,
+    'name': '[__T__] MongoDB member state abnormal',
+    'expr': 'max by (service_name) (mongodb_mongod_replset_my_state{' ~ m ~ '} != 1 != 2 != 7) or max by (service_name) (mongodb_mongod_replset_my_state{' ~ m ~ '}) * 0',
+    'op': 'gt', 'threshold': 0, 'reducer': 'min', 'range': '1m', 'frequency': '30s', 'for': '0m',
+    'summary': 'Member state [[ $values.B.Value ]] (3 RECOVERING, 5 STARTUP2, 6 UNKNOWN, 8 DOWN, 9 ROLLBACK, 10 REMOVED)',
+  },
+  'mongodb_replication_lag': {
+    'style': {'color': '#B877D9', 'fill': 10, 'decimals': 0, 'legend_calcs': ['lastNotNull']},
+    'panel_id': 27, 'panel_title': '[__T__] Replication Lag', 'unit': 's', 'legend': 'Replication lag', 'min': 0,
+    'name': '[__T__] MongoDB replication lag {op} {thr}s',
+    'expr': 'max by (service_name) (mongodb_mongod_replset_member_replication_lag{' ~ m ~ ', self="1"}) or max by (service_name) (mongodb_mongod_replset_my_state{' ~ m ~ '}) * 0',
+    'op': 'gt', 'threshold': 60, 'reducer': 'min', 'range': '5m', 'frequency': '1m', 'for': '0m',
+    'summary': 'Replication lag [[ humanizeDuration $values.B.Value ]] for 5 minutes',
+  },
+  'mongodb_oplog_window': {
+    'style': {'color': '#5794F2', 'fill': 4},
+    'panel_id': 28, 'panel_title': '[__T__] Oplog Window', 'unit': 's', 'legend': 'Oplog window', 'min': 0,
+    'name': '[__T__] MongoDB oplog window is short',
+    'expr': 'min by (service_name) (mongodb_mongod_replset_oplog_head_timestamp{' ~ m ~ '} - mongodb_mongod_replset_oplog_tail_timestamp{' ~ m ~ '})',
+    'op': 'lt', 'threshold': 86400, 'reducer': 'max', 'range': '5m', 'frequency': '1m', 'for': '0m',
+    'summary': 'Oplog window [[ humanizeDuration $values.B.Value ]]',
+  },
+  'mongodb_rs_primary': {
+    'style': {'color': '#FFF899', 'fill': 0, 'width': 3},
+    'panel_id': 1, 'panel_title': 'Primaries', 'unit': 'short', 'legend': 'Primaries', 'min': 0,
+    'name': '[__T__] MongoDB replica set has NO PRIMARY',
+    'expr': 'sum by (replication_set) (max by (replication_set, service_name) (mongodb_ss_repl_ismaster{' ~ rs ~ '} or mongodb_ss_repl_isWritablePrimary{' ~ rs ~ '}))',
+    'op': 'lt', 'threshold': 1, 'reducer': 'max', 'range': '1m', 'frequency': '30s', 'for': '0m',
+    'summary': 'Primaries [[ $values.B.Value ]]',
+  },
+  'mongodb_rs_members_health': {
+    'style': {'fill': 2, 'width': 2},
+    'panel_id': 2, 'panel_title': 'Members Health', 'unit': 'short', 'legend': '{{member_idx}}', 'min': 0, 'max': 1,
+    'name': '[__T__] MongoDB replica set member UNHEALTHY',
+    'expr': 'min by (member_idx) (mongodb_rs_members_health{' ~ rs ~ '})',
+    'op': 'lt', 'threshold': 0.5, 'reducer': 'max', 'range': '1m', 'frequency': '30s', 'for': '0m',
+    'summary': '[[ $labels.member_idx ]] health [[ $values.B.Value ]] (1 = healthy, the minimum over the views of all members)',
+  },
 } %}
 
 {%- set sections = {
@@ -140,6 +222,9 @@
   'mysql_replication': {'row_id': 6,  'title': 'MySQL Replication',     'alerts': ['mysql_replication_status', 'mysql_replication_lag'],
                         'enabled': false},
   'pxc':               {'title': none, 'alerts': ['pxc_size', 'pxc_flow_control']},
+  'mongodb':           {'row_id': 20, 'title': 'MongoDB',               'alerts': ['mongodb_up', 'mongodb_uptime', 'mongodb_tickets', 'mongodb_cache_dirty']},
+  'mongodb_replication': {'row_id': 25, 'title': 'MongoDB Replication', 'alerts': ['mongodb_member_state', 'mongodb_replication_lag', 'mongodb_oplog_window']},
+  'mongodb_rs':        {'title': none, 'alerts': ['mongodb_rs_primary', 'mongodb_rs_members_health']},
 } %}
 
 {#- node: uid_ns is the former kind name, so the existing dashboards and rules keep their uids #}
@@ -155,6 +240,14 @@
   'pxc_cluster': {
     'subject': 'wsrep_cluster_name', 'grid': {'w': 8, 'h': 8, 'cols': 2}, 'uid_ns': 'pxc_size',
     'sections': ['pxc'],
+  },
+  'mongodb': {
+    'extends': ['node'],
+    'sections': ['mongodb', 'mongodb_replication'],
+  },
+  'mongodb_replset': {
+    'subject': 'replication_set', 'grid': {'w': 8, 'h': 8, 'cols': 2},
+    'sections': ['mongodb_rs'],
   },
 } %}
 
