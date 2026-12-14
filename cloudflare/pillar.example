@@ -1,10 +1,26 @@
-# see https://github.com/cloudflare/salt-cloudflare
+# see https://github.com/microdevops-com/salt-cloudflare (cloudflare.py)
+# Each part is optional: a zone with only rules/settings does not touch its DNS records.
 
 cloudflare:
   example.com:
     api_token: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     zone_id: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    # DNS: the whole zone is managed, records missing here are deleted (salt_managed: false to keep one)
     records:
       - name: srv1.example.com
         content: 1.2.3.4
         type: A
+    # Rules per ruleset phase: only listed phases are managed, a listed phase is replaced as a whole.
+    # Rules are matched by description (must be unique per phase). An export of the live zone is the
+    # easiest start. Token needs Zone WAF Edit (and Config/Cache Rules Edit for those phases).
+    rules:
+      http_request_firewall_custom:
+        - description: block admin from outside the office
+          action: block
+          expression: (starts_with(http.request.uri.path, "/admin") and not ip.src in $office)
+      http_ratelimit: []  # listed and empty: the phase must have no rules
+    # Zone settings: only listed ones are managed. Token needs Zone Settings Edit.
+    settings:
+      ssl: strict
+      min_tls_version: "1.2"
+      always_use_https: "on"
