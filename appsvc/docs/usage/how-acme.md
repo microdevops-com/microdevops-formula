@@ -41,8 +41,14 @@ served.
 
 ## Rules
 
-- Certificates are ECC (`ec-256`), whatever the account's `args` say. A
-  domain with only an RSA certificate gets an ECC one issued once.
+- acme.sh must be 3.1.8 or newer; an older one fails the vhost with "upgrade
+  your acme" (apply the acme state).
+- Certificates are ECC (`ec-384`), whatever the account's `args` say.
+- An RSA certificate of the vhost's first name fails the vhost, with the
+  `acme_local.sh --remove -d <name>` that clears it.
+- An `ec-256` certificate from before keeps working and moves to `ec-384` at
+  its next renewal; until then a `names` change on it fails with acme.sh's
+  "Domain key exists ... --force" (renew it once by hand with `--force`).
 - acme.sh keeps one certificate record per account and main name: two vhosts
   on a host with the same `acme_account` and the same first name fail the
   render.

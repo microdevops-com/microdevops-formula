@@ -205,6 +205,11 @@ helper, calling the account's `/opt/acme/<acct>/home/acme_local.sh` instead of
 `verify_and_issue.sh` (the acme state must have written it). Cert paths are
 unchanged. See [0028](docs/decisions/0028-acme-issued-by-appsvc-acme.md).
 
+- **Migration:** apply the acme state (it installs acme.sh `master`) before
+  appsvc on every host with ACME vhosts: the helper needs acme.sh 3.1.8 or
+  newer. An older one fails the vhost, `test=True` included: "acme.sh vX is
+  older than v3.1.8: upgrade your acme".
+
 - A cert that isn't due reports no change (it used to on every apply), and
   `test=True` says whether it would issue, renew or install.
 - acme.sh stores `nginx -s reload` as the cert's reload command, so the
@@ -212,8 +217,13 @@ unchanged. See [0028](docs/decisions/0028-acme-issued-by-appsvc-acme.md).
 - A cert acme.sh already holds under other paths (a vhost moved from the
   legacy `app` formula) is installed to appsvc's paths instead of failing
   `nginx -t`.
-- Certificates are ECC (`ec-256`), whatever the account's `args` say. A
-  domain with only an RSA certificate gets an ECC one issued once.
+- Certificates are ECC (`ec-384`), whatever the account's `args` say.
+  Existing `ec-256` ones keep working and move to `ec-384` at their next
+  renewal (acme.sh's cron); until then a `names` change on one fails with
+  acme.sh's "Domain key exists ... --force" (renew it once by hand with
+  `--renew --force`).
+- An RSA certificate of a vhost's first name (acme.sh before 3.0) fails the
+  vhost with the `acme_local.sh --remove -d <name>` that clears it.
 - Two vhosts on a host with the same `acme_account` and the same first name
   fail the render: acme.sh keeps one certificate record for them.
 - **Once per ACME vhost:** the first apply reports "installed the

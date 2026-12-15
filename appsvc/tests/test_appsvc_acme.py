@@ -27,7 +27,8 @@ with open(os.path.join(state, "calls"), "a") as f:
 conf_path = os.path.join(state, "conf.json")
 # Like acme.sh's _initpath: without a key length, an RSA record wins.
 rsa_path = os.path.join(state, "conf_rsa.json")
-if "--ecc" not in args and "--keylength" not in args and os.path.exists(rsa_path):
+rsa = "--ecc" not in args and "--keylength" not in args and os.path.exists(rsa_path)
+if rsa:
     conf_path = rsa_path
 conf = json.load(open(conf_path)) if os.path.exists(conf_path) else None
 def rc(name):
@@ -41,8 +42,13 @@ def install(conf):
         if flag != "--reloadcmd":
             open(args[args.index(flag) + 1], "w").write("pem")
     json.dump(conf, open(conf_path, "w"))
+if args[0] == "--version":
+    print("https://github.com/acmesh-official/acme.sh")
+    version = os.path.join(state, "version")
+    print(open(version).read() if os.path.exists(version) else "v3.1.8")
+    sys.exit(rc("version_rc"))
 if args[0] == "--info":
-    print("DOMAIN_CONF=/somewhere/{{0}}.conf".format(args[2]))
+    print("DOMAIN_CONF=/somewhere/{{0}}{{1}}/{{0}}.conf".format(args[2], "" if rsa else "_ecc"))
     if conf is None:
         print("cat: /somewhere: No such file or directory")
     else:
@@ -136,8 +142,8 @@ def test_new_certificate_is_issued_with_our_paths_and_reload_command(env):
     proc = env.call("a.example.com", "b.example.com")
     assert proc.returncode == 0, proc.stderr
     assert result(proc) == (True, "issued a certificate for a.example.com, b.example.com")
-    assert env.calls() == [["--issue", "-d", "a.example.com", "-d", "b.example.com",
-                            "--keylength", "ec-256"] + ours(env)]
+    assert env.calls()[3:] == [["--issue", "-d", "a.example.com", "-d", "b.example.com",
+                            "--keylength", "ec-384"] + ours(env)]
     assert "issue log line" in proc.stderr
 
 
@@ -148,8 +154,10 @@ def test_certificate_not_due_with_our_settings_is_no_change(env):
     assert proc.returncode == 0, proc.stderr
     changed, comment = result(proc)
     assert not changed and comment == "certificate for a.example.com is up to date, next renewal tomorrow"
-    assert [c[0] for c in env.calls()] == ["--issue", "--info"]
-    assert env.calls()[1] == ["--info", "-d", "a.example.com", "--ecc"]
+    assert env.calls() == [["--version"], ["--info", "-d", "a.example.com"],
+                           ["--info", "-d", "a.example.com", "--ecc"], env.calls()[3],
+                           ["--info", "-d", "a.example.com", "--ecc"]]
+    assert env.calls()[3][0] == "--issue"
 
 
 def test_certificate_installed_elsewhere_is_installed_to_our_paths(env, tmp_path):
@@ -165,15 +173,56 @@ def test_certificate_installed_elsewhere_is_installed_to_our_paths(env, tmp_path
     assert os.path.exists(env.base + "_key.key")
 
 
-def test_an_rsa_record_of_the_same_domain_is_not_used(env, tmp_path):
-    env.stored()
+RSA_FAILURE = ("failed: acme.sh has an RSA certificate for a.example.com "
+               "(/somewhere/a.example.com/a.example.com.conf); appsvc uses only ECC ones and acme.sh "
+               "picks the RSA one wherever no key type is given. Remove it: {} --remove -d "
+               "a.example.com (then delete /somewhere/a.example.com if you like)")
+
+
+@pytest.mark.parametrize("with_ecc", [True, False])
+def test_an_rsa_record_of_the_main_domain_fails_with_how_to_remove_it(env, tmp_path, with_ecc):
+    if with_ecc:
+        env.stored()
     (env.state / "conf_rsa.json").write_text(json.dumps(
         {"Le_Domain": "a.example.com", "Le_Alt": "no", "Le_NextRenewTime": "9999999999",
          "Le_RealFullChainPath": str(tmp_path / "rsa_fullchain.cer"), "Le_ReloadCmd": ""}))
     env.set("issue_rc", 2)
+    for dry_run in (False, True):
+        proc = env.call(dry_run=dry_run)
+        assert proc.returncode == 1
+        assert result(proc) == (False, RSA_FAILURE.format(env.local))
+    assert "--issue" not in [c[0] for c in env.calls()]
+
+
+def test_a_removed_rsa_record_is_no_longer_in_the_way(env):
+    # acme.sh --remove renames the conf: --info without --ecc then shows no record.
+    env.stored()
+    env.set("issue_rc", 2)
     assert result(env.call()) == (False, "certificate for a.example.com is up to date, next renewal tomorrow")
-    (env.state / "calls").unlink()
-    assert dry(env)[0] is False
+
+
+@pytest.mark.parametrize("version", ["v3.1.7", "v3.0.8", "v2.9.0"])
+def test_acme_sh_older_than_3_1_8_fails_asking_to_upgrade(env, version):
+    env.set("version", version)
+    for dry_run in (False, True):
+        proc = env.call(dry_run=dry_run)
+        assert proc.returncode == 1
+        assert result(proc) == (False, "failed: acme.sh {} is older than v3.1.8: upgrade your acme "
+                                       "(apply the acme state; its `rev` must give 3.1.8 or newer)".format(version))
+    assert [c[0] for c in env.calls()] == ["--version", "--version"]
+
+
+@pytest.mark.parametrize("version", ["v3.1.8", "v3.1.10", "v3.2.0", "v4.0.0"])
+def test_acme_sh_3_1_8_and_newer_pass(env, version):
+    env.set("version", version)
+    assert env.call().returncode == 0
+
+
+def test_unreadable_acme_sh_version_fails(env):
+    env.set("version", "something else")
+    proc = env.call()
+    assert proc.returncode == 1
+    assert result(proc)[1].startswith("failed: acme.sh --version printed no version: ")
 
 
 def test_certificate_without_reload_command_gets_one(env):
@@ -246,7 +295,7 @@ def test_missing_acme_local_fails(env, tmp_path):
 def dry(env, *domains, **kwargs):
     proc = env.call(*domains, dry_run=True, **kwargs)
     assert proc.returncode == 0, proc.stderr
-    assert all(c[0] == "--info" for c in env.calls())
+    assert all(c[0] in ("--version", "--info") for c in env.calls())
     return result(proc)
 
 
