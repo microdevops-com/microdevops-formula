@@ -107,17 +107,58 @@ SENTRY_AIR_GAP = False
 # of allowed IP addresses for outgoing requests. This is to prevent
 # accidentally leaking sensitive information to third parties.
 #
-# By default, Sentry will not allow requests to private and reserved IP
-# addresses. The default list is `SENTRY_DISALLOWED_IPS` in:
-# https://github.com/getsentry/sentry/blob/master/src/sentry/conf/server.py
+# By default, Sentry will not allow requests to private IP addresses.
+# You can override this by configuring the allowed IP addresses here.
+# Below is the default value, which is a list of IP addresses that are
+# considered "private" and "reserved".
 #
-# To allow requests to specific internal addresses, add them to
-# `SENTRY_ALLOWED_IPS`, which takes precedence over the default list.
-# Avoid overriding `SENTRY_DISALLOWED_IPS`, as a copy of it will not receive
-# updates from newer Sentry releases.
-#
-# SENTRY_ALLOWED_IPS = (
-#     "10.0.0.5/32",
+# SENTRY_DISALLOWED_IPS: tuple[str, ...] = (
+#     # https://en.wikipedia.org/wiki/Reserved_IP_addresses#IPv4
+#     "0.0.0.0/8",
+#     "10.0.0.0/8",
+#     "100.64.0.0/10",
+#     "127.0.0.0/8",
+#     "169.254.0.0/16",
+#     "172.16.0.0/12",
+#     "192.0.0.0/29",
+#     "192.0.2.0/24",
+#     "192.88.99.0/24",
+#     "192.168.0.0/16",
+#     "198.18.0.0/15",
+#     "198.51.100.0/24",
+#     "224.0.0.0/4",
+#     "240.0.0.0/4",
+#     "255.255.255.255/32",
+#     # https://en.wikipedia.org/wiki/IPv6#IPv4-mapped_IPv6_addresses
+#     # Subnets match the IPv4 subnets above
+#     "::ffff:0:0/104",
+#     "::ffff:a00:0/104",
+#     "::ffff:6440:0/106",
+#     "::ffff:7f00:0/104",
+#     "::ffff:a9fe:0/112",
+#     "::ffff:ac10:0/108",
+#     "::ffff:c000:0/125",
+#     "::ffff:c000:200/120",
+#     "::ffff:c058:6300/120",
+#     "::ffff:c0a8:0/112",
+#     "::ffff:c612:0/111",
+#     "::ffff:c633:6400/120",
+#     "::ffff:e000:0/100",
+#     "::ffff:f000:0/100",
+#     "::ffff:ffff:ffff/128",
+#     # https://en.wikipedia.org/wiki/Reserved_IP_addresses#IPv6
+#     "::1/128",
+#     "::ffff:0:0/96",
+#     "64:ff9b::/96",
+#     "64:ff9b:1::/48",
+#     "100::/64",
+#     "2001:0000::/32",
+#     "2001:20::/28",
+#     "2001:db8::/32",
+#     "2002::/16",
+#     "fc00::/7",
+#     "fe80::/10",
+#     "ff00::/8",
 # )
 
 ################
@@ -325,7 +366,6 @@ SENTRY_FEATURES.update(
             "organizations:discover",
             "organizations:global-views",
             "organizations:issue-views",
-            "organizations:incidents",
             "organizations:integrations-issue-basic",
             "organizations:integrations-issue-sync",
             "organizations:invite-members",
@@ -334,7 +374,12 @@ SENTRY_FEATURES.update(
             "organizations:advanced-search",
             "organizations:issue-platform",
             "organizations:monitors",
+            "organizations:dashboards-mep",
+            "organizations:mep-rollout-flag",
+            "organizations:dashboards-rh-widget",
             "organizations:dynamic-sampling",
+            "organizations:workflow-engine-ui",
+            "organizations:workflow-engine-rule-serializers",
             "projects:custom-inbound-filters",
             "projects:data-forwarding",
             "projects:discard-groups",
@@ -350,7 +395,11 @@ SENTRY_FEATURES.update(
             "organizations:visibility-explore-range-high",
             "organizations:transaction-metrics-extraction",
             "organizations:indexed-spans-extraction",
+            "organizations:insights-entry-points",
+            "organizations:insights-initial-modules",
+            "organizations:insights-addon-modules",
             "organizations:insights-modules-use-eap",
+            "organizations:starfish-mobile-appstart",
             "organizations:on-demand-metrics-extraction",
             "projects:span-metrics-extraction",
             "projects:span-metrics-extraction-addons",
@@ -382,18 +431,24 @@ SENTRY_FEATURES.update(
         + (
             "organizations:ourlogs-enabled",
             "organizations:ourlogs-ingestion",
-            "organizations:ourlogs-regex-searches",
+            "organizations:ourlogs-stats",
+            "organizations:ourlogs-replay-ui",
         )
         # Metrics related flags
         + (
             "organizations:tracemetrics-enabled",
+            "organizations:tracemetrics-alerts",
             "organizations:tracemetrics-ingestion",
+            "organizations:tracemetrics-equations-in-alerts",
+            "organizations:tracemetrics-equations-in-explore",
+            "organizations:tracemetrics-multi-metric-selection-in-dashboards",
+            "organizations:tracemetrics-units-ui",
+            "organizations:tracemetrics-stats-bytes-ui",
             "organizations:tracemetrics-pii-scrubbing-ui",
-            "organizations:tracemetrics-dashboard-table",
-            "organizations:tracemetrics-otlp-histograms",
         )
         # Transaction widgets/alerts/saved queries migration UI flags
         + (
+            "organizations:discover-saved-queries-deprecation",
             "organizations:expose-migrated-discover-queries",
             "organizations:performance-transaction-deprecation-banner",
         )
