@@ -42,7 +42,11 @@ label `replication_set` - the `replication_set` of `pmm3_agent:services:mongodb`
 sharing the PMM server, unlike the replica set name itself. Per node: MongoDB down, restarted, WiredTiger tickets and
 dirty cache; member state, own replication lag and oplog window. Per replica set: no primary, an unhealthy member as
 any member sees it - it also covers a host that is down together with its exporter. The expressions work with
-MongoDB 4.4 (`ismaster`, no `dbstats`: the dbPath disk is the node disk alert).
+MongoDB 4.4 (`ismaster`, no `dbstats`: the dbPath disk is the node disk alert). A secondary that sees no primary has
+no replication lag: the lag rule goes to NoData, the primary and an arbiter get 0. A member that fails
+`replSetGetStatus` (removed from the set) has no member list: its state comes from `my_state`, 6 (UNKNOWN). The tickets
+alert is for MongoDB before 7.0: 7.0+ sizes the WiredTiger tickets dynamically, a 7.0+ member gets a stub that stays
+OK (`not checked on 7.0+`) - MongoDB 7.0+ has no saturation alert yet.
 
 The uids come from the kind's `uid_ns` and the subject, not from the kind name. The kinds of one subject share
 `uid_ns`: there is one dashboard per subject, and a node moved from `node` to `mysql` keeps the rules of its node alerts.

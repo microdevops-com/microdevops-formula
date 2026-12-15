@@ -28,11 +28,15 @@
   Replication: MySQL 8.4 has only SHOW REPLICA STATUS, the exporter names its metrics after the new columns
   (mysql_slave_status_replica_io_running, ..._seconds_behind_source) - the expressions take both names.
   MongoDB: pmm-agent scrapes mongodb_exporter twice (jobs *_hr and *_lr), every series comes in two copies - the
-  expressions aggregate by service_name. A replica set is found by the PMM label replication_set (pmm3_agent
-  replication_set), not by rs_nm: the set name may repeat in other organizations. MongoDB 5.0+ reports
-  isWritablePrimary in place of ismaster - the expressions take both. Members are healthy in PRIMARY, SECONDARY and
-  ARBITER (my_state 1, 2, 7); STARTUP (0) is not caught. The primary has no own replication lag series (self="1"),
-  the lag expression gives it 0.
+  expressions aggregate by service_name, matched exactly (a node name has dots). A replica set is found by the PMM
+  label replication_set (pmm3_agent replication_set), not by rs_nm: the set name may repeat in other organizations.
+  MongoDB 5.0+ reports isWritablePrimary in place of ismaster - the expressions take both. Member state is 1 when the
+  member is not PRIMARY, SECONDARY or ARBITER (1, 2, 7), the label member_state names the state. When replSetGetStatus
+  fails (a member removed from the set), the exporter has no member list and sets my_state to 6 (UNKNOWN): the member
+  state falls back to my_state. The primary and an arbiter have no own replication lag series (self="1"), the lag
+  expression gives them 0; a secondary without it (no primary in sight) gives no data. MongoDB 7.0+ sizes the
+  WiredTiger tickets dynamically: a member of version 7.0+ gets a 1e6 stub (txn_rw "not checked on 7.0+") in place of
+  its tickets, lost tickets of an older version give no data.
   [[ ]] in summary is replaced with {{ }} (Grafana go-template), to avoid clashing with Jinja.
 
   style - panel look (timeseries):
@@ -43,7 +47,7 @@
 {%- set fs = 'fstype!~"rootfs|selinuxfs|autofs|rpc_pipefs|tmpfs|udev|none|fuse.snapfuse"' %}
 {%- set n = 'node_name=~"__T__"' %}
 {%- set s = 'service_name=~"__T__-mysql"' %}
-{%- set m = 'service_name=~"__T__-mongodb"' %}
+{%- set m = 'service_name="__T__-mongodb"' %}
 {%- set rs = 'replication_set="__T__"' %}
 {#- uptime panels: a solid area, no threshold line #}
 {%- set uptime_style = {'raw': {
@@ -161,7 +165,7 @@
     'style': {'fill': 2, 'width': 2},
     'panel_id': 23, 'panel_title': '[__T__] WiredTiger Tickets Available', 'unit': 'short', 'legend': '{{txn_rw}}', 'min': 0,
     'name': '[__T__] MongoDB WiredTiger tickets available {op} {thr}',
-    'expr': 'min by (service_name, txn_rw) (mongodb_ss_wt_concurrentTransactions_available{' ~ m ~ '})',
+    'expr': 'min by (service_name, txn_rw) (mongodb_ss_wt_concurrentTransactions_available{' ~ m ~ '} unless on (service_name) mongodb_version_info{' ~ m ~ ', mongodb=~"([7-9]|[1-9][0-9]+)[.].*"}) or label_replace(max by (service_name) (mongodb_version_info{' ~ m ~ ', mongodb=~"([7-9]|[1-9][0-9]+)[.].*"}) * 0 + 1e6, "txn_rw", "not checked on 7.0+", "", "")',
     'op': 'lt', 'threshold': 50, 'reducer': 'max', 'range': '1m', 'frequency': '30s', 'for': '0m',
     'summary': '[[ $labels.txn_rw ]] tickets available [[ $values.B.Value ]]',
   },
@@ -175,17 +179,17 @@
   },
   'mongodb_member_state': {
     'style': {'color': '#E02F44', 'fill': 10},
-    'panel_id': 26, 'panel_title': '[__T__] Replica Set Member State', 'unit': 'short', 'legend': 'Abnormal state code (0 - healthy)', 'min': 0,
+    'panel_id': 26, 'panel_title': '[__T__] Replica Set Member State', 'unit': 'short', 'legend': '{{member_state}}', 'min': 0, 'max': 1,
     'name': '[__T__] MongoDB member state abnormal',
-    'expr': 'max by (service_name) (mongodb_mongod_replset_my_state{' ~ m ~ '} != 1 != 2 != 7) or max by (service_name) (mongodb_mongod_replset_my_state{' ~ m ~ '}) * 0',
+    'expr': 'max by (service_name, member_state) ((mongodb_rs_members_state{' ~ m ~ '} != bool 1) * (mongodb_rs_members_state{' ~ m ~ '} != bool 2) * (mongodb_rs_members_state{' ~ m ~ '} != bool 7) * on (service_name, member_idx) group_left () max by (service_name, member_idx) (mongodb_rs_members_self{' ~ m ~ '} == 1)) or on (service_name) label_replace(max by (service_name) ((mongodb_mongod_replset_my_state{' ~ m ~ '} != bool 1) * (mongodb_mongod_replset_my_state{' ~ m ~ '} != bool 2) * (mongodb_mongod_replset_my_state{' ~ m ~ '} != bool 7)), "member_state", "UNKNOWN (no replSetGetStatus)", "", "")',
     'op': 'gt', 'threshold': 0, 'reducer': 'min', 'range': '1m', 'frequency': '30s', 'for': '0m',
-    'summary': 'Member state [[ $values.B.Value ]] (3 RECOVERING, 5 STARTUP2, 6 UNKNOWN, 8 DOWN, 9 ROLLBACK, 10 REMOVED)',
+    'summary': 'Member state [[ $labels.member_state ]] (1 = not PRIMARY, SECONDARY or ARBITER)',
   },
   'mongodb_replication_lag': {
     'style': {'color': '#B877D9', 'fill': 10, 'decimals': 0, 'legend_calcs': ['lastNotNull']},
     'panel_id': 27, 'panel_title': '[__T__] Replication Lag', 'unit': 's', 'legend': 'Replication lag', 'min': 0,
     'name': '[__T__] MongoDB replication lag {op} {thr}s',
-    'expr': 'max by (service_name) (mongodb_mongod_replset_member_replication_lag{' ~ m ~ ', self="1"}) or max by (service_name) (mongodb_mongod_replset_my_state{' ~ m ~ '}) * 0',
+    'expr': 'max by (service_name) (mongodb_mongod_replset_member_replication_lag{' ~ m ~ ', self="1"}) or max by (service_name) (mongodb_mongod_replset_my_state{' ~ m ~ '} == 1 or mongodb_mongod_replset_my_state{' ~ m ~ '} == 7) * 0',
     'op': 'gt', 'threshold': 60, 'reducer': 'min', 'range': '5m', 'frequency': '1m', 'for': '0m',
     'summary': 'Replication lag [[ humanizeDuration $values.B.Value ]] for 5 minutes',
   },
