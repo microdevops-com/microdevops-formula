@@ -21,17 +21,20 @@ pid = true
 script = true
 {%- if drop_cron_argv %}
 
-# Drop our monitoring agent: a cron line that runs an /opt/sysadmws script, and all its children.
-# The start of every cron job stays in syslog and journald (CRON ... CMD). Writes into /opt/sysadmws are watched (agent_change).
 # keep-first-per-process = false is required: short-lived commands have one event only, it is kept by default.
+# The event that sets a label (the exec that matches) is written before the label exists, so it stays in the log:
+# one line per known cron job run, with the label in SYSCALL.LABELS; the job's children are dropped.
 [label-process]
+# Known cron jobs (pillar auditd:laurel:drop_cron_argv, drop_cron_argv_extra). A job spawned by cron without the
+# label is not declared anywhere; a labelled process whose parent is not cron imitates a known job.
+# Keys are TOML basic strings: backslashes and double quotes of the regex are escaped.
   {%- for argv in drop_cron_argv %}
-label-argv.'{{ argv }}' = 'agent'
+label-argv."{{ argv | replace('\\', '\\\\') | replace('"', '\\"') }}" = 'known_cron'
   {%- endfor %}
-propagate-labels = [ 'agent' ]
+propagate-labels = [ 'known_cron' ]
 
 [filter]
-filter-labels = [ 'agent' ]
+filter-labels = [ 'known_cron' ]
 # fork/clone events only feed the process tree (see 50-microdevops.rules), not the log
 filter-keys = [ 'fork' ]
 filter-action = 'drop'
