@@ -16,10 +16,34 @@ auditd_container_unsupported:
     {%- set laurel_source = laurel.get("source", "https://github.com/threathunters-io/laurel/releases/download/v" ~ laurel_version ~ "/" ~ laurel_name ~ ".tar.gz") %}
     {#- the release archive keeps a top folder named like the file: <laurel_name>/bin/laurel #}
     {%- set laurel_bin = "/opt/laurel/" ~ laurel_version ~ "/" ~ laurel_name ~ "/bin/laurel" %}
-    {#- Our monitoring agent runs from cron every minute and floods execve logging (most events on a quiet host).
-        laurel drops a cron line that runs an agent script plus all its children. Anchored to the exact cron form,
-        so a command that only mentions the path in its arguments is not hidden. Empty list turns it off. #}
-    {%- set laurel_drop_cron = laurel.get("drop_cron_argv", ["^/bin/sh -c /opt/sysadmws/[A-Za-z0-9_./-]+( --yaml [A-Za-z0-9_./-]+| [0-9]+)?( >> /opt/sysadmws/[A-Za-z0-9_./-]+( 2>&1)?)?$"]) %}
+    {#- Known cron jobs: cron starts a job as "/bin/sh -c <crontab line>" (or the crontab's SHELL), laurel matches that
+        command line, labels the job and drops everything it starts. The start line stays in the log with the label
+        (SYSCALL.LABELS), so "a known job ran" is one line, and a cron job WITHOUT a label is a job nobody declared:
+        an alert can be built on that (spawned by cron, no label). Patterns are anchored to the whole line, and must
+        come from pillar, never from the host's crontabs (a job added by an attacker would become known on the next
+        apply). Path parts may not start with a dot, so "/opt/sysadmws/../tmp/x" is not known. A label matches any
+        process with that command line, not only cron's: alert on a known_cron label whose parent is not cron
+        (someone imitating a known job to hide what it starts). Defaults: our monitoring agent (/opt/sysadmws, every minute), the Debian/Ubuntu /etc/crontab run-parts
+        lines, e2scrub, the docker-ce formula cleaner. drop_cron_argv replaces the defaults, [] turns them off;
+        drop_cron_argv_extra adds the client's own jobs. #}
+    {%- set laurel_drop_cron = laurel.get("drop_cron_argv", [
+          "^/bin/sh -c /opt/sysadmws(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+( --yaml [A-Za-z0-9_-][A-Za-z0-9_./-]*| [0-9]+)?( >> /opt/sysadmws(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+( 2>&1)?)?$",
+          "^/bin/sh -c cd / && run-parts --report /etc/cron\\.hourly$",
+          "^/bin/sh -c test -x /usr/sbin/anacron \\|\\| (\\( cd / && run-parts --report /etc/cron\\.(daily|weekly|monthly) \\)|\\{ cd / && run-parts --report /etc/cron\\.(daily|weekly|monthly); \\})$",
+          "^/bin/sh -c test -e /run/systemd/system \\|\\| SERVICE_MODE=1 (/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|/usr/libexec/e2fsprogs/e2scrub_all_cron|/sbin/e2scrub_all -A -r)$",
+          "^/bin/sh -c \\$\\(which docker\\) image prune -a --force$",
+        ]) + laurel.get("drop_cron_argv_extra", []) %}
+    {#- Kernel records that do not come from our rules and carry no user action: NETFILTER_CFG (iptables tables
+        rewritten by Docker and ufw; rule file changes are watched with key firewall, iptables run by a person is in
+        user_commands), ANOM_PROMISCUOUS (veth of every container; tcpdump run by a person is in user_commands), BPF
+        (programs loaded and unloaded, container runtimes do it for every container; auditd 2 does not know the
+        type). LOGIN stays: it is the only record of a login uid change, and every command rule depends on it.
+        [] keeps them all. #}
+    {%- if grains["oscodename"] in ["bionic", "focal", "buster", "bullseye"] %}
+      {%- set exclude_msgtypes = auditd.get("exclude_msgtypes", ["NETFILTER_CFG", "ANOM_PROMISCUOUS"]) %}
+    {%- else %}
+      {%- set exclude_msgtypes = auditd.get("exclude_msgtypes", ["BPF", "NETFILTER_CFG", "ANOM_PROMISCUOUS"]) %}
+    {%- endif %}
     {#- auditd 2 (focal, bullseye and older) keeps plugins in audisp, auditd 3 in audit #}
     {%- if grains["oscodename"] in ["bionic", "focal", "buster", "bullseye"] %}
       {%- set plugins_dir = "/etc/audisp/plugins.d" %}
@@ -101,6 +125,7 @@ auditd_rules:
         watch_agent: {{ laurel_drop_cron | length > 0 }}
         track_forks: {{ laurel_drop_cron | length > 0 }}
         drop_cron_sessions: {{ auditd.get("drop_cron_sessions", True) }}
+        exclude_msgtypes: {{ exclude_msgtypes | json }}
     - mode: 640
     - user: root
     - group: root
