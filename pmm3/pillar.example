@@ -69,6 +69,10 @@ pmm3:
       #   mysql:             server_uptime_threshold, undo_log_size
       #   mysql_replication: mysql_replication_status, mysql_replication_lag (off by default)
       # pxc_cluster (subject wsrep_cluster_name), section pxc: pxc_size, pxc_flow_control
+      # mongodb = node + sections:
+      #   mongodb:             mongodb_up, mongodb_uptime, mongodb_tickets, mongodb_cache_dirty
+      #   mongodb_replication: mongodb_member_state, mongodb_replication_lag, mongodb_oplog_window (off for a standalone)
+      # mongodb_replset (subject replication_set), section mongodb_rs: mongodb_rs_primary, mongodb_rs_members_health
       - template: mysql
         context:
           node_name: db1.example.com            # PMM node name; the MySQL service is <node_name>-mysql (pmm3.agent)
@@ -89,3 +93,14 @@ pmm3:
           board_name: Example Percona XtraDB Cluster
           panel_pxc_size_title: Example PXCluster size
           panel_pxc_size_alert_conditions_evaluator_params: 3
+      - template: mongodb
+        context:
+          node_name: mongo1.example.com         # the MongoDB service is <node_name>-mongodb (pmm3.agent)
+          panel_cpu_iowait_alert_conditions_evaluator_params: 0.3
+      - template: mongodb
+        context:
+          node_name: mongo-standalone.example.com
+          section_mongodb_replication_enable: false
+      - template: mongodb_replset
+        context:
+          replication_set: example-rs           # pmm3_agent:services:mongodb:replication_set of its members

@@ -17,7 +17,7 @@ Alerts are Grafana Unified Alerting rules, generated from `pmm3:dashboards:dashb
 together with `catalog.jinja`:
 
 - one dashboard per definition, with the panels, styles and layout from the catalog;
-- one rule per alert and subject (a node, or a PXC cluster), with the PromQL, threshold, reducer, window,
+- one rule per alert and subject (a node, a PXC cluster or a MongoDB replica set), with the PromQL, threshold, reducer, window,
   frequency and pending period from the catalog, overridable per definition (`panel_*` context keys);
 - each rule refers to its panel (`__dashboardUid__`, `__panelId__`).
 
@@ -34,6 +34,20 @@ The catalog has three levels:
 | `node` | `node_name` | `disk_memory`, `cpu` |
 | `mysql` | `node_name` | `node` + `mysql`, `mysql_replication` (off by default) |
 | `pxc_cluster` | `wsrep_cluster_name` | `pxc` |
+| `mongodb` | `node_name` | `node` + `mongodb`, `mongodb_replication` (turn off for a standalone) |
+| `mongodb_replset` | `replication_set` | `mongodb_rs` |
+
+MongoDB alerts read the service `<node_name>-mongodb` (`pmm3.agent`). `mongodb_replset` finds the members by the PMM
+label `replication_set` - the `replication_set` of `pmm3_agent:services:mongodb`, unique across the organizations
+sharing the PMM server, unlike the replica set name itself. Per node: MongoDB down, restarted, WiredTiger tickets and
+dirty cache; member state, own replication lag and oplog window. Per replica set: no primary, an unhealthy member as
+any member sees it - it also covers a host that is down together with its exporter. The expressions work with
+MongoDB 4.4 (`ismaster`, no `dbstats`: the dbPath disk is the node disk alert). A secondary that sees no primary has
+no replication lag: the lag rule goes to NoData, the primary and an arbiter get 0. A member that fails
+`replSetGetStatus` (removed from the set) has no member list: its state comes from `my_state`, 6 (UNKNOWN). The tickets
+alert is for MongoDB before 7.0: 7.0+ sizes the WiredTiger tickets dynamically, a 7.0+ member gets a stub equal to
+the threshold that stays OK (`not checked on 7.0+`; the reducer can be `min`, `max` or `last` only) - MongoDB 7.0+ has no saturation alert yet; an unknown version
+gives NoData.
 
 The uids come from the kind's `uid_ns` and the subject, not from the kind name. The kinds of one subject share
 `uid_ns`: there is one dashboard per subject, and a node moved from `node` to `mysql` keeps the rules of its node alerts.

@@ -102,11 +102,17 @@
         {%- if reducer not in reducers %}
           {{ raise('pmm3: ' ~ target ~ ': ' ~ p ~ 'conditions_reducer_type must be one of ' ~ (reducers | list | sort | join(', ')) ~ ', got ' ~ reducer) }}
         {%- endif %}
+        {#- a stub equal to the threshold (__THR__) stays a constant only after min, max or last:
+            sum and count grow with the points in the window, avg (sum / count) may round past the threshold #}
+        {%- if '__THR__' in a['expr'] and reducer not in ['min', 'max', 'last'] %}
+          {{ raise('pmm3: ' ~ target ~ ': ' ~ p ~ 'conditions_reducer_type must be min, max or last for ' ~ key
+                   ~ ' (its stub equals the threshold), got ' ~ reducer) }}
+        {%- endif %}
         {%- set qp = ctx.get(p ~ 'conditions_query_params') %}
         {%- set range = qp.split(',')[1].strip().strip('"') if qp else a['range'] %}
         {%- set every = ctx.get(p ~ 'frequency', a['frequency']) %}
         {%- set pending = ctx.get(p ~ 'pending_for', a['for']) %}
-        {%- set expr = a['expr'] | replace('__T__', target) %}
+        {%- set expr = a['expr'] | replace('__T__', target) | replace('__THR__', thr | string) %}
         {%- set name = a['name'] | replace('__T__', target) | replace('{op}', op) | replace('{thr}', thr | string)
                                  | replace('{thr_pct}', (thr * 100) | round(2) | string) %}
         {%- set panel_title = ctx.get('panel_' ~ key ~ '_title', a['panel_title'] | replace('__T__', target)) %}
