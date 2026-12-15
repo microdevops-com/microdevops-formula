@@ -26,6 +26,7 @@
 
   __T__ in expressions is replaced with the dashboard subject (node_name, wsrep_cluster_name or replication_set),
   __THR__ - with the rule threshold after the overrides: a series equal to it never fires, neither gt nor lt holds.
+  Such an alert takes the reducers min, max and last only, the ones that keep a constant series equal to it.
   Replication: MySQL 8.4 has only SHOW REPLICA STATUS, the exporter names its metrics after the new columns
   (mysql_slave_status_replica_io_running, ..._seconds_behind_source) - the expressions take both names.
   MongoDB: pmm-agent scrapes mongodb_exporter twice (jobs *_hr and *_lr), every series comes in two copies - the

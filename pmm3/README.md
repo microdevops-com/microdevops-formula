@@ -46,7 +46,7 @@ MongoDB 4.4 (`ismaster`, no `dbstats`: the dbPath disk is the node disk alert). 
 no replication lag: the lag rule goes to NoData, the primary and an arbiter get 0. A member that fails
 `replSetGetStatus` (removed from the set) has no member list: its state comes from `my_state`, 6 (UNKNOWN). The tickets
 alert is for MongoDB before 7.0: 7.0+ sizes the WiredTiger tickets dynamically, a 7.0+ member gets a stub equal to
-the threshold that stays OK (`not checked on 7.0+`) - MongoDB 7.0+ has no saturation alert yet; an unknown version
+the threshold that stays OK (`not checked on 7.0+`; the reducer can be `min`, `max` or `last` only) - MongoDB 7.0+ has no saturation alert yet; an unknown version
 gives NoData.
 
 The uids come from the kind's `uid_ns` and the subject, not from the kind name. The kinds of one subject share
