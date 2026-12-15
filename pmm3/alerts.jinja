@@ -106,7 +106,7 @@
         {%- set range = qp.split(',')[1].strip().strip('"') if qp else a['range'] %}
         {%- set every = ctx.get(p ~ 'frequency', a['frequency']) %}
         {%- set pending = ctx.get(p ~ 'pending_for', a['for']) %}
-        {%- set expr = a['expr'] | replace('__T__', target) %}
+        {%- set expr = a['expr'] | replace('__T__', target) | replace('__THR__', thr | string) %}
         {%- set name = a['name'] | replace('__T__', target) | replace('{op}', op) | replace('{thr}', thr | string)
                                  | replace('{thr_pct}', (thr * 100) | round(2) | string) %}
         {%- set panel_title = ctx.get('panel_' ~ key ~ '_title', a['panel_title'] | replace('__T__', target)) %}

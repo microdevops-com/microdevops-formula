@@ -24,7 +24,8 @@
   catalog  - kinds resolved for alerts.jinja: {subject, grid, uid_ns, sections: [section + its name]}.
   renamed  - former kind names and context keys -> hint: alerts.jinja fails on them instead of dropping alerts.
 
-  __T__ in expressions is replaced with the dashboard subject (node_name, wsrep_cluster_name or replication_set).
+  __T__ in expressions is replaced with the dashboard subject (node_name, wsrep_cluster_name or replication_set),
+  __THR__ - with the rule threshold after the overrides: a series equal to it never fires, neither gt nor lt holds.
   Replication: MySQL 8.4 has only SHOW REPLICA STATUS, the exporter names its metrics after the new columns
   (mysql_slave_status_replica_io_running, ..._seconds_behind_source) - the expressions take both names.
   MongoDB: pmm-agent scrapes mongodb_exporter twice (jobs *_hr and *_lr), every series comes in two copies - the
@@ -35,8 +36,9 @@
   fails (a member removed from the set), the exporter has no member list and sets my_state to 6 (UNKNOWN): the member
   state falls back to my_state. The primary and an arbiter have no own replication lag series (self="1"), the lag
   expression gives them 0; a secondary without it (no primary in sight) gives no data. MongoDB 7.0+ sizes the
-  WiredTiger tickets dynamically: a member of version 7.0+ gets a 1e6 stub (txn_rw "not checked on 7.0+") in place of
-  its tickets, lost tickets of an older version give no data.
+  WiredTiger tickets dynamically: the tickets are taken for a known version before 7.0 only, a member of version
+  7.0+ gets a stub equal to the threshold (txn_rw "not checked on 7.0+"), an unknown version (no mongodb_version_info
+  or an empty version) and lost tickets give no data.
   [[ ]] in summary is replaced with {{ }} (Grafana go-template), to avoid clashing with Jinja.
 
   style - panel look (timeseries):
@@ -165,7 +167,7 @@
     'style': {'fill': 2, 'width': 2},
     'panel_id': 23, 'panel_title': '[__T__] WiredTiger Tickets Available', 'unit': 'short', 'legend': '{{txn_rw}}', 'min': 0,
     'name': '[__T__] MongoDB WiredTiger tickets available {op} {thr}',
-    'expr': 'min by (service_name, txn_rw) (mongodb_ss_wt_concurrentTransactions_available{' ~ m ~ '} unless on (service_name) mongodb_version_info{' ~ m ~ ', mongodb=~"([7-9]|[1-9][0-9]+)[.].*"}) or label_replace(max by (service_name) (mongodb_version_info{' ~ m ~ ', mongodb=~"([7-9]|[1-9][0-9]+)[.].*"}) * 0 + 1e6, "txn_rw", "not checked on 7.0+", "", "")',
+    'expr': 'min by (service_name, txn_rw) (mongodb_ss_wt_concurrentTransactions_available{' ~ m ~ '} and on (service_name) mongodb_version_info{' ~ m ~ ', mongodb=~"[0-6][.].*"}) or label_replace(max by (service_name) (mongodb_version_info{' ~ m ~ ', mongodb=~"([7-9]|[1-9][0-9]+)[.].*"}) * 0 + __THR__, "txn_rw", "not checked on 7.0+", "", "")',
     'op': 'lt', 'threshold': 50, 'reducer': 'max', 'range': '1m', 'frequency': '30s', 'for': '0m',
     'summary': '[[ $labels.txn_rw ]] tickets available [[ $values.B.Value ]]',
   },
