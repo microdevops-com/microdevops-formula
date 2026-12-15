@@ -15,10 +15,14 @@ BASE_cert.cer, BASE_key.key, BASE_ca.cer and BASE_fullchain.cer; the first
 --domain is the certificate's main domain. CMD is stored as acme.sh's
 reload command, so the nightly `acme.sh --cron` renewal runs it too.
 
-Every call works on the ECC (ec-256) record: --issue gets --keylength ec-256,
---info and --install-cert get --ecc. A domain with only an RSA record gets an
-ECC certificate issued once.
+Needs acme.sh 3.1.8 or newer (`--version`); an older one fails the state.
+Every call works on the ECC record: --issue gets --keylength ec-384, --info
+and --install-cert get --ecc. An RSA record of the main domain fails the state
+with how to remove it: without --ecc acme.sh picks the RSA record, so with both
+there are two certificates where one is expected.
 
+0. `acme_local.sh --version` and `--info -d D` with and without --ecc: the
+   checks above.
 1. `acme_local.sh --issue` with the domains, the four paths and CMD. acme.sh
    decides: exit 0 issued (installed, CMD run) - a change; exit 2 not due and
    the domains unchanged - step 2; anything else fails.
@@ -27,7 +31,7 @@ ECC certificate issued once.
    before appsvc passed a reload command), `--install-cert` once - a change.
    Otherwise no change.
 
---dry-run runs only `--info` and predicts: no cert yet, domains changed or
+--dry-run runs only the checks of step 0 and `--info`, and predicts: no cert yet, domains changed or
 renewal due -> would issue; install settings differ -> would install;
 otherwise no change. (acme.sh can also renew early on its CA's ARI hint; a
 dry run doesn't see that.)
@@ -52,8 +56,12 @@ RENEW_SKIP = 2          # acme.sh: not due, domains unchanged
 # One key type in every call: without a key length acme.sh's --info and
 # --install-cert pick the RSA record when one exists, while --issue defaults
 # to ECC. Ours come last, so they also win over a --keylength in the account's args.
-ISSUE_KEY = ["--keylength", "ec-256"]
+# ec-384: acme.sh 3.1.8 refuses ec-256 without --force (Let's Encrypt's advice).
+ISSUE_KEY = ["--keylength", "ec-384"]
 SELECT_KEY = ["--ecc"]
+MIN_VERSION = (3, 1, 8)
+VERSION_LINE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)\s*$", re.M)
+DOMAIN_CONF_LINE = re.compile(r"^DOMAIN_CONF=(.*)$", re.M)
 WARN = " [warn] "       # nginx, from the reload command: "2026/12/07 13:20:55 [warn] 185762#185762: ..."
 SUFFIXES = (("Le_RealCertPath", "cert-file", "_cert.cer"),
             ("Le_RealKeyPath", "key-file", "_key.key"),
@@ -98,14 +106,51 @@ def install_args(cert_base, reload_cmd):
     return args + ["--reloadcmd", reload_cmd]
 
 
-def info(acme_local, domain):
-    """The stored domain conf as {key: value} (values decoded by acme.sh);
-    empty when acme.sh has no cert for `domain`."""
-    code, output = run([acme_local, "--info", "-d", domain] + SELECT_KEY)
+def read_info(acme_local, domain, select):
+    """(DOMAIN_CONF path, stored domain conf as {key: value}) of the record
+    acme.sh picks with `select` (SELECT_KEY or none); the conf is empty when
+    acme.sh has no cert there."""
+    code, output = run([acme_local, "--info", "-d", domain] + select)
     if code:
         raise Failure("acme.sh --info failed (exit {}): {}".format(code, trim(output)))
+    path = DOMAIN_CONF_LINE.search(output)
     conf = dict(m.groups() for m in map(INFO_LINE.match, output.splitlines()) if m)
-    return conf if conf.get("Le_Domain") else {}
+    return (path.group(1).strip() if path else ""), (conf if conf.get("Le_Domain") else {})
+
+
+def info(acme_local, domain):
+    """The stored ECC domain conf (see read_info)."""
+    return read_info(acme_local, domain, SELECT_KEY)[1]
+
+
+def check_version(acme_local):
+    code, output = run([acme_local, "--version"])
+    if code:
+        raise Failure("acme.sh --version failed (exit {}): {}".format(code, trim(output)))
+    found = VERSION_LINE.search(output)
+    if not found:
+        raise Failure("acme.sh --version printed no version: {}".format(trim(output)))
+    if tuple(map(int, found.groups())) < MIN_VERSION:
+        raise Failure("acme.sh {} is older than {}: upgrade your acme (apply the acme state; "
+                      "its `rev` must give 3.1.8 or newer)".format(
+                          found.group(0).strip(), "v" + ".".join(map(str, MIN_VERSION))))
+
+
+def check_no_rsa(acme_local, domain):
+    """Fail when acme.sh holds an RSA record for `domain`: without --ecc acme.sh
+    picks it over the ECC one, so the two certificates would be mixed up."""
+    rsa_path, rsa_conf = read_info(acme_local, domain, [])
+    ecc_path, _ = read_info(acme_local, domain, SELECT_KEY)
+    if rsa_conf and rsa_path != ecc_path:
+        raise Failure("acme.sh has an RSA certificate for {d} ({conf}); appsvc uses only ECC ones and "
+                      "acme.sh picks the RSA one wherever no key type is given. Remove it: "
+                      "{local} --remove -d {d} (then delete {dir} if you like)".format(
+                          d=domain, conf=rsa_path, local=acme_local, dir=os.path.dirname(rsa_path)))
+
+
+def check(acme_local, domain):
+    check_version(acme_local)
+    check_no_rsa(acme_local, domain)
 
 
 def install_drift(conf, cert_base, reload_cmd):
@@ -126,6 +171,7 @@ def stored_domains(conf):
 def dry_run(acme_local, cert_base, reload_cmd, domains):
     if not os.path.exists(acme_local):
         return True, "would issue for {} ({} not there yet)".format(domains[0], acme_local)
+    check(acme_local, domains[0])
     conf = info(acme_local, domains[0])
     if not conf:
         return True, "would issue a certificate for {}".format(", ".join(domains))
@@ -146,6 +192,7 @@ def dry_run(acme_local, cert_base, reload_cmd, domains):
 def apply(acme_local, cert_base, reload_cmd, domains):
     if not os.path.exists(acme_local):
         raise Failure("{} is missing: apply the acme state for this account first".format(acme_local))
+    check(acme_local, domains[0])
     domain_args = []
     for domain in domains:
         domain_args += ["-d", domain]
