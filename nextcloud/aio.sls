@@ -3,6 +3,8 @@
   {% from "acme/macros.jinja" import verify_and_issue %}
 
   {% set acme = pillar["acme"].keys() | first %}
+  {%- set nginx_http2 = " http2" if pillar["nextcloud-aio"]["nginx_http2"] | default(true) else "" %}
+  {%- set nginx_ssl_protocols = pillar["nextcloud-aio"]["nginx_ssl_protocols"] | default("TLSv1.2 TLSv1.3") %}
 
 nginx_install:
   pkg.installed:
@@ -31,7 +33,7 @@ create nginx.conf:
           server_names_hash_bucket_size 64;
           include /etc/nginx/mime.types;
           default_type application/octet-stream;
-          ssl_protocols TLSv1 TLSv1.1 TLSv1.2 TLSv1.3;
+          ssl_protocols {{ nginx_ssl_protocols }};
           ssl_prefer_server_ciphers on;
           access_log /var/log/nginx/access.log;
           error_log /var/log/nginx/error.log;
@@ -60,7 +62,7 @@ create /etc/nginx/sites-available/{{ pillar["nextcloud-aio"]["domain"] }}.conf:
                 return 301 https://$host$request_uri;
             }
 
-            listen 443 ssl http2;      # for nginx versions below v1.25.1
+            listen 443 ssl{{ nginx_http2 }};      # for nginx versions below v1.25.1
             #listen [::]:443 ssl http2; # for nginx versions below v1.25.1 - comment to disable IPv6
 
             # listen 443 ssl;      # for nginx v1.25.1+
@@ -114,7 +116,7 @@ create /etc/nginx/sites-available/{{ pillar["nextcloud-aio"]["domain"] }}.conf:
             ssl_session_timeout 1d;
             ssl_session_cache shared:SSL:10m;
 
-            ssl_protocols TLSv1.2 TLSv1.3;
+            ssl_protocols {{ nginx_ssl_protocols }};
             ssl_ecdh_curve x25519:x448:secp521r1:secp384r1:secp256r1;
 
             ssl_prefer_server_ciphers on;
@@ -155,7 +157,7 @@ nginx_files_1:
           server_names_hash_bucket_size 64;
           include /etc/nginx/mime.types;
           default_type application/octet-stream;
-          ssl_protocols TLSv1 TLSv1.1 TLSv1.2 TLSv1.3;
+          ssl_protocols {{ nginx_ssl_protocols }};
           ssl_prefer_server_ciphers on;
           access_log /var/log/nginx/access.log;
           error_log /var/log/nginx/error.log;
@@ -176,7 +178,7 @@ nginx_files_1:
                   return 301 https://$host$request_uri;
               }
 
-              listen 443 ssl http2;      # for nginx versions below v1.25.1
+              listen 443 ssl{{ nginx_http2 }};      # for nginx versions below v1.25.1
               #listen [::]:443 ssl http2; # for nginx versions below v1.25.1 - comment to disable IPv6
 
               # listen 443 ssl;      # for nginx v1.25.1+
@@ -230,7 +232,7 @@ nginx_files_1:
               ssl_session_timeout 1d;
               ssl_session_cache shared:SSL:10m;
 
-              ssl_protocols TLSv1.2 TLSv1.3;
+              ssl_protocols {{ nginx_ssl_protocols }};
               ssl_ecdh_curve x25519:x448:secp521r1:secp384r1:secp256r1;
 
               ssl_prefer_server_ciphers on;
