@@ -1,5 +1,8 @@
 nextcloud:
   nginx_sites_enabled: true
+  #nginx_http2: false                   # optional, default true. Set false to drop http2 from the listen directives,
+                                        # e.g. when the distro nginx has unpatched HTTP/2 vulnerabilities
+  #nginx_ssl_protocols: TLSv1.2         # optional, default "TLSv1.2 TLSv1.3"
   #docker-ce_version: 5:20.10.7         # Deprecated. Use Salt Formula "docker-ce" instead
   domains:
     - name: nextcloud.example.com
@@ -136,6 +139,8 @@ nextcloud:
 
 nextcloud-aio:
   domain: nextcloud-aio.example.com
+  #nginx_http2: false                   # optional, default true, same as for nextcloud above
+  #nginx_ssl_protocols: TLSv1.2         # optional, default "TLSv1.2 TLSv1.3"
   tag: latest
   NEXTCLOUD_KEEP_DISABLED_APPS: False # Setting this to true will keep Nextcloud apps that are disabled in the AIO interface and not uninstall them if they should be installed. See https://github.com/nextcloud/all-in-one#how-to-keep-disabled-apps
 

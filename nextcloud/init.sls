@@ -1,6 +1,8 @@
 {% if pillar["nextcloud"] is defined and pillar["acme"] is defined %}
 
   {% from "acme/macros.jinja" import verify_and_issue %}
+  {%- set nginx_http2 = " http2" if pillar["nextcloud"]["nginx_http2"] | default(true) else "" %}
+  {%- set nginx_ssl_protocols = pillar["nextcloud"]["nginx_ssl_protocols"] | default("TLSv1.2 TLSv1.3") %}
   {%- if pillar["docker-ce"] is not defined and pillar["nextcloud"]["docker-ce_version"] is defined %}
     {%- set docker_ce = {"version": pillar["nextcloud"]["docker-ce_version"],
                          "daemon_json": '{ "iptables": false, "default-address-pools": [ {"base": "172.16.0.0/12", "size": 24} ] }'} %}
@@ -34,7 +36,7 @@ create nginx.conf:
           server_names_hash_bucket_size 64;
           #include /etc/nginx/mime.types;
           default_type application/octet-stream;
-          ssl_protocols TLSv1.2 TLSv1.3;
+          ssl_protocols {{ nginx_ssl_protocols }};
           ssl_prefer_server_ciphers on;
           access_log /var/log/nginx/access.log;
           error_log /var/log/nginx/error.log;
@@ -68,7 +70,7 @@ create /etc/nginx/sites-available/{{ domain["name"] }}.conf:
         }
             
         server {
-            listen 443 ssl http2;
+            listen 443 ssl{{ nginx_http2 }};
             
             server_name {{ domain["name"] }};
             root /opt/nextcloud/{{ domain["name"] }}/data;
@@ -278,7 +280,7 @@ create /etc/nginx/sites-available/{{ fwd_domain }}.conf:
             return 301 https://{{ domain["name"] }}$request_uri;
         }
         server {
-            listen 443 ssl http2;
+            listen 443 ssl{{ nginx_http2 }};
             server_name {{ fwd_domain }};
             ssl_certificate /opt/acme/cert/nextcloud_{{ fwd_domain }}_fullchain.cer;
             ssl_certificate_key /opt/acme/cert/nextcloud_{{ fwd_domain }}_key.key;
@@ -311,7 +313,7 @@ nginx_files_1:
             default_type application/octet-stream;
             sendfile on;
             keepalive_timeout 65;
-            ssl_protocols TLSv1.2 TLSv1.3;
+            ssl_protocols {{ nginx_ssl_protocols }};
             ssl_prefer_server_ciphers on;
             # Set the `immutable` cache control options only for assets with a cache busting `v` argument
             map $arg_v $asset_immutable {
@@ -333,7 +335,7 @@ nginx_files_1:
             }
             
             server {
-                listen 443 ssl http2;
+                listen 443 ssl{{ nginx_http2 }};
                 
                 server_name {{ domain["name"] }};
                 root /opt/nextcloud/{{ domain["name"] }}/data;
@@ -534,7 +536,7 @@ nginx_files_1:
                 return 301 https://{{ domain["name"] }}$request_uri;
             }
             server {
-                listen 443 ssl http2;
+                listen 443 ssl{{ nginx_http2 }};
                 server_name {{ fwd_domain }};
                 ssl_certificate /opt/acme/cert/nextcloud_{{ fwd_domain }}_fullchain.cer;
                 ssl_certificate_key /opt/acme/cert/nextcloud_{{ fwd_domain }}_key.key;
