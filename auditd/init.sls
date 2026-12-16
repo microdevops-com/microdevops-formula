@@ -24,14 +24,16 @@ auditd_container_unsupported:
         apply). Path parts may not start with a dot, so "/opt/sysadmws/../tmp/x" is not known. A label matches any
         process with that command line, not only cron's: alert on a known_cron label whose parent is not cron
         (someone imitating a known job to hide what it starts). Defaults: our monitoring agent (/opt/sysadmws, every minute), the Debian/Ubuntu /etc/crontab run-parts
-        lines, e2scrub, the docker-ce formula cleaner. drop_cron_argv replaces the defaults, [] turns them off;
-        drop_cron_argv_extra adds the client's own jobs. #}
+        lines, e2scrub, the docker-ce formula cleaner. The defaults take any spaces or tabs after "-c": cron passes on what
+        follows the user field minus one separator, and the stock Ubuntu /etc/crontab has "root    cd / && run-parts
+        --report /etc/cron.hourly" (spaces, not a tab), so the job runs as "/bin/sh -c    cd / && ...". Trailing blanks on a line are kept too. drop_cron_argv
+        replaces the defaults, [] turns them off; drop_cron_argv_extra adds the client's own jobs. #}
     {%- set laurel_drop_cron = laurel.get("drop_cron_argv", [
-          "^/bin/sh -c /opt/sysadmws(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+( --yaml [A-Za-z0-9_-][A-Za-z0-9_./-]*| [0-9]+)?( >> /opt/sysadmws(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+( 2>&1)?)?$",
-          "^/bin/sh -c cd / && run-parts --report /etc/cron\\.hourly$",
-          "^/bin/sh -c test -x /usr/sbin/anacron \\|\\| (\\( cd / && run-parts --report /etc/cron\\.(daily|weekly|monthly) \\)|\\{ cd / && run-parts --report /etc/cron\\.(daily|weekly|monthly); \\})$",
-          "^/bin/sh -c test -e /run/systemd/system \\|\\| SERVICE_MODE=1 (/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|/usr/libexec/e2fsprogs/e2scrub_all_cron|/sbin/e2scrub_all -A -r)$",
-          "^/bin/sh -c \\$\\(which docker\\) image prune -a --force$",
+          "^/bin/sh -c[ \\t]+/opt/sysadmws(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+( --yaml [A-Za-z0-9_-][A-Za-z0-9_./-]*| [0-9]+)?( >> /opt/sysadmws(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+( 2>&1)?)?[ \\t]*$",
+          "^/bin/sh -c[ \\t]+cd / && run-parts --report /etc/cron\\.hourly[ \\t]*$",
+          "^/bin/sh -c[ \\t]+test -x /usr/sbin/anacron \\|\\| (\\( cd / && run-parts --report /etc/cron\\.(daily|weekly|monthly) \\)|\\{ cd / && run-parts --report /etc/cron\\.(daily|weekly|monthly); \\})[ \\t]*$",
+          "^/bin/sh -c[ \\t]+test -e /run/systemd/system \\|\\| SERVICE_MODE=1 (/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron|/usr/libexec/e2fsprogs/e2scrub_all_cron|/sbin/e2scrub_all -A -r)[ \\t]*$",
+          "^/bin/sh -c[ \\t]+\\$\\(which docker\\) image prune -a --force[ \\t]*$",
         ]) + laurel.get("drop_cron_argv_extra", []) %}
     {#- Kernel records that do not come from our rules and carry no user action: NETFILTER_CFG (iptables tables
         rewritten by Docker and ufw; rule file changes are watched with key firewall, iptables run by a person is in
