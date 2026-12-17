@@ -19,7 +19,8 @@ auditd:
   #  log_generations: 5 # rotated files to keep
   #  # Known cron jobs: their start line stays (labelled known_cron), their children are dropped. A cron job without
   #  # the label is undeclared, alert on it; so is a labelled process whose parent is not cron (imitation). Regexes on the whole "/bin/sh -c <crontab line>", anchored, from pillar only
-  #  # (never generated from the host's crontabs). Default: our agent, /etc/crontab run-parts, e2scrub, docker cleaner.
+  #  # (never generated from the host's crontabs). Default: our agent, /etc/crontab run-parts, e2scrub, docker cleaner,
+  #  # bootstrap salt-ssh cleaner.
   #  # drop_cron_argv replaces the defaults ([] = off). Cron keeps the blanks between the user field (or the time
   #  # fields in a user crontab) and the command, except one, and any trailing ones: start your own patterns with
   #  # "-c[ \t]+" and end them with "[ \t]*$", or a job written with extra spaces never matches.
