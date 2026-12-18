@@ -289,6 +289,10 @@ rsnapshot_backup_yaml:
           docker_container: {{ host_backups_item["docker_container"] }}
           {%- endif %}
           #
+          {%- if "docker_user" in host_backups_item %}
+          docker_user: {{ host_backups_item["docker_user"] | yaml_dquote }}
+          {%- endif %}
+          #
           {%- if "db_user" in host_backups_item %}
           db_user: {{ host_backups_item["db_user"] }}
           {%- endif %}
