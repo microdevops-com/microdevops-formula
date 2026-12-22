@@ -11,4 +11,5 @@ unix_nothing_to_do:
 include:
   - users
   - users.sudo
+  - users.linger
 {% endif %}
