@@ -1,5 +1,11 @@
 # vi: set ft=yaml:
 
+# users/unix: the users pillar itself is read by users-formula (see its pillar.example).
+# Extra key read by users/linger.sls:
+users:
+  appuser:
+    linger: True # loginctl enable-linger: run the user's systemd user services without a login and at boot
+
 # users/windows
 windows_unrestricted: True # leave the powershell in the unrestricted mode
 windows_users:
