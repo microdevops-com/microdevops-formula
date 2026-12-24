@@ -120,6 +120,8 @@ mdadm_config_hack:
     - name: /etc/mdadm/mdadm.conf
     - pattern: '^MAILADDR .*$'
     - repl: 'MAILADDR {{ pillar["bootstrap"]["monitoring"]["email"] }}'
+    # mdadm.conf regenerated with mdadm --detail --scan has no MAILADDR line at all: add it, else mdmonitor fails daily
+    - append_if_not_found: True
 
 mdadm_debconf:
   debconf.set:
