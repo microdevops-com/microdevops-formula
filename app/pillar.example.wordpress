@@ -89,7 +89,9 @@ app:
             acme_account: microdevops.com
           link_sites-enabled: True
           reload: True
-          vhost_config: salt://app/files/wp/vhost.conf
+          # PHP runs only through the WordPress entry points, any other .php file returns 404 (web shell protection).
+          # salt://app/files/wp/vhost.conf is the variant without this restriction.
+          vhost_config: salt://app/files/wp/vhost_php_allowlist.conf
           vhost_defaults:
             php_version: 7.4
           root: /var/www/__APP_NAME__/app/wordpress
