@@ -1,0 +1,10 @@
+modprobe:
+  blocked:
+    mdo-cve-kernel:       # file name, /etc/modprobe.d/mdo-cve-kernel.conf
+      algif_aead: True    # "install algif_aead /bin/false", modprobe and kernel autoload both fail
+      esp4: False         # not blocked, use it to override a shared pillar for one host
+
+# The block does not unload modules. If any of them is loaded already, or if IPsec tools are
+# installed and esp4 or esp6 is to be blocked, the state fails and writes nothing.
+# If all modules of a file are False, the file is removed.
+# Ready to use: pillar/modprobe/cve_2026_kernel_lpe.sls, pillar/modprobe/ipsec.sls
