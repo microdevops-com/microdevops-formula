@@ -221,6 +221,25 @@ ufw_simple_nat_or_custom_managed_restart:
       - file: '/etc/ufw/before.rules'
     {%- endif %}
 
+    # Same script as in the ufw state. ufw runs it on every start, here it is run directly on change:
+    # it touches only its own raw chain, so no ufw restart is needed and NAT is not affected.
+    {%- if "cve_2026_98432_mitigation" in pillar["ufw_simple"] %}
+ufw_simple_before_init_managed:
+  file.managed:
+    - name: /etc/ufw/before.init
+    - source: salt://ufw/files/etc_ufw_before.init
+    - mode: 0750
+    - template: jinja
+    - defaults:
+        cve_2026_98432_mitigation: {{ pillar["ufw_simple"]["cve_2026_98432_mitigation"] | to_bool }}
+
+ufw_simple_before_init_run:
+  cmd.run:
+    - name: /etc/ufw/before.init start
+    - onchanges:
+      - file: /etc/ufw/before.init
+    {%- endif %}
+
     {%- if (pillar['ufw_simple']['logging'] is defined) and (pillar['ufw_simple']['logging'] is not none) %}
 ufw_simple_set_logging:
   cmd.run:
