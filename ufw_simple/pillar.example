@@ -5,6 +5,7 @@
 
 # ufw_simple
 ufw_simple:
+  #cve_2026_98432_mitigation: True # optional, raw PREROUTING drop of inbound TCP with IP options via /etc/ufw/before.init, see pillar/ufw_simple/cve_2026_98432_mitigation.sls
   version: '0.35-4' # or 0.36-7.1
   enabled: True
   #disabled: True # optional, explicitly disable ufw
