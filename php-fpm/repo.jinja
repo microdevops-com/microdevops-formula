@@ -1,0 +1,44 @@
+{#-
+  PHP packages repository.
+  Debian and Ubuntu 22.04+ use packages.sury.org. ppa:ondrej/php is deprecated and frozen since 2026-11-20.
+  Older Ubuntu releases keep the PPA entry as before: packages.sury.org does not serve them.
+#}
+{%- macro php_repo(id) %}
+  {%- set codename = grains["oscodename"] %}
+  {%- set ppa_only = grains["os"] == "Ubuntu" and grains["osrelease"] | float < 22.04 %}
+  {%- if grains["os"] == "Ubuntu" and not ppa_only %}
+    {%- set sources = "/etc/apt/sources.list.d/ondrej-sury-php-" ~ codename ~ ".list" %}
+    {%- set old = "^[^#]*(ppa\\.launchpad(content)?\\.net/ondrej/php/|packages\\.sury\\.org/php)" %}
+    {%- set find_old = "grep -lE '" ~ old ~ "' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null | grep -vxF '" ~ sources ~ "'" %}
+# Disable the PHP repo entries in any other file, whatever its name is:
+# - apt refuses the changed label of the old PPA, so every refresh fails while it is enabled
+# - the same packages.sury.org repo with another signed-by key makes apt unable to read its sources
+{{ id }}_other_entries_disabled:
+  cmd.run:
+    - name: |
+        {{ find_old }} | while read -r f; do
+          case "$f" in
+            *.sources) mv "$f" "$f.disabled" ;;
+            *) sed -i -E '\@{{ old }}@ s@^@# disabled by salt: @' "$f" ;;
+          esac
+        done
+    - onlyif: {{ find_old }}
+  {%- endif %}
+
+{{ id }}:
+  pkgrepo.managed:
+  {%- if ppa_only %}
+    - name: deb http://ppa.launchpad.net/ondrej/php/ubuntu {{ codename }} main
+    - dist: {{ codename }}
+    - file: /etc/apt/sources.list.d/ondrej-ubuntu-php-{{ codename }}.list
+    - keyserver: keyserver.ubuntu.com
+    - keyid: E5267A6C
+  {%- else %}
+    - name: deb [signed-by=/etc/apt/keyrings/debian-ondrej-keyring.gpg] https://packages.sury.org/php/ {{ codename }} main
+    - dist: {{ codename }}
+    - file: /etc/apt/sources.list.d/ondrej-{{ "debian" if grains["os"] == "Debian" else "sury" }}-php-{{ codename }}.list
+    - key_url: https://packages.sury.org/php/apt.gpg
+    - aptkey: False
+  {%- endif %}
+    - refresh: True
+{% endmacro %}
