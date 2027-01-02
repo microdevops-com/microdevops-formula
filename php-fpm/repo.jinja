@@ -8,7 +8,8 @@
   {%- set ppa_only = grains["os"] == "Ubuntu" and grains["osrelease"] | float < 22.04 %}
   {%- if grains["os"] == "Ubuntu" and not ppa_only %}
     {%- set sources = "/etc/apt/sources.list.d/ondrej-sury-php-" ~ codename ~ ".list" %}
-    {%- set old = "^[^#]*(ppa\\.launchpad(content)?\\.net/ondrej/php/|packages\\.sury\\.org/php)" %}
+    {%- set php_repos = "(ppa\\.launchpad(content)?\\.net/ondrej/php/|packages\\.sury\\.org/php)" %}
+    {%- set old = "^[^#]*" ~ php_repos %}
     {%- set find_old = "grep -lE '" ~ old ~ "' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null | grep -vxF '" ~ sources ~ "'" %}
 # Disable the PHP repo entries in any other file, whatever its name is:
 # - apt refuses the changed label of the old PPA, so every refresh fails while it is enabled
@@ -20,8 +21,8 @@
           case "$f" in
             *.sources)
               # the file can also hold other repos, never switch those off
-              if [ "$(grep -ciE '^URIs:' "$f")" -ne 1 ]; then
-                echo "$f has several repos, disable the PHP one by hand" >&2
+              if grep -v '^#' "$f" | grep -oE '[a-z][a-z0-9+]*:/[^[:space:]]*' | grep -qvE '{{ php_repos }}'; then
+                echo "$f also has other repos, delete the PHP repo from it by hand" >&2
                 exit 1
               fi
               mv "$f" "$f.disabled"
