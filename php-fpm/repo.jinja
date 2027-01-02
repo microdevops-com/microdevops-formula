@@ -18,7 +18,14 @@
     - name: |
         {{ find_old }} | while read -r f; do
           case "$f" in
-            *.sources) mv "$f" "$f.disabled" ;;
+            *.sources)
+              # the file can also hold other repos, never switch those off
+              if [ "$(grep -ciE '^URIs:' "$f")" -ne 1 ]; then
+                echo "$f has several repos, disable the PHP one by hand" >&2
+                exit 1
+              fi
+              mv "$f" "$f.disabled"
+              ;;
             *) sed -i -E '\@{{ old }}@ s@^@# disabled by salt: @' "$f" ;;
           esac
         done
@@ -41,4 +48,8 @@
     - aptkey: False
   {%- endif %}
     - refresh: True
+  {%- if grains["os"] == "Ubuntu" and not ppa_only %}
+    - require:
+      - cmd: {{ id }}_other_entries_disabled
+  {%- endif %}
 {% endmacro %}
