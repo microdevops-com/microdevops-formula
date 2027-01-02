@@ -1,3 +1,4 @@
+{%- from "php-fpm/repo.jinja" import php_repo with context %}
 {% if (pillar['php-fpm'] is defined) and (pillar['php-fpm'] is not none) %}
   {%- if (pillar['php-fpm']['enabled'] is defined) and (pillar['php-fpm']['enabled'] is not none) and (pillar['php-fpm']['enabled']) %}
     {%- if (pillar['php-fpm']['version_5_5'] is defined) and (pillar['php-fpm']['version_5_5'] is not none) and (pillar['php-fpm']['version_5_5']) %}
@@ -49,14 +50,7 @@ php-fpm_5_5_modules_ioncube_3:
     {%- endif %}
 
     {%- if (pillar['php-fpm']['version_5_6'] is defined) and (pillar['php-fpm']['version_5_6'] is not none) and (pillar['php-fpm']['version_5_6']) %}
-php-fpm_repo_deb_5_6:
-  pkgrepo.managed:
-    - name: deb http://ppa.launchpad.net/ondrej/php/ubuntu {{ grains['oscodename'] }} main
-    - dist: {{ grains['oscodename'] }}
-    - file: /etc/apt/sources.list.d/ondrej-ubuntu-php-{{ grains['oscodename'] }}.list
-    - keyserver: keyserver.ubuntu.com
-    - keyid: E5267A6C
-    - refresh: True
+{{ php_repo("php-fpm_repo_deb_5_6") }}
 
 php-fpm_5_6_installed:
   pkg.installed:
@@ -106,14 +100,7 @@ php-fpm_5_6_modules_ioncube_3:
     {%- endif %}
 
     {%- if (pillar['php-fpm']['version_7_0'] is defined) and (pillar['php-fpm']['version_7_0'] is not none) and (pillar['php-fpm']['version_7_0']) %}
-php-fpm_repo_deb_7_0:
-  pkgrepo.managed:
-    - name: deb http://ppa.launchpad.net/ondrej/php/ubuntu {{ grains['oscodename'] }} main
-    - dist: {{ grains['oscodename'] }}
-    - file: /etc/apt/sources.list.d/ondrej-ubuntu-php-{{ grains['oscodename'] }}.list
-    - keyserver: keyserver.ubuntu.com
-    - keyid: E5267A6C
-    - refresh: True
+{{ php_repo("php-fpm_repo_deb_7_0") }}
 
 php-fpm_7_0_installed:
   pkg.installed:
@@ -162,14 +149,7 @@ php-fpm_7_0_modules_ioncube_3:
       {%- endif %}
     {%- endif %}
     {%- if (pillar['php-fpm']['version_7_1'] is defined) and (pillar['php-fpm']['version_7_1'] is not none) and (pillar['php-fpm']['version_7_1']) %}
-php-fpm_repo_deb_7_1:
-  pkgrepo.managed:
-    - name: deb http://ppa.launchpad.net/ondrej/php/ubuntu {{ grains['oscodename'] }} main
-    - dist: {{ grains['oscodename'] }}
-    - file: /etc/apt/sources.list.d/ondrej-ubuntu-php-{{ grains['oscodename'] }}.list
-    - keyserver: keyserver.ubuntu.com
-    - keyid: E5267A6C
-    - refresh: True
+{{ php_repo("php-fpm_repo_deb_7_1") }}
 
 php-fpm_7_1_installed:
   pkg.installed:
@@ -218,14 +198,7 @@ php-fpm_7_1_modules_ioncube_3:
       {%- endif %}
     {%- endif %}
     {%- if (pillar['php-fpm']['version_7_2'] is defined) and (pillar['php-fpm']['version_7_2'] is not none) and (pillar['php-fpm']['version_7_2']) %}
-php-fpm_repo_deb_7_2:
-  pkgrepo.managed:
-    - name: deb http://ppa.launchpad.net/ondrej/php/ubuntu {{ grains['oscodename'] }} main
-    - dist: {{ grains['oscodename'] }}
-    - file: /etc/apt/sources.list.d/ondrej-ubuntu-php-{{ grains['oscodename'] }}.list
-    - keyserver: keyserver.ubuntu.com
-    - keyid: E5267A6C
-    - refresh: True
+{{ php_repo("php-fpm_repo_deb_7_2") }}
 
 php-fpm_7_2_installed:
   pkg.installed:
@@ -275,14 +248,7 @@ php-fpm_7_2_modules_ioncube_3:
     {%- endif %}
 
     {%- if (pillar['php-fpm']['version_7_3'] is defined) and (pillar['php-fpm']['version_7_3'] is not none) and (pillar['php-fpm']['version_7_3']) %}
-php-fpm_repo_deb_7_3:
-  pkgrepo.managed:
-    - name: deb http://ppa.launchpad.net/ondrej/php/ubuntu {{ grains['oscodename'] }} main
-    - dist: {{ grains['oscodename'] }}
-    - file: /etc/apt/sources.list.d/ondrej-ubuntu-php-{{ grains['oscodename'] }}.list
-    - keyserver: keyserver.ubuntu.com
-    - keyid: E5267A6C
-    - refresh: True
+{{ php_repo("php-fpm_repo_deb_7_3") }}
 
 php-fpm_7_3_installed:
   pkg.installed:
@@ -332,14 +298,7 @@ php-fpm_7_3_modules_ioncube_3:
     {%- endif %}
     
     {%- if (pillar['php-fpm']['version_7_4'] is defined) and (pillar['php-fpm']['version_7_4'] is not none) and (pillar['php-fpm']['version_7_4']) %}
-php-fpm_repo_deb_7_4:
-  pkgrepo.managed:
-    - name: deb http://ppa.launchpad.net/ondrej/php/ubuntu {{ grains['oscodename'] }} main
-    - dist: {{ grains['oscodename'] }}
-    - file: /etc/apt/sources.list.d/ondrej-ubuntu-php-{{ grains['oscodename'] }}.list
-    - keyserver: keyserver.ubuntu.com
-    - keyid: E5267A6C
-    - refresh: True
+{{ php_repo("php-fpm_repo_deb_7_4") }}
 
 php-fpm_7_4_installed:
   pkg.installed:
@@ -389,14 +348,7 @@ php-fpm_7_4_modules_ioncube_3:
     {%- endif %}
 
     {%- if (pillar['php-fpm']['version_8_0'] is defined) and (pillar['php-fpm']['version_8_0'] is not none) and (pillar['php-fpm']['version_8_0']) %}
-php-fpm_repo_deb_8_0:
-  pkgrepo.managed:
-    - name: deb http://ppa.launchpad.net/ondrej/php/ubuntu {{ grains['oscodename'] }} main
-    - dist: {{ grains['oscodename'] }}
-    - file: /etc/apt/sources.list.d/ondrej-ubuntu-php-{{ grains['oscodename'] }}.list
-    - keyserver: keyserver.ubuntu.com
-    - keyid: E5267A6C
-    - refresh: True
+{{ php_repo("php-fpm_repo_deb_8_0") }}
 
 php-fpm_8_0_installed:
   pkg.installed:
@@ -420,14 +372,7 @@ php-fpm_8_0_modules_installed:
     {%- endif %}
 
     {%- if (pillar['php-fpm']['version_8_1'] is defined) and (pillar['php-fpm']['version_8_1'] is not none) and (pillar['php-fpm']['version_8_1']) %}
-php-fpm_repo_deb_8_1:
-  pkgrepo.managed:
-    - name: deb http://ppa.launchpad.net/ondrej/php/ubuntu {{ grains['oscodename'] }} main
-    - dist: {{ grains['oscodename'] }}
-    - file: /etc/apt/sources.list.d/ondrej-ubuntu-php-{{ grains['oscodename'] }}.list
-    - keyserver: keyserver.ubuntu.com
-    - keyid: E5267A6C
-    - refresh: True
+{{ php_repo("php-fpm_repo_deb_8_1") }}
 
 php-fpm_8_1_installed:
   pkg.installed:
@@ -478,14 +423,7 @@ php-fpm_8_1_modules_ioncube_3:
 
 #php 8.2
     {%- if (pillar['php-fpm']['version_8_2'] is defined) and (pillar['php-fpm']['version_8_2'] is not none) and (pillar['php-fpm']['version_8_2']) %}
-php-fpm_repo_deb_8_2:
-  pkgrepo.managed:
-    - name: deb http://ppa.launchpad.net/ondrej/php/ubuntu {{ grains['oscodename'] }} main
-    - dist: {{ grains['oscodename'] }}
-    - file: /etc/apt/sources.list.d/ondrej-ubuntu-php-{{ grains['oscodename'] }}.list
-    - keyserver: keyserver.ubuntu.com
-    - keyid: E5267A6C
-    - refresh: True
+{{ php_repo("php-fpm_repo_deb_8_2") }}
 
 php-fpm_8_2_installed:
   pkg.installed:
@@ -536,14 +474,7 @@ php-fpm_8_2_modules_ioncube_3:
 
 #php 8.3
     {%- if (pillar['php-fpm']['version_8_3'] is defined) and (pillar['php-fpm']['version_8_3'] is not none) and (pillar['php-fpm']['version_8_3']) %}
-php-fpm_repo_deb_8_3:
-  pkgrepo.managed:
-    - name: deb http://ppa.launchpad.net/ondrej/php/ubuntu {{ grains['oscodename'] }} main
-    - dist: {{ grains['oscodename'] }}
-    - file: /etc/apt/sources.list.d/ondrej-ubuntu-php-{{ grains['oscodename'] }}.list
-    - keyserver: keyserver.ubuntu.com
-    - keyid: E5267A6C
-    - refresh: True
+{{ php_repo("php-fpm_repo_deb_8_3") }}
 
 php-fpm_8_3_installed:
   pkg.installed:
@@ -594,14 +525,7 @@ php-fpm_8_3_modules_ioncube_3:
 
 #php 8.4
     {%- if (pillar['php-fpm']['version_8_4'] is defined) and (pillar['php-fpm']['version_8_4'] is not none) and (pillar['php-fpm']['version_8_4']) %}
-php-fpm_repo_deb_8_4:
-  pkgrepo.managed:
-    - name: deb http://ppa.launchpad.net/ondrej/php/ubuntu {{ grains['oscodename'] }} main
-    - dist: {{ grains['oscodename'] }}
-    - file: /etc/apt/sources.list.d/ondrej-ubuntu-php-{{ grains['oscodename'] }}.list
-    - keyserver: keyserver.ubuntu.com
-    - keyid: E5267A6C
-    - refresh: True
+{{ php_repo("php-fpm_repo_deb_8_4") }}
 
 php-fpm_8_4_installed:
   pkg.installed:
@@ -652,14 +576,7 @@ php-fpm_8_4_modules_ioncube_3:
 
 #php 8.5
     {%- if (pillar['php-fpm']['version_8_5'] is defined) and (pillar['php-fpm']['version_8_5'] is not none) and (pillar['php-fpm']['version_8_5']) %}
-php-fpm_repo_deb_8_5:
-  pkgrepo.managed:
-    - name: deb http://ppa.launchpad.net/ondrej/php/ubuntu {{ grains['oscodename'] }} main
-    - dist: {{ grains['oscodename'] }}
-    - file: /etc/apt/sources.list.d/ondrej-ubuntu-php-{{ grains['oscodename'] }}.list
-    - keyserver: keyserver.ubuntu.com
-    - keyid: E5267A6C
-    - refresh: True
+{{ php_repo("php-fpm_repo_deb_8_5") }}
 
 php-fpm_8_5_installed:
   pkg.installed:
